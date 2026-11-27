@@ -558,8 +558,8 @@ export class LinkFamiliesImpl implements LinkFamilies {
     const open = typeof b.id === 'string' ? this.#approvals.get(b.id) : undefined
     if (!open) throw new LinkError('not_found', 'That question was already answered.')
     if (b.answer !== 'allow' && b.answer !== 'deny') throw new LinkError('bad_message', 'The answer is allow or deny.')
-    // The phone checks Face ID, Touch ID or its passcode before it allows a payment; one that says it didn't is not counted.
-    if (b.answer === 'allow' && open.kind === 'payment' && b.verified === false) throw new LinkError('denied', 'A payment needs the person checked on the phone first.')
+    // The phone checks Face ID, Touch ID or its passcode before it allows a payment and says so; without that it isn't counted.
+    if (b.answer === 'allow' && open.kind === 'payment' && b.verified !== true) throw new LinkError('denied', 'A payment needs the person checked on the phone first.')
     open.answeredByPhone = true
     this.#deps.agent.approve(open.chatId, open.approvalId, b.answer === 'allow')
     return {}

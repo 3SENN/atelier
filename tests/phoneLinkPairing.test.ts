@@ -155,6 +155,21 @@ describe('pairing with the typed code', () => {
     expect(typeCode(w, '000000')).toMatchObject({ rounds: 0, error: 'pair_failed' })
   })
 
+  it('counts a typed-code try that is dropped after its promises as a failed try', () => {
+    const { w } = windowAt()
+    w.openWindow()
+    const { attempt, t } = phoneStart(w, 'code')
+    const bits = codeBits('123456') as number[]
+    attempt.commit({ c: bits.map((bit, i) => b64(commitment(t, 'phone', i, bit, randomBytes(16)))) })
+    attempt.abandon()
+    expect(w.shown?.code).toBe('654321')
+    expect(w.shown?.failures).toBe(1)
+    // Dropped before any promise: nothing was tried, the code stays.
+    const second = phoneStart(w, 'code')
+    second.attempt.abandon()
+    expect(w.shown?.code).toBe('654321')
+  })
+
   it('wants the rounds in order and twenty promises', () => {
     const { w } = windowAt()
     w.openWindow()

@@ -187,6 +187,13 @@ export class PairingAttempt {
     return { n: mine, paired }
   }
 
+  /** The connection closed. A typed-code try that started (pair.commit) and didn't finish counts as a failed try. */
+  abandon(): void {
+    if (this.#over) return
+    this.#over = true
+    if (this.method === 'code' && this.#theirs && this.#window.shown?.code === this.#code) this.#window.tried(false)
+  }
+
   /** Whether it is between pair.start and its last step (the sign-in timer waits for it). */
   get active(): boolean {
     return !this.#over

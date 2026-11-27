@@ -289,6 +289,8 @@ export class LinkSession {
   #onClose(code: number): void {
     if (this.#closed) return
     this.#closed = true
+    this.#pair?.abandon()
+    this.#pair = null
     if (this.#authTimer) clearTimeout(this.#authTimer)
     if (this.#beat) clearInterval(this.#beat)
     for (const waiting of this.#pending.values()) {

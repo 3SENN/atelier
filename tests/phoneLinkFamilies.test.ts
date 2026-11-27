@@ -173,7 +173,9 @@ describe('the phone link’s families', () => {
     expect(await families.answer(session, 'approvals.list', {})).toEqual({ approvals: [ask.b.approval] })
     // A payment the phone says it didn't check the person for doesn't count.
     await expect(families.answer(session, 'approvals.answer', { id: ask.b.approval.id, answer: 'allow', verified: false })).rejects.toMatchObject({ code: 'denied' })
-    await families.answer(session, 'approvals.answer', { id: ask.b.approval.id, answer: 'allow' })
+    // Nor one that doesn't say it checked.
+    await expect(families.answer(session, 'approvals.answer', { id: ask.b.approval.id, answer: 'allow' })).rejects.toMatchObject({ code: 'denied' })
+    await families.answer(session, 'approvals.answer', { id: ask.b.approval.id, answer: 'allow', verified: true })
     expect(deps.agent.approve).toHaveBeenCalledWith('c1', 'ap-1', true)
     emit('c1', { type: 'approval-resolved', approvalId: 'ap-1', allowed: true })
     expect(broadcasts.at(-1)).toEqual({ t: 'approvals.resolved', b: { id: ask.b.approval.id, answer: 'allow', by: 'phone' } })
