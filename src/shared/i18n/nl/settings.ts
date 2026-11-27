@@ -34,6 +34,7 @@ export const settings = {
   'settings.nav.page.dockIcon': 'Dock-icoon',
   'settings.nav.page.model': 'Model en sleutel',
   'settings.nav.page.decisions': 'Snelle beslissingen',
+  'settings.nav.page.phone': 'Je telefoon',
   'settings.nav.page.permissions': 'Agenttoestemmingen',
   'settings.nav.page.voice': 'Stem',
   'settings.nav.page.transcription': 'Transcriptie',

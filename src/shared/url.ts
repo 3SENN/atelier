@@ -241,6 +241,8 @@ export const SETTINGS_PAGES = [
   { id: 'model', title: 'Model and key' },
   // docs/decisions.md
   { id: 'decisions', title: 'Quick decisions' },
+  // The phone link
+  { id: 'phone', title: 'Your phone' },
   { id: 'permissions', title: 'Agent permissions' },
   { id: 'voice', title: 'Voice' },
   { id: 'transcription', title: 'Transcription' },
@@ -272,6 +274,7 @@ const SETTINGS_PAGE_KEYS: Record<(typeof SETTINGS_PAGES)[number]['id'], MessageK
   'dock-icon': 'settings.nav.page.dockIcon',
   model: 'settings.nav.page.model',
   decisions: 'settings.nav.page.decisions',
+  phone: 'settings.nav.page.phone',
   permissions: 'settings.nav.page.permissions',
   voice: 'settings.nav.page.voice',
   transcription: 'settings.nav.page.transcription',

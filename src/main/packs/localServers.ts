@@ -14,6 +14,7 @@
 // The port is kept per app (a phone's bookmark keeps working) and the token
 // per app while Atelier runs (so phones reconnect after the app reloads); the
 // person's Stop throws the token away.
+import { createHash, X509Certificate } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import { join } from 'node:path'
@@ -24,6 +25,7 @@ import { qrDataUrl } from '@shared/qr'
 import type { PackContext } from './bridge'
 import { LocalServer, newServerToken, type AppResponse, type ServedFile } from './localServer'
 import { localHostName, serverCertificate, type ServerCertificate } from './localServerCert'
+import { announceLanServer, withdrawLanServer } from './serverAnnounce'
 import { markServing } from './serving'
 
 /** What Atelier's bar over the app shows while its server runs. */
@@ -83,6 +85,8 @@ interface Running {
   lastActive: number
   idleTimer: ReturnType<typeof setInterval>
   hint: boolean
+  /** The SHA-256 of the certificate it serves with (base64url), on the Wi-Fi only. */
+  fingerprint: string | null
   detach(): void
 }
 
@@ -222,6 +226,7 @@ export class LocalServers {
       server,
       token,
       lanIp: ips[0] ?? null,
+      fingerprint: tls ? createHash('sha256').update(new X509Certificate(tls.cert).raw).digest('base64url') : null,
       queue: [],
       flushTimer: null,
       pending: new Map(),
@@ -242,6 +247,9 @@ export class LocalServers {
     markServing(contents.id, true)
     this.#deps.log(ctx, 'info', `server started on port ${port}${lan ? ' (on the Wi-Fi)' : ''}${root ? `, serving ${root}` : ''}`)
     this.#deps.indicator?.show(contents, this.#barView(record), () => void this.stop(contents.id, 'person'))
+    // A paired phone hears of it and can open the phone page without scanning the code (the phone link).
+    const lanUrl = this.#status(record).lanUrl
+    if (lanUrl && record.fingerprint && ctx.mode !== 'test') announceLanServer({ id: key, name: app.name, url: lanUrl, fingerprint: record.fingerprint })
     return this.#status(record)
   }
 
@@ -305,6 +313,7 @@ export class LocalServers {
     if (this.#running.get(r.contents.id) !== r) return
     this.#running.delete(r.contents.id)
     markServing(r.contents.id, false)
+    withdrawLanServer(r.key)
     clearInterval(r.idleTimer)
     r.detach()
     for (const settle of r.pending.values()) settle({ status: 503, body: 'The server stopped.' })

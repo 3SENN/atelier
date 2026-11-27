@@ -1,0 +1,196 @@
+/* Copyright (c) 2026 The Atelier Authors. All rights reserved.
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
+ * You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* The phone link: Settings › Your phone, the sidebar footer's phone, the questions a phone asks here. */
+
+/* ---- pairing, shown big ---- */
+.pl-pair__body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 28px;
+  padding: 20px;
+}
+
+.pl-pair__qr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.pl-pair__qr img {
+  width: 220px;
+  height: 220px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--qr-paper);
+  image-rendering: pixelated;
+}
+
+.pl-pair__code {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 220px;
+}
+
+.pl-pair__label {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.pl-pair__digits {
+  display: flex;
+  gap: 14px;
+  margin: 0;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 44px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  font-variant-numeric: tabular-nums;
+}
+
+.pl-pair__meta {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.pl-pair__meta--warn {
+  color: var(--warning);
+}
+
+.pl-pair__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+/* ---- paired phones ---- */
+.pl-phone__switches {
+  padding: 0 0 4px 36px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.pl-value {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.pl-value--mono,
+.pl-fingerprint {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.pl-fingerprint {
+  color: var(--text-tertiary);
+}
+
+.pl-task-form {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+
+.pl-task-form > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---- the sidebar footer's phone ---- */
+.pl-footer {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: var(--text-tertiary);
+  transition:
+    background var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
+}
+
+.pl-footer:hover {
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+
+.pl-footer:focus-visible {
+  outline: var(--focus-ring-width, 2px) solid var(--focus-ring-color, var(--accent-ring));
+  outline-offset: -2px;
+}
+
+.pl-footer[data-connected] {
+  color: var(--text-secondary);
+}
+
+.pl-footer__dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.pl-footer[data-connected] .pl-footer__dot {
+  background: var(--status-success);
+}
+
+.pl-footer[data-asking] .pl-footer__dot {
+  background: var(--status-needs-input);
+}
+
+.rail--collapsed .pl-footer {
+  display: none;
+}
+
+/* ---- a question a phone asks here ---- */
+.pl-ask__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pl-ask__quote {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.pl-ask__detail,
+.pl-ask__note {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.pl-ask__closes {
+  margin: 4px 0 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}

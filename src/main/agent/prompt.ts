@@ -85,6 +85,7 @@ const GROUP_LINES: Record<string, string> = {
   activity: 'search_activity searches what the user browsed recently, from their opt-in activity memory.',
   connectors: 'Connector tools act in the services the user connected.',
   tabs: 'organize_tabs sees the user’s tabs and tab groups and arranges them: group, name, colour, fold, or group automatically. Its "tidy" also closes duplicate tabs, so use it only when the user asked to clean up.',
+  phone: 'The phone tools use the user\'s phone, connected to this computer: phone_photo takes a photo or scans a document, phone_location says where it is, send_to_phone opens a page or hands a task to it. The phone asks its person each time.',
 }
 
 /** The packs line names only the file tools the chat has (a routine has no open_in_app; a chat may have neither). */

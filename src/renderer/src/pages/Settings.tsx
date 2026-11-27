@@ -37,6 +37,7 @@ import ActivityMemoryPage from '../settings/pages/ActivityMemoryPage'
 import { VoicePage } from '../settings/pages/VoicePage'
 import { TranscriptionPage } from '../settings/pages/TranscriptionPage'
 import { QuickDecisionsPage } from '../settings/agent/QuickDecisions' // docs/decisions.md
+import { PhonePage } from '../settings/pages/PhonePage' // the phone link
 import { PasswordsSettingsPage } from '../settings/pages/PasswordsSettingsPage'
 import { DownloadSettingsPage } from '../settings/pages/DownloadSettingsPage'
 import { AboutPage } from '../settings/pages/AboutPage'
@@ -164,6 +165,8 @@ export function SettingsPage({ section, settings, companion, onSettings, tabId, 
             </Notice>
           )}
           {resolved.page === 'you' && <YouPage settings={settings} onSettings={onSettings} onOpenPage={openSection} />}
+          {/* The phone link */}
+          {resolved.page === 'phone' && <PhonePage />}
           {resolved.page === 'companions' && <CompanionsPage view={resolved.view} onOpenSection={openSection} />}
           {resolved.page === 'model' && <ModelPage settings={settings} update={update} onSettings={onSettings} onOpenSection={openSection} />}
           {/* docs/decisions.md */}

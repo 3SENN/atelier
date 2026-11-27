@@ -16,6 +16,7 @@ import { useTabs } from './hooks'
 import { EMPTY_TRAY, allowAllTargets, pruneTray, trayEntries, trayReduce, trayView, type Handoff, type TrayAction, type TrayEntry, type TrayState } from './logic/tray'
 import { pendingRequests, requestCardFor, type PendingRequest } from './requestCards'
 import { surfaceName, type Driving } from './surfaces'
+import { connectedPhone, usePhoneLink } from '../phoneLink/store'
 
 // CH-38 / DS-62: one tray docked above the composer for everything waiting on
 // you. One request shows at a time; with more there is a counter, previous
@@ -156,7 +157,14 @@ function TrayCard({ entry, chatId, companion, name, driving, mirror, onDismiss }
   }
   if (entry.kind === 'handoff') return <HandoffCard handoff={entry.data as Handoff} companion={companion} name={name} driving={driving} disabled={mirror} onDismiss={onDismiss} />
   if (entry.kind !== 'approval') return null
-  const item = entry.data as Approval
+  return <ApprovalTrayCard item={entry.data as Approval} chatId={chatId} companion={companion} driving={driving} mirror={mirror} onDismiss={onDismiss} />
+}
+
+/** An approval docked above the composer; it notes when a connected phone was asked too (the phone link). */
+function ApprovalTrayCard({ item, chatId, companion, driving, mirror, onDismiss }: { item: Approval; chatId: string; companion: Companion | null | undefined; driving: Driving; mirror: boolean; onDismiss(): void }): ReactElement {
+  const link = usePhoneLink()
+  // Main lists the questions a connected phone was asked too (never a private chat's).
+  const phone = link?.askedOnPhone.includes(item.id) ? connectedPhone(link) : null
   const answer = (allowed: boolean): void => {
     driving.claim()
     void atelier.agent.approve(chatId, item.id, allowed)
@@ -168,6 +176,7 @@ function TrayCard({ entry, chatId, companion, name, driving, mirror, onDismiss }
         <p className="chat-request__title">{item.description}</p>
         {item.origin && <p className="chat-request__origin">{item.origin}</p>}
         {mirror && driving.elsewhere && <p className="chat-request__elsewhere">{t('chat.tray.elsewhere', { surface: surfaceName(driving.elsewhere) })}</p>}
+        {phone && <p className="chat-request__elsewhere" data-on-phone>{t('phoneLink.tray.alsoOnPhone', { phone: phone.name })}</p>}
       </div>
       <div className="chat-request__actions">
         <Button size="sm" variant="ghost" disabled={mirror} onClick={onDismiss}>{t('chat.tray.dismiss')}</Button>

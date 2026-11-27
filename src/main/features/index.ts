@@ -59,6 +59,7 @@ import { createPacksFeature } from '../packs/feature'
 // Settings › Privacy › Permissions
 import { createSystemPermissionsFeature } from '../systemPermissions'
 import { createPageToolsFeature } from '../pageTools/feature'
+import { createPhoneLinkFeature } from '../phoneLink/feature' // the phone link
 
 // Main-process wiring as a list of feature modules. The seven core features
 // come first, in this order; the rest follow in dependency order.
@@ -120,6 +121,7 @@ export const FEATURES: Feature[] = [
   createWebAppsFeature(),
   // ── page tools feature ── (PT-01 to PT-04: Save image as, screenshots, the colour picker, Open with; after packs, whose apps open files)
   createPageToolsFeature(),
+  createPhoneLinkFeature(),
 ]
 
 /**

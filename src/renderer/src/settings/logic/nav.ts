@@ -61,6 +61,7 @@ export const BUILT_PAGES: ReadonlySet<SettingsPageId> = new Set<SettingsPageId>(
   'passwords',
   'voice',
   'decisions', // docs/decisions.md
+  'phone', // the phone link
   'activity',
   // ST-40
   'extensions',
@@ -78,7 +79,7 @@ const CONNECTORS_LINK = { kind: 'link', id: 'connectors', url: 'atelier://connec
 
 // Top to bottom, as the settings spec groups them (feature-spec, Settings).
 const GROUPS: ReadonlyArray<{ id: string; label: MessageKey | null; entries: ReadonlyArray<SettingsPageId | typeof CONNECTORS_LINK> }> = [
-  { id: 'top', label: null, entries: ['you'] },
+  { id: 'top', label: null, entries: ['you', /* the phone link */ 'phone'] },
   { id: 'companion', label: 'settings.nav.group.companion', entries: ['companions', 'dock-icon'] },
   { id: 'agent', label: 'settings.nav.group.agent', entries: ['model', /* docs/decisions.md */ 'decisions', 'permissions', CONNECTORS_LINK, 'voice', 'transcription'] },
   { id: 'browsing', label: 'settings.nav.group.browsing', entries: ['general', 'appearance', 'search', 'languages', 'default-browser', 'notifications', 'privacy', /* C */ 'profiles', 'extensions'] },

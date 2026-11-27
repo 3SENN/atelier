@@ -34,6 +34,7 @@ export const settings = {
   'settings.nav.page.dockIcon': 'Dock icon',
   'settings.nav.page.model': 'Model and key',
   'settings.nav.page.decisions': 'Quick decisions',
+  'settings.nav.page.phone': 'Your phone',
   'settings.nav.page.permissions': 'Agent permissions',
   'settings.nav.page.voice': 'Voice',
   'settings.nav.page.transcription': 'Transcription',

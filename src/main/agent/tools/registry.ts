@@ -16,7 +16,7 @@ import type { AgentRequestResponse } from '@shared/agentTools'
 import type { AgentEvent } from '@shared/ipc'
 import { untrusted } from '../untrusted'
 
-export type ClientToolGroup = 'chat' | 'routines' | 'skills' | 'workspace' | 'files' | 'tables' | 'apps' | 'calendar' | 'activity' | 'connectors' | /* CH-51: organize_tabs */ 'tabs' | /* docs/packs.md: the builder tools and each pack's own tools */ 'packs'
+export type ClientToolGroup = 'chat' | 'routines' | 'skills' | 'workspace' | 'files' | 'tables' | 'apps' | 'calendar' | 'activity' | 'connectors' | /* CH-51: organize_tabs */ 'tabs' | /* docs/packs.md: the builder tools and each pack's own tools */ 'packs' | /* the phone link: the connected phone's camera, location and tabs */ 'phone'
 
 /** What a chat starts with; `enabled()` decides from this alone. */
 export interface ToolSetup {
@@ -129,6 +129,10 @@ export const CLIENT_TOOL_OWNERS = {
   label_pictures: 'decisions',
   // CH-51: the companion arranges the window's tabs and groups (src/main/agent/tools/organizeTabs.ts).
   organize_tabs: 'tabs',
+  // The phone link: a photo or scan, the location, a page or a task, from and to the connected phone.
+  phone_photo: 'phone link',
+  phone_location: 'phone link',
+  send_to_phone: 'phone link',
 } as const
 
 const TOOL_NAME = /^[a-zA-Z0-9_-]{1,64}$/

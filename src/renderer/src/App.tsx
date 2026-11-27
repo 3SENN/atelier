@@ -37,6 +37,7 @@ import { ReaderView } from './reader/ReaderView' // reader (RD-02)
 import { DiagnosticsLayer } from './diagnostics/DiagnosticsLayer'
 import { SystemLayer } from './system/SystemLayer'
 import { UpdatesLayer } from './updates/UpdatesLayer'
+import { PhoneLinkPrompts } from './phoneLink/PhoneLinkPrompts'
 import { AtWorkLayer } from './overlay/surfaces/chat/AtWorkLayer'
 import { useVoicePanel } from './voice/useVoicePanel'
 import { Button, Dialog, MOTION, UiHost, applyMotionSetting, applyProfileHue, cx, followFrames, toast, useLayerPresence } from './ui'
@@ -671,6 +672,8 @@ export function App(): ReactElement {
           <UpdatesLayer />
           <DiagnosticsLayer />
           <SystemLayer />
+          {/* The phone link: a task, Your details or the location a phone asks for, answered here first */}
+          {!chromeless && <PhoneLinkPrompts />}
         </div>
       </CompanionsContext.Provider>
     </ShellContext.Provider>

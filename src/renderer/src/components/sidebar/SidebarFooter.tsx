@@ -15,6 +15,7 @@ import { useShell } from '../shellContext'
 import type { ShellMenuDeps } from './shellMenu'
 import { openMainMenu as openMainMenuSurface } from '../../overlay/surfaces/menus/main-menu/open'
 import { UpdatePill } from '../../updates/UpdatePill'
+import { PhoneButton } from '../../phoneLink/PhoneButton'
 
 /** Your local initial, or a person glyph until you set a name. */
 export function ProfileBadge({ name, avatar, size = 24 }: { name: string; avatar: string | null; size?: number }): ReactElement {
@@ -78,6 +79,8 @@ export function SidebarFooter({ deps }: { deps: Omit<ShellMenuDeps, 'shell'> }):
       )}
       {/* The update capsule (SH-16, DS-18); renders nothing until there is an update status to show. */}
       <UpdatePill />
+      {/* The phone link: there once a phone is paired, with a dot while it is connected. */}
+      <PhoneButton />
     </footer>
   )
 }

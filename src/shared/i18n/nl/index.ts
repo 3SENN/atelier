@@ -54,6 +54,7 @@ import { packs } from './packs'
 import { reader } from './reader'
 import { translate } from './translate'
 import { decisions } from './decisions'
+import { phoneLink } from './phoneLink'
 import { permissionsHub } from './permissionsHub'
 import { pageTools } from './pageTools'
 // The engines a build adds besides the API key (empty from the public stubs).
@@ -109,6 +110,7 @@ export const NL_FRAGMENTS = {
   permissionsHub,
   pageTools,
   decisions,
+  phoneLink,
   engines,
 } as const
 

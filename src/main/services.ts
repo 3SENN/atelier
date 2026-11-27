@@ -60,6 +60,7 @@ import { MEDIA_SCHEMAS } from './media/report' // media hub (MD-01)
 import { TWEAKS_SCHEMAS } from './tweaks/schemas' // tweaks (TWK-01)
 import { PACKS_SCHEMAS } from './packs/schemas' // packs (docs/packs.md)
 import { DECISIONS_SCHEMAS } from './decisions/schemas' // quick decisions (docs/decisions.md)
+import { PHONE_LINK_SCHEMAS } from './phoneLink/schemas' // the phone link (Settings › Your phone)
 import { READER_SCHEMAS } from './reader/schemas' // reader (RD-01)
 import { PRIVACY_PACK_SCHEMAS } from './privacy/schemas' // privacy pack
 import { TRANSLATE_SCHEMAS } from './translate/schemas' // translate (TR-01)
@@ -362,6 +363,7 @@ export const SERVICE_SCHEMAS: { [S in ServiceName]: { [M in keyof Services[S]]: 
   ...SYSTEM_PERMISSIONS_SCHEMAS, // this Mac's permissions
   ...PACKS_SCHEMAS, // packs (docs/packs.md)
   ...DECISIONS_SCHEMAS, // quick decisions (docs/decisions.md)
+  ...PHONE_LINK_SCHEMAS, // the phone link (Settings › Your phone)
 }
 
 const request = z.tuple([z.string(), z.string(), z.array(z.unknown())])

@@ -30,6 +30,8 @@ import { packsSmoke } from './packs/smoke'
 import { decisionsSmoke } from './decisions/smoke'
 // ── page tools smoke group ── (ATELIER_SMOKE_ONLY=page-tools)
 import { pageToolsSmoke } from './pageTools/smoke'
+// ── phone link smoke group ── (ATELIER_SMOKE_ONLY=phone)
+import { phoneLinkSmoke } from './phoneLink/smoke'
 
 // Runs the smoke groups after the base checks, in this order.
 // ATELIER_SMOKE_ONLY=BROWSER,MAINTENANCE (any case) limits the run to those groups;
@@ -57,6 +59,8 @@ export const SMOKE_GROUPS: SmokeGroup[] = [
   pageToolsSmoke,
   // ── quick decisions smoke group ──
   decisionsSmoke,
+  // ── phone link smoke group ──
+  phoneLinkSmoke,
   // ── layout audit ── (last: it resizes the window through every width)
   layoutSmoke,
 ]
