@@ -78,7 +78,9 @@ export const checks: SmokeCheck[] = [
         ctx.tabs.openInternal(chatUrl(chat.id))
         await ctx.chrome.until(`return document.querySelector('.cd-banner--imported')`, 8000, 'the imported banner')
         assert(!(await ctx.chrome.js<boolean>(`return !!document.querySelector('.chat-view--page .chat-composer')`)), 'an imported chat shows a composer')
-        await ctx.chrome.js(`document.querySelector('.chat-view--page')?.focus(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', metaKey: true, ctrlKey: false, bubbles: true }))`)
+        // ⌘F with nothing focused, as after a click on the page: focus an earlier check or shot left on a
+        // control outside the chat (a sidebar button) would make the chat's key handler leave ⌘F alone.
+        await ctx.chrome.js(`if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', metaKey: true, ctrlKey: false, bubbles: true }))`)
         await ctx.chrome.until(`return document.querySelector('.cd-find .cd-find__field')`, 5000, 'the find bar')
         await ctx.chrome.js(`const f = document.querySelector('.cd-find__field'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(f, 'adraga'); f.dispatchEvent(new Event('input', { bubbles: true }))`)
         await ctx.chrome.until(`return /1/.test(document.querySelector('.cd-find__count')?.textContent ?? '')`, 5000, 'the match count')

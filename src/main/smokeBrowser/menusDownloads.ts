@@ -171,9 +171,14 @@ const menusInFreshOverlay: SmokeCheck = {
           6000,
           `${c.surface} to draw whole under its button`,
         ).catch(() => {
-          assert(view, `${c.surface}: the overlay view is not showing`)
-          assert(card, `${c.surface}: the card never drew`)
-          assert(false, `${c.surface}: the card is ${JSON.stringify(card)} in the view ${JSON.stringify(view)} (button bottom ${button.y + button.height}, window ${width} wide)`)
+          // What main has open, with the rect each drew: a surface the renderer doesn't draw still sizes the view.
+          const open = win.overlay
+            .openSurfaces()
+            .map((s) => `${s.surface}${s.hidden ? ' (hidden)' : ''} ${s.rect ? `${s.rect.x},${s.rect.y} ${s.rect.width}x${s.rect.height}` : 'no rect'}`)
+            .join('; ')
+          assert(view, `${c.surface}: the overlay view is not showing; open: ${open}`)
+          assert(card, `${c.surface}: the card never drew; open: ${open}`)
+          assert(false, `${c.surface}: the card is ${JSON.stringify(card)} in the view ${JSON.stringify(view)} (button bottom ${button.y + button.height}, window ${width} wide); open: ${open}`)
         })
         closeAll()
         await waitFor(async () => !(await new Chrome(wc).js<boolean>(`return Boolean(document.querySelector(${JSON.stringify(c.card)}))`).catch(() => true)), 3000, `${c.surface} to close`)

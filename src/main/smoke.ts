@@ -24,7 +24,7 @@ import { runBaseChecks } from './smokeBase'
 import { runFirstWeekChecks } from './smokeFirstWeek'
 import { runPresenceChecks } from './smokePresence'
 import type { SmokeClient } from './smokeClient'
-import { Chrome, assert, waitFor } from './smokeKit'
+import { Chrome, assert, cancellable, waitFor } from './smokeKit'
 import { captureTour } from './smokeShots'
 import { runSmokeGroups } from './smokeGroups'
 import { startSmokeServer, tlsFixtureDir } from './smokeServer'
@@ -166,21 +166,40 @@ export async function runSmoke(deps: SmokeDeps): Promise<number> {
   // Each check gets a time limit, so one stuck check fails on its own instead
   // of stalling the whole run; results print as they land.
   const limitMs = Number(process.env.ATELIER_SMOKE_CHECK_MS) || 90_000
-  // A long check (the screenshot tour) passes its own, larger limit.
-  const check = async (name: string, fn: () => Promise<string>, ownLimitMs?: number): Promise<void> => {
+  // A long check (the screenshot tour) passes its own, larger limit. A check that runs out of time is
+  // cancelled: its next wait throws, so it stops and runs its own cleanup before the next check starts,
+  // instead of driving the window under the checks after it.
+  const check = async (name: string, fn: (signal: AbortSignal) => Promise<string>, ownLimitMs?: number): Promise<void> => {
     let timer: NodeJS.Timeout | undefined
     const limit = Math.max(limitMs, ownLimitMs ?? 0)
+    const cancel = new AbortController()
+    const run = cancellable(cancel.signal, async () => fn(cancel.signal))
+    let late = false
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`timed out after ${limit / 1000}s`)), limit)
+      timer = setTimeout(() => {
+        late = true
+        reject(new Error(`timed out after ${limit / 1000}s`))
+      }, limit)
     })
     try {
-      results.push({ name, ok: true, detail: await Promise.race([fn(), timeout]) })
+      results.push({ name, ok: true, detail: await Promise.race([run, timeout]) })
     } catch (err) {
       results.push({ name, ok: false, detail: err instanceof Error ? err.message : String(err) })
       // ATELIER_SMOKE_STACK=1 prints where a failing check threw, for chasing a flaky one.
       if (process.env.ATELIER_SMOKE_STACK && err instanceof Error) console.log(err.stack)
     } finally {
       clearTimeout(timer)
+    }
+    if (late) {
+      cancel.abort(new Error('cancelled'))
+      const stopped = await new Promise<unknown>((resolve) => {
+        const wait = setTimeout(() => resolve('it did not stop within 10 s'), 10_000)
+        run.then(
+          () => resolve(null),
+          (err: unknown) => resolve(err),
+        ).finally(() => clearTimeout(wait))
+      })
+      if (stopped) results[results.length - 1]!.detail += `; ${stopped instanceof Error ? stopped.message : String(stopped)}`
     }
     const r = results[results.length - 1]!
     console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? `  — ${(r.detail.split('\n')[0] ?? '').slice(0, 160)}` : ''}`)
