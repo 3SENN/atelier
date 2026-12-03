@@ -57,4 +57,5 @@ export interface MenuServices extends DialogServices, MainMenuServices {
   }
 }
 
-export type MenuEvent = { type: 'download-started'; id: string; byAgent: boolean; autoOpen: boolean } | DialogEvent
+/** `private`: a private window's download, which normal windows never hear of (SH-32b). */
+export type MenuEvent = { type: 'download-started'; id: string; byAgent: boolean; autoOpen: boolean; private: boolean } | DialogEvent

@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import type { Session, WebContents } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 import type { DownloadDanger } from '@shared/downloads'
-import { DownloadManager, downloadOrigin, heldFileName, type DownloadDeps, type DownloadStartedEvent } from '../src/main/downloads'
+import { DownloadManager, downloadEventFor, downloadOrigin, heldFileName, visibleDownloads, type DownloadChangeScope, type DownloadDeps, type DownloadStartedEvent } from '../src/main/downloads'
 
 // The download manager against a fake session and fake download items:
 // danger holds with Keep and Discard, ask-where-to-save, the auto-open event,
@@ -126,7 +126,7 @@ describe('download manager', () => {
     const item = new FakeItem('report.pdf', 4000)
     session.start(item)
     expect(item.savePath).toBe(join(dir, 'report.pdf'))
-    expect(events).toEqual([{ type: 'download-started', id: manager.list()[0]!.id, byAgent: false, autoOpen: true }])
+    expect(events).toEqual([{ type: 'download-started', id: manager.list()[0]!.id, byAgent: false, autoOpen: true, private: false }])
     item.progress(1000)
     item.progress(2000)
     const running = manager.list()[0]!
@@ -336,6 +336,50 @@ describe('download manager', () => {
     await flush()
     const saved = JSON.parse(readFileSync(join(dir, '..', 'data', 'downloads.json'), 'utf8')) as unknown[]
     expect(saved).toEqual([])
+  })
+
+  it('marks a private window’s downloads, so only private windows and private chats hear of them (SH-32b)', async () => {
+    const { manager, session, events } = setup()
+    const scopes: Array<[string, DownloadChangeScope]> = []
+    manager.on('stateChange', (change, scope) => scopes.push([change.type, scope]))
+    const privateSession = new FakeSession()
+    manager.attach(privateSession as unknown as Session, true)
+    const secret = new FakeItem('secret.pdf', 1)
+    privateSession.start(secret)
+    const open = new FakeItem('open.pdf', 1)
+    session.start(open)
+    secret.finish()
+    open.finish()
+    await flush()
+    const all = manager.list()
+    const secretRow = all.find((d) => d.filename === 'secret.pdf')!
+    const openRow = all.find((d) => d.filename === 'open.pdf')!
+    expect(secretRow.private).toBe(true)
+    expect(openRow.private).toBe(false)
+    // The agent hears each change with its scope; the chrome's start event says it too.
+    expect(scopes).toEqual([
+      ['download_started', { private: true }],
+      ['download_started', { private: false }],
+      ['download_completed', { private: true }],
+      ['download_completed', { private: false }],
+    ])
+    expect(events.map((e) => [e.id, e.private])).toEqual([
+      [secretRow.id, true],
+      [openRow.id, false],
+    ])
+    // A normal window lists only its own kind; a private window lists them all, as in Chrome.
+    expect(visibleDownloads(all, false).map((d) => d.filename)).toEqual(['open.pdf'])
+    expect(visibleDownloads(all, true)).toHaveLength(2)
+    expect(downloadEventFor({ type: 'downloads', items: all }, false)).toEqual({ type: 'downloads', items: [openRow] })
+    expect(downloadEventFor({ type: 'downloads', items: all }, true)).toEqual({ type: 'downloads', items: all })
+    expect(downloadEventFor(events[0]!, false)).toBeNull()
+    expect(downloadEventFor(events[0]!, true)).toBe(events[0])
+    expect(downloadEventFor(events[1]!, false)).toBe(events[1])
+    // Clear in a normal window leaves the private window's rows alone.
+    manager.clear(false)
+    expect(manager.list().map((d) => d.filename)).toEqual(['secret.pdf'])
+    manager.clear()
+    expect(manager.list()).toEqual([])
   })
 
   it('refuses to open or drag a file that is not finished or no longer there', async () => {

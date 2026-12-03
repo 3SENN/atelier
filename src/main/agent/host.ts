@@ -518,10 +518,11 @@ export class AgentHost implements AgentHostApi {
     return this.#sessions.get(id)?.running ?? false
   }
 
-  /** Download events reach every running chat that controls tabs, in its next browser_state. */
-  stateChange(change: BetaBrowserStateChange): void {
+  /** Download events reach every running chat that controls tabs, in its next browser_state; a private window's, only private chats (SH-32b). */
+  stateChange(change: BetaBrowserStateChange, scope: { private: boolean } = { private: false }): void {
     for (const session of this.#sessions.values()) {
       if (!session.running || !session.browser) continue
+      if (scope.private && !session.agentTools.isPrivate) continue
       const queue = this.#pendingChanges.get(session.id) ?? []
       queue.push(change)
       this.#pendingChanges.set(session.id, queue)

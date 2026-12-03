@@ -162,3 +162,53 @@ describe('the second review’s fixes', () => {
     expect(() => opened.check([{ name: 'huge', type: '', size: 600 * 1024 * 1024 }])).toThrow(/too big/)
   })
 })
+
+describe('a private window’s downloads (SH-32b)', () => {
+  it('are no file of the companion’s, by id or by name', async () => {
+    const { EventEmitter } = await import('node:events')
+    const { DownloadManager } = await import('../src/main/downloads')
+    const root = tmp()
+    const folder = join(root, 'Downloads')
+    const { mkdirSync } = await import('node:fs')
+    mkdirSync(folder)
+    class FakeItem extends EventEmitter {
+      savePath = ''
+      constructor(readonly name: string) {
+        super()
+      }
+      getFilename = (): string => this.name
+      getURL = (): string => `https://files.example.com/${this.name}`
+      getMimeType = (): string => 'application/pdf'
+      getTotalBytes = (): number => 4
+      getReceivedBytes = (): number => 4
+      setSavePath = (path: string): void => void (this.savePath = path)
+      finish(): void {
+        writeFileSync(this.savePath, 'pdf!')
+        this.emit('done', {}, 'completed')
+      }
+    }
+    const normal = new EventEmitter()
+    const privateSession = new EventEmitter()
+    const manager = new DownloadManager(normal as never, join(root, 'data'), folder, {
+      prefs: () => ({ downloadDir: null, askWhereToSave: false }),
+      origin: () => ({ tabId: null, byAgent: false, windowId: null }),
+      classify: () => 'none',
+      broadcast: () => undefined,
+      notify: () => undefined,
+      appFocused: () => true,
+    })
+    manager.attach(privateSession as never, true)
+    const secret = new FakeItem('secret.pdf')
+    privateSession.emit('will-download', {}, secret, null)
+    const open = new FakeItem('open.pdf')
+    normal.emit('will-download', {}, open, null)
+    secret.finish()
+    open.finish()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const secretId = manager.list().find((d) => d.filename === 'secret.pdf')!.id
+    const { app } = appWith(tmp())
+    expect(companionFile(app, ctx, 'download:open.pdf')).toMatchObject({ name: 'open.pdf', type: 'application/pdf' })
+    expect(() => companionFile(app, ctx, `download:${secretId}`)).toThrow(/no download/)
+    expect(() => companionFile(app, ctx, 'download:secret.pdf')).toThrow(/no download/)
+  })
+})
