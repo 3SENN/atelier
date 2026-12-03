@@ -498,6 +498,23 @@ export function acceptsFile(accept: readonly string[], name: string, type: strin
   })
 }
 
+/**
+ * PT-05: whether a file fetched from a tab's address is one an Open with
+ * entry takes. The type the server says it sent decides; the address's
+ * extension counts only when it names none (or a generic one), so a login or
+ * error page at …/report.pdf is never handed to a PDF app. `guessed` is the
+ * type the file name suggests.
+ */
+export function servedFileTaken(accept: readonly string[], name: string, served: string, guessed: string): boolean {
+  const sent = served.split(';')[0]?.trim().toLowerCase() ?? ''
+  const real = sent !== '' && sent !== 'application/octet-stream'
+  if (!real) return acceptsFile(accept, name, guessed)
+  const types = accept.filter((a) => !a.trim().startsWith('.'))
+  // A web page is never a file, unless the entry asks for one by type.
+  if ((sent === 'text/html' || sent === 'application/xhtml+xml') && !types.some((a) => a.trim().toLowerCase() === sent)) return false
+  return types.length > 0 ? acceptsFile(types, name, sent) : acceptsFile(accept, name, sent)
+}
+
 export interface PackMenuItem {
   id: string
   title: string

@@ -401,8 +401,8 @@ export class AgentSession {
       companionName: () => this.#companionName(),
       content: () => this.#content,
       emit: (event) => this.#emit(event),
-      // As produced files do (below): the newest turn with details, else the one streaming.
-      turnId: () => (this.#content ? Object.keys(this.#content.details).at(-1) : undefined) ?? this.#turnId,
+      // As produced files do (below): the reply streaming now, else the newest turn with details.
+      turnId: () => this.#turnId ?? (this.#content ? (Object.keys(this.#content.details).at(-1) ?? null) : null),
       waiting: (kind) => this.#waitingOn(kind),
       persist: () => this.#persist({}, false),
       actWithoutAsking: () => this.#actWithoutAsking,
@@ -1353,14 +1353,18 @@ export class AgentSession {
       blocks,
       session: content.engineSession ?? null,
       signal,
-      emit: (event) => this.#emit(event),
+      emit: (event) => {
+        // The reply streaming now (an engine reports its details only when a turn ends), so files and cards made during it join it.
+        if ('turnId' in event && typeof event.turnId === 'string') this.#turnId = event.turnId
+        this.#emit(event)
+      },
       details: (details) => {
         content.details[details.turnId] = effort ? { ...details, effort } : details // DC-15
         this.#agentTools.recordTurn(details.turnId, details.model, details.usage, details.engine ?? backend.engine)
       },
       // Files the reply saved go to Library › Files, as the API container's do.
       library: () => this.#richChat.deps?.libraryFiles(),
-      produced: (file) => this.#emit({ type: 'file-produced', turnId: Object.keys(content.details).at(-1) ?? this.#turnId ?? randomUUID(), file }),
+      produced: (file) => this.#emit({ type: 'file-produced', turnId: this.#turnId ?? Object.keys(content.details).at(-1) ?? randomUUID(), file }),
       setSession: (session) => {
         content.engineSession = session
         this.#persist({}, false)

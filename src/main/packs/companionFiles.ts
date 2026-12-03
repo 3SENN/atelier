@@ -48,8 +48,8 @@ export function companionFile(app: AppContext, ctx: Pick<ClientToolContext, 'cha
   switch (kind) {
     case 'download': {
       const all = downloadManager()?.list() ?? []
-      // The list is newest first: by name, the latest download of it.
-      const d = all.find((x) => x.id === rest) ?? all.find((x) => same(x.filename, rest))
+      // The list is newest first: by name, the latest finished download of it, else the latest (to say it hasn't finished).
+      const d = all.find((x) => x.id === rest) ?? all.find((x) => same(x.filename, rest) && x.state === 'completed') ?? all.find((x) => same(x.filename, rest))
       if (!d) throw new Error(`There is no download "${rest}".`)
       if (d.state !== 'completed') throw new Error(`The download "${d.filename}" hasn’t finished.`)
       const file = fileAt(d.path, d.filename)
