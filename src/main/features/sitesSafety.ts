@@ -11,6 +11,7 @@ import { toProxyConfig } from '@shared/proxy'
 import { AUTO_RETRY_KINDS, hostOfUrl, netErrorName, type PageErrorDetails, type PageNoticeProps } from '@shared/safety'
 import type { SiteServices } from '@shared/services/sites'
 import { DEFAULT_SITE_SETTINGS, type SiteSettings } from '@shared/sites'
+import { DEFAULT_PROFILE_ID } from '@shared/profiles'
 import { adBlocker } from '../adblock'
 import { certificateDecisions, certificateDetails, installCertificateRecorder, pendingCertificates } from '../certificates'
 import { log } from '../log'
@@ -21,7 +22,7 @@ import { BlockedOnPage, downloadBlocked, gestures, isGestureInput, popupDecision
 import { registerPopupPolicy } from '../popupPolicy'
 import { clearOnExit, originOf, privacyLayer, privateWindowConfig, wantsClearOnExit } from '../privacy'
 import { farblingSeed } from '../privacy/fingerprint'
-import { profileOfContents } from '../profiles/windowProfiles'
+import { profileOfContents, profileOfWindowId } from '../profiles/windowProfiles'
 import { installChromeSurface } from '../chromeSurface'
 import { installClientHints } from '../clientHints'
 import { installSignInIdentity, isFirefoxRequest } from '../signInIdentity'
@@ -29,6 +30,7 @@ import { identity } from '../userAgent'
 import { safety, safetyLayer } from '../safety'
 import { privacyExceptions } from '../privacy/exceptions' // privacy pack
 import { httpsUpgrades } from '../privacy/httpsFirst' // privacy pack
+import type { SettingsStore } from '../settings'
 import { contentLayer } from '../siteContent'
 import { sites } from '../sites'
 import { storageCategories } from '../storage'
@@ -66,6 +68,47 @@ interface TabEntry {
 
 type PrivacyCache = Pick<Settings, 'blockThirdPartyCookies' | 'globalPrivacyControl' | 'cleanLinks' | 'fingerprintProtection' | 'clearOnExit' | 'proxy' | 'popupBlocking' | 'adblock'>
 
+const PROFILE_PARTITION = /^persist:atelier-profile-(.+)$/
+
+/** The profile a browsing session's partition belongs to; a private window's in-memory one says nothing (its window does). */
+export function profileOfPartition(partition: string): string {
+  return PROFILE_PARTITION.exec(partition)?.[1] ?? DEFAULT_PROFILE_ID
+}
+
+/** Each browsing session's profile: its partition's, or for a private window, its window's (set as sessions and windows arrive). */
+const sessionProfiles = new WeakMap<object, string>()
+
+/** The profile whose settings a session's pages follow (ST-06); the default one for a session never seen. */
+export function profileOfSession(session: object | null | undefined): string {
+  return (session && sessionProfiles.get(session)) || DEFAULT_PROFILE_ID
+}
+
+export interface ProfilePrivacy {
+  /** A profile's switches (blocking third-party cookies, GPC, clean links, pop-ups), as its own settings say. */
+  of(profileId: string): PrivacyCache
+  stop(): void
+}
+
+/**
+ * Each profile's privacy switches, read once and kept until that profile's
+ * settings change (the privacy layer reads them on every request). They are
+ * saved per profile, so a session follows its own profile's, never the
+ * default profile's (ST-06).
+ */
+export function profilePrivacy(settings: Pick<SettingsStore, 'getFor' | 'on' | 'off'>): ProfilePrivacy {
+  const cache = new Map<string, PrivacyCache>()
+  const onChanged = (profileId: string, next: Settings): void => void cache.set(profileId, pick(next))
+  settings.on('profileChanged', onChanged)
+  return {
+    of(profileId) {
+      let cfg = cache.get(profileId)
+      if (!cfg) cache.set(profileId, (cfg = pick(settings.getFor(profileId))))
+      return cfg
+    },
+    stop: () => settings.off('profileChanged', onChanged),
+  }
+}
+
 export interface SafetyRuntime {
   services: Pick<SiteServices, 'pageErrors'> & { network: Pick<SiteServices['network'], 'check'> }
   session(session: Session, info: SessionInfo): void
@@ -81,15 +124,22 @@ export function createSafety(app: AppContext): SafetyRuntime {
   const webSessions = new WeakSet<Session>()
   const blockedPopups = new BlockedOnPage()
   const adblockAllowed = new Map<Session, Set<string>>()
+  let profiles: ProfilePrivacy | null = null
   let cfg: PrivacyCache | null = null
   let watch: NetworkWatch | null = null
   let started = false
   // Removed only by an explicit dispose(); quitting can still be cancelled, so before-quit leaves them in place.
   const stops: (() => void)[] = []
 
+  /** The app's proxy and the default profile's clear on exit (quitting clears every session). */
   const settings = (): PrivacyCache => {
     cfg ??= pick(app.settings.get())
     return cfg
+  }
+  /** A session's own profile's privacy switches. */
+  const privacyOf = (s: Session): PrivacyCache => {
+    const profileId = profileOfSession(s)
+    return profiles ? profiles.of(profileId) : pick(app.settings.getFor(profileId))
   }
   const siteRules = (session: Session | null | undefined, origin: string): SiteSettings => {
     try {
@@ -192,6 +242,7 @@ export function createSafety(app: AppContext): SafetyRuntime {
   const installSession = (s: Session, info: SessionInfo): void => {
     const web = isWebPartition(info.partition)
     sessions.add(s)
+    if (!sessionProfiles.has(s)) sessionProfiles.set(s, profileOfPartition(info.partition))
     // The blocker can arrive after the session; its layer is made once, on first use.
     let ad: WebRequestHooks | null = null
     const adLayer = (): WebRequestHooks | null => (ad ??= adBlocker()?.layer(s, topUrl) ?? null)
@@ -202,8 +253,9 @@ export function createSafety(app: AppContext): SafetyRuntime {
         onHeadersReceived: (d) => adLayer()?.onHeadersReceived?.(d) ?? null,
       },
       privacy: privacyLayer({
-        // SH-32b: a private window blocks third-party cookies whatever the setting (sign-in providers keep theirs, privacy.ts).
-        config: () => (info.private ? privateWindowConfig(settings()) : settings()),
+        // The session's own profile's switches; SH-32b: a private window blocks third-party cookies whatever the setting
+        // (sign-in providers keep theirs, privacy.ts).
+        config: () => (info.private ? privateWindowConfig(privacyOf(s)) : privacyOf(s)),
         topUrl,
         cookieRule: (origin) => siteRules(s, origin).cookies,
         // Protections down on a site (ads and trackers allowed there), as Shields down in Brave.
@@ -251,6 +303,9 @@ export function createSafety(app: AppContext): SafetyRuntime {
     if (started) return
     started = true
     cfg = pick(app.settings.get())
+    // The per-profile switches follow a change in any profile's settings.
+    profiles = profilePrivacy(app.settings)
+    stops.push(() => profiles?.stop())
     const onSettings = (next: Settings, previous: Settings): void => {
       cfg = pick(next)
       if (JSON.stringify(next.proxy) !== JSON.stringify(previous.proxy)) for (const s of sessions) applyProxy(s, next.proxy)
@@ -298,7 +353,7 @@ export function createSafety(app: AppContext): SafetyRuntime {
       } catch {
         farble = null
       }
-      const answer: PageConfig = { gpc: settings().globalPrivacyControl, farble }
+      const answer: PageConfig = { gpc: privacyOf(session).globalPrivacyControl, farble }
       event.returnValue = answer
     }
     ipcMain.on(PAGE.config, onConfig)
@@ -309,7 +364,7 @@ export function createSafety(app: AppContext): SafetyRuntime {
       registerPopupPolicy((d) => {
         const wc = d.tab.view.webContents
         const origin = originOf(wc.getURL())
-        const decision = popupDecision({ blockingOn: settings().popupBlocking, siteRule: origin ? siteRules(wc.session, origin).popups : 'default', userGesture: d.userGesture })
+        const decision = popupDecision({ blockingOn: privacyOf(wc.session).popupBlocking, siteRule: origin ? siteRules(wc.session, origin).popups : 'default', userGesture: d.userGesture })
         const e = entries.get(d.tab.id)
         if (decision === 'block' && e) notice(e, 'popup', d.url, blockedPopups.add(d.tab.id, d.url))
         return decision
@@ -434,7 +489,7 @@ export function createSafety(app: AppContext): SafetyRuntime {
         frameIsTop,
         userGesture: gestures.had(wc.id),
         siteRule: origin ? siteRules(wc.session, origin).popups : 'default',
-        blockingOn: settings().popupBlocking,
+        blockingOn: privacyOf(wc.session).popupBlocking,
       })
       if (!blocked) return
       details.preventDefault()
@@ -547,6 +602,8 @@ export function createSafety(app: AppContext): SafetyRuntime {
       installSession(s, info)
     },
     window(win) {
+      // A private window's in-memory session belongs to the window's profile (its partition doesn't say).
+      if (win.kind === 'private' && win.session) sessionProfiles.set(win.session, profileOfWindowId(win.id))
       // Both live as long as the window's TabManager does.
       win.tabs.decorate(decorate)
       win.tabs.cover((tab) => {
