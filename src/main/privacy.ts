@@ -167,11 +167,44 @@ export function privacyLayer(ctx: PrivacyContext): WebRequestHooks {
     },
     onHeadersReceived(d: OnHeadersReceivedListenerDetails) {
       if (!d.responseHeaders) return null
-      if (!cookiesBlocked(d.url, ctx.topUrl(d), ctx.config().blockThirdPartyCookies, ctx.cookieRule)) return null
-      const stripped = withoutHeader(d.responseHeaders, 'set-cookie')
-      return stripped.removed ? { responseHeaders: stripped.headers } : null
+      let headers = d.responseHeaders
+      let changed = false
+      // PV-16: no reporting endpoints, so the browser never sends a site or its partners reports about you.
+      const quiet = withoutReporting(headers)
+      if (quiet) {
+        headers = quiet
+        changed = true
+      }
+      if (cookiesBlocked(d.url, ctx.topUrl(d), ctx.config().blockThirdPartyCookies, ctx.cookieRule)) {
+        const stripped = withoutHeader(headers, 'set-cookie')
+        if (stripped.removed) {
+          headers = stripped.headers
+          changed = true
+        }
+      }
+      return changed ? { responseHeaders: headers } : null
     },
   }
+}
+
+/**
+ * PV-16, as Brave turns off the Reporting API and Network Error Logging:
+ * the response headers that set up reporting endpoints (`NEL`, `Report-To`,
+ * `Reporting-Endpoints`) are dropped, so Chromium never sends a site, or the
+ * analytics company it names, reports about failed connections, deprecated
+ * features or crashes on your computer. Pages work the same; only the
+ * reports stop. Null when there were none.
+ */
+const REPORTING_HEADERS = new Set(['nel', 'report-to', 'reporting-endpoints'])
+
+export function withoutReporting<T extends Record<string, string[]>>(headers: T): T | null {
+  let removed = false
+  const out: Record<string, string[]> = {}
+  for (const [key, value] of Object.entries(headers)) {
+    if (REPORTING_HEADERS.has(key.toLowerCase())) removed = true
+    else out[key] = value
+  }
+  return removed ? (out as T) : null
 }
 
 /** What clear-on-exit wipes, in the order it runs. */

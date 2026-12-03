@@ -4,7 +4,7 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useCallback, useEffect, useId, useState, type ReactElement } from 'react'
-import { Cookie, Lock, LockOpen, ShieldCheck, ShieldOff } from 'lucide-react'
+import { Cookie, Fingerprint, Lock, LockOpen, ShieldCheck, ShieldOff } from 'lucide-react'
 import type { MessageKey } from '@shared/i18n/core'
 import type { ConnectionSummary, CookieBannerState, PrivacySummary } from '@shared/privacyPack'
 import { call } from '../../../api'
@@ -71,6 +71,17 @@ export function SitePrivacySummary({ tabId }: { tabId: string }): ReactElement |
   const secure = summary.connection === 'https' || summary.connection === 'upgraded'
   const hidingHere = summary.cookieBanner !== 'allowed'
 
+  // PV-18: the site is forgotten when its last tab closes.
+  const setForget = async (on: boolean): Promise<void> => {
+    setSaving(true)
+    try {
+      await call('privacy', 'setException', 'forget', summary.host, on)
+      await load()
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const setHiding = async (on: boolean): Promise<void> => {
     setSaving(true)
     try {
@@ -115,6 +126,15 @@ export function SitePrivacySummary({ tabId }: { tabId: string }): ReactElement |
       {summary.cookieBanner !== 'off' && (
         <Switch size="sm" label={t('privacyPack.summary.bannerSwitch')} checked={hidingHere} disabled={saving} onChange={(on) => void setHiding(on).catch(() => undefined)} />
       )}
+      {/* PV-15: as Brave's Shields panel, whether fingerprinting protection applies here. */}
+      <div className="st-row">
+        <span className="st-row__glyph" aria-hidden>
+          <Fingerprint size={15} />
+        </span>
+        <span className="st-row__title st-row__grow">{t(summary.fingerprinting ? 'privacyPack.summary.fingerprinting' : 'privacyPack.summary.fingerprintingOff')}</span>
+      </div>
+      {/* PV-18 */}
+      <Switch size="sm" label={t('privacyPack.summary.forgetSwitch')} description={t('privacyPack.summary.forgetBody')} checked={summary.forget} disabled={saving} onChange={(on) => void setForget(on).catch(() => undefined)} />
     </section>
   )
 }

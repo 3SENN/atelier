@@ -4,7 +4,7 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useCallback, useEffect, useState, type ReactElement } from 'react'
-import { Cookie, Globe, LockKeyhole, RefreshCw } from 'lucide-react'
+import { Cookie, Eraser, Globe, LockKeyhole, RefreshCw } from 'lucide-react'
 import type { SettingsPatch } from '@shared/ipc'
 import { COOKIE_LISTS, type CookieListId, type CookieListStatus, type PrivacyExceptionKind, type PrivacyExceptions } from '@shared/privacyPack'
 import { call, errorText } from '../../../api'
@@ -18,7 +18,7 @@ import type { SettingsPageProps } from '../../pageTypes'
 // optional community lists and the sites left alone. Every switch applies
 // live: the next navigation for HTTPS-First, open pages at once for banners.
 
-const NO_EXCEPTIONS: PrivacyExceptions = { https: [], cookieBanners: [] }
+const NO_EXCEPTIONS: PrivacyExceptions = { https: [], cookieBanners: [], forget: [] }
 
 function ExceptionRows({ hosts, kind, onRemove }: { hosts: string[]; kind: PrivacyExceptionKind; onRemove(kind: PrivacyExceptionKind, host: string): void }): ReactElement {
   const t = useT()
@@ -147,6 +147,13 @@ export function PrivacyPackSections({ settings, update }: SettingsPageProps): Re
             description={exceptions.cookieBanners.length ? t('privacyPack.cookies.shownBody') : t('privacyPack.cookies.shownNone')}
           />
           <ExceptionRows hosts={exceptions.cookieBanners} kind="cookieBanners" onRemove={remove} />
+        </Card>
+      </Section>
+      {/* PV-18: sites whose cookies and data go once their last tab closes (turned on in site info). */}
+      <Section title={t('privacyPack.forget.section')}>
+        <Card>
+          <Row anchor="forget-sites" icon={<Eraser />} title={t('privacyPack.forget.title')} description={exceptions.forget.length ? t('privacyPack.forget.body') : t('privacyPack.forget.none')} />
+          <ExceptionRows hosts={exceptions.forget} kind="forget" onRemove={remove} />
         </Card>
       </Section>
     </>

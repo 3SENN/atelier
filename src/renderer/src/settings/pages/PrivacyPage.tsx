@@ -21,6 +21,7 @@ import { CLEAR_CACHE, CLEAR_SITE_DATA } from '../logic/clearData'
 import type { SettingsPageProps } from '../pageTypes'
 import { PrivacySections } from '../sections/privacy/PrivacySections'
 import { PrivacyPackSections } from '../sections/privacy/PrivacyPackSections' // privacy pack
+import { DangerousSitesSection, FilterListsSection } from '../sections/privacy/ShieldsSections' // PV-12 to PV-14
 import { CrashReportsRow } from '../../diagnostics/CrashReportsRow'
 import { SiteSettingsPage } from './SiteSettingsPage'
 import { PermissionsHubPage } from '../permissions/PermissionsHubPage'
@@ -114,6 +115,10 @@ export function PrivacyPage({ settings, update, tabId, view, openClear, onOpenSe
           </Row>
         </Card>
       </Section>
+
+      {/* PV-12, PV-13: the blocker's lists, extra lists and your own filters; PV-14: dangerous sites. */}
+      <FilterListsSection settings={settings} update={update} tabId={tabId} />
+      <DangerousSitesSection settings={settings} update={update} tabId={tabId} />
 
       {/* Privacy pack: HTTPS-First and cookie banners. */}
       <PrivacyPackSections settings={settings} update={update} tabId={tabId} />

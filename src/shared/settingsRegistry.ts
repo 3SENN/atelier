@@ -19,7 +19,7 @@ import { NOTIFICATION_CATEGORIES, type NotificationCategory } from './notificati
 import { PROFILE_HUE_IDS, DEFAULT_PROFILE_HUE } from './profile'
 import { ACCENT_CHOICES, PACK_ACCENT_PATTERN, type PackAccentChoice } from './theme'
 import { SITE_PERMISSIONS, type SitePermission } from './sites'
-import { COOKIE_LIST_IDS, type CookieListId } from './privacyPack' // privacy pack
+import { AD_LIST_IDS, COOKIE_LIST_IDS, CUSTOM_FILTERS_MAX, WEBRTC_POLICIES, type AdListId, type CookieListId, type WebrtcPolicy } from './privacyPack' // privacy pack
 import { READER_FONTS, READER_RATE, READER_TEXT_SIZE, READER_THEMES, READER_WIDTHS } from './readerPrefs' // reader
 import { TRANSLATE_DEFAULTS, TRANSLATE_SETTINGS_SCHEMA, type TranslateSettings } from './translate' // translate
 
@@ -90,6 +90,8 @@ export const SETTINGS = defineSettings({
   mediaCard: { scope: 'app', schema: z.boolean(), default: false },
   nowPlayingButton: { scope: 'app', schema: z.boolean(), default: true }, // MD-01
   tabSleepMinutes: { scope: 'app', schema: z.number().int().min(5).max(1440).nullable(), default: 120 },
+  /** SS-07b: sites whose tabs never sleep (registrable domains), as Brave's "Always keep these sites active". */
+  tabSleepExceptions: { scope: 'app', schema: z.array(z.string().min(1).max(253).regex(/^[a-z0-9.-]+$/)).max(200), default: [] as string[] },
   memorySaver: { scope: 'app', schema: z.boolean(), default: true }, // resourceSaver.ts
   energySaver: { scope: 'app', schema: z.boolean(), default: true },
   proxy: {
@@ -139,6 +141,17 @@ export const SETTINGS = defineSettings({
   hideCookieBanners: { scope: 'profile', schema: z.boolean(), default: true },
   cookieBannerLists: { scope: 'profile', schema: z.array(z.enum(COOKIE_LIST_IDS)).max(COOKIE_LIST_IDS.length), default: [] as CookieListId[] },
   adblock: { scope: 'profile', schema: z.boolean(), default: true },
+  // ── Brave's protections, locally ── (src/main/privacy: filter lists, dangerous sites, fingerprinting, WebRTC)
+  /** PV-13: extra lists for the ad and tracker blocker (one engine serves every profile). */
+  adblockLists: { scope: 'app', schema: z.array(z.enum(AD_LIST_IDS)).max(AD_LIST_IDS.length), default: [] as AdListId[] },
+  /** PV-13: your own filters, in Adblock Plus and uBlock Origin syntax. */
+  adblockCustomFilters: { scope: 'app', schema: z.string().max(CUSTOM_FILTERS_MAX), default: '' },
+  /** PV-14: warn before dangerous sites from malware-filter's lists, checked on this computer. */
+  dangerousSiteLists: { scope: 'app', schema: z.boolean(), default: true },
+  /** PV-15: Brave's standard fingerprinting protection (small per-site noise, capped device details). */
+  fingerprintProtection: { scope: 'profile', schema: z.boolean(), default: true },
+  /** PV-17: Chromium's WebRTC IP handling policy, as Brave offers it ('default' is Chromium's and Brave's own). */
+  webrtcPolicy: { scope: 'app', schema: z.enum(WEBRTC_POLICIES), default: 'default' as WebrtcPolicy },
   // ── site permission defaults ── (Settings › Privacy › Site permissions; read by src/main/permissions.ts)
   /** A permission missing here asks; 'block' refuses it on every site without a stored answer of its own. */
   sitePermissionDefaults: { scope: 'profile', schema: z.partialRecord(z.enum(SITE_PERMISSIONS as [SitePermission, ...SitePermission[]]), z.enum(['ask', 'block'])), default: {} as Partial<Record<SitePermission, 'ask' | 'block'>> },

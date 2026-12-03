@@ -24,7 +24,7 @@ import { captureTracker } from '../capture'
 import { MediaSessions } from '../mediaSessions'
 import { AutoPip } from '../pip'
 import { chatIdOf } from '../tabState'
-import { EDITED_FORMS_SCRIPT, TabSleeper, canSleep } from '../tabSleep'
+import { EDITED_FORMS_SCRIPT, TabSleeper, canSleep, keptActive } from '../tabSleep'
 import { ResourceWatch, onResourceChange, readPressure, resourceState, setResourceWatch, sleepMinutesNow } from '../resourceSaver'
 import { isServing } from '../packs/serving'
 import { TearOff } from '../tearOff'
@@ -402,6 +402,8 @@ export const tabsFeature: Feature = {
               agentControlled: t.agentControlled,
               asleep: tabs.isAsleep(t.id),
               chromeDrawn: tabs.isChromeDrawn(t),
+              // SS-07b: sites the person keeps active never sleep, whatever the savers say.
+              keepActive: keptActive(t.view.webContents.getURL(), ctx.settings.get().tabSleepExceptions),
               lastActiveAt: t.lastActiveAt,
             },
             now,

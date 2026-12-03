@@ -9,7 +9,7 @@ import { tabIdSchema, type SchemaMap } from '../schemas/types'
 
 // The privacy pack's zod contracts (src/main/services.ts spreads them).
 
-const kind = z.enum(['https', 'cookieBanners'])
+const kind = z.enum(['https', 'cookieBanners', 'forget'])
 const host = z.string().min(1).max(253)
 
 export const PRIVACY_PACK_SCHEMAS: SchemaMap<PrivacyPackServices> = {
@@ -20,5 +20,9 @@ export const PRIVACY_PACK_SCHEMAS: SchemaMap<PrivacyPackServices> = {
     cookieLists: z.tuple([]),
     updateCookieLists: z.tuple([]),
     cleanLink: z.tuple([z.string().min(1).max(8192)]),
+    filterLists: z.tuple([]),
+    updateFilterLists: z.tuple([]),
+    threatLists: z.tuple([]),
+    updateThreatLists: z.tuple([]),
   },
 }

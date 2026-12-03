@@ -198,7 +198,7 @@ describe('privacy', () => {
   it('cleans links only on a tab’s own navigations, with the switch on (PV-06)', () => {
     const tab = (cleanLinks: boolean, isTab: boolean) =>
       privacyLayer({ config: () => ({ blockThirdPartyCookies: false, globalPrivacyControl: false, cleanLinks }), topUrl: () => null, cookieRule: rules(), isTabNavigation: () => isTab })
-    const d = { id: 1, url: 'https://shop.example/?fbclid=1&id=2', referrer: 'https://social.example/', method: 'GET', resourceType: 'mainFrame', webContentsId: 3 } as unknown as OnBeforeRequestListenerDetails
+    const d = { id: 1, url: 'https://shop.example/?fbclid=1&id=2', referrer: 'https://social.example/', initiatorOrigin: 'https://social.example', method: 'GET', resourceType: 'mainFrame', webContentsId: 3 } as unknown as OnBeforeRequestListenerDetails
     expect(tab(true, true).onBeforeRequest?.(d)).toEqual({ redirectURL: 'https://shop.example/?id=2' })
     expect(tab(false, true).onBeforeRequest?.(d)).toBeNull()
     expect(tab(true, false).onBeforeRequest?.(d)).toBeNull()

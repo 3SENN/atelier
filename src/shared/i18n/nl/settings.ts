@@ -122,6 +122,13 @@ export const settings = {
   'settings.general.memorySaver.description': 'Als je computer weinig geheugen over heeft, slapen tabbladen op de achtergrond binnen enkele minuten, en wat alleen voor de snelheid geladen blijft, wordt losgelaten.',
   'settings.general.energySaver': 'Energiebesparing',
   'settings.general.energySaver.description': 'Op de accu slapen tabbladen op de achtergrond na hooguit een halfuur en wordt niets geladen voordat je het nodig hebt.',
+  // SS-07b: sites whose tabs never sleep (KeepActiveSites).
+  'settings.general.keepActive': 'Houd deze sites altijd actief',
+  'settings.general.keepActive.description': 'Hun tabbladen slapen nooit, ook niet met de geheugenbesparing of energiebesparing aan.',
+  'settings.general.keepActive.none': 'Voeg een site toe waarvan de tabbladen nooit mogen slapen, zoals een chat- of muzieksite, ook niet met de geheugenbesparing of energiebesparing aan.',
+  'settings.general.keepActive.add': 'Voeg toe',
+  'settings.general.keepActive.invalid': 'Dat is geen site. Typ een adres zoals example.com.',
+  'settings.general.keepActive.duplicate': 'Die site staat al op de lijst.',
   'settings.general.tabSleep.minutes': '{count, plural, one {Na # minuut} other {Na # minuten}}',
   'settings.general.tabSleep.hours': '{count, plural, one {Na # uur} other {Na # uur}}',
   'settings.appearance.title': 'Weergave',

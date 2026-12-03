@@ -11,13 +11,14 @@ import { readJson } from '../stores'
 import { hostKey } from './httpsFirst'
 
 // The privacy pack's per-site exceptions (Settings › Privacy): sites the
-// person let load without HTTPS (Continue to site on the HTTPS-First page)
-// and sites where cookie banners are left alone. One file per profile,
+// person let load without HTTPS (Continue to site on the HTTPS-First page),
+// sites where cookie banners are left alone, and sites forgotten when their
+// last tab closes (PV-18, by registrable domain; privacy/forget.ts). One file per profile,
 // privacy-exceptions.json beside sites.json; a private window keeps its own
 // in memory and forgets them when it closes.
 
 const FILE = 'privacy-exceptions.json'
-const KINDS: readonly PrivacyExceptionKind[] = ['https', 'cookieBanners']
+const KINDS: readonly PrivacyExceptionKind[] = ['https', 'cookieBanners', 'forget']
 /** Enough for anyone's real list; a runaway caller can't grow the file without bound. */
 export const MAX_EXCEPTIONS = 2000
 
@@ -31,7 +32,7 @@ export function validHost(host: string): string | null {
 export class PrivacyExceptionStore {
   /** Null keeps everything in memory (private windows). */
   readonly file: string | null
-  readonly #lists: Record<PrivacyExceptionKind, Set<string>> = { https: new Set(), cookieBanners: new Set() }
+  readonly #lists: Record<PrivacyExceptionKind, Set<string>> = { https: new Set(), cookieBanners: new Set(), forget: new Set() }
 
   constructor(file: string | null) {
     this.file = file
@@ -69,7 +70,7 @@ export class PrivacyExceptionStore {
   }
 
   list(): PrivacyExceptions {
-    return { https: [...this.#lists.https].sort(), cookieBanners: [...this.#lists.cookieBanners].sort() }
+    return { https: [...this.#lists.https].sort(), cookieBanners: [...this.#lists.cookieBanners].sort(), forget: [...this.#lists.forget].sort() }
   }
 
   #save(): void {

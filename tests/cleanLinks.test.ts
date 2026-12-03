@@ -190,8 +190,9 @@ describe('the mux layer', () => {
       onClean: (kind, from, to) => seen.push({ kind, from, to }),
       ...over,
     })
-    const request = (id: number, url: string, referrer = '', extra: Partial<OnBeforeRequestListenerDetails> = {}) =>
-      layer.onBeforeRequest({ id, url, referrer, method: 'GET', resourceType: 'mainFrame', webContentsId: 1, timestamp: 0, uploadData: [], ...extra } as unknown as OnBeforeRequestListenerDetails)
+    // The initiator is the origin that started the navigation (Chromium's initiatorOrigin); none for a typed address.
+    const request = (id: number, url: string, initiator = '', extra: Partial<OnBeforeRequestListenerDetails> = {}) =>
+      layer.onBeforeRequest({ id, url, referrer: '', ...(initiator ? { initiatorOrigin: new URL(initiator).origin } : {}), method: 'GET', resourceType: 'mainFrame', webContentsId: 1, timestamp: 0, uploadData: [], ...extra } as unknown as OnBeforeRequestListenerDetails)
     return { request, seen }
   }
 
@@ -200,6 +201,14 @@ describe('the mux layer', () => {
     expect(request(1, 'https://shop.example/?fbclid=abc&id=2', 'https://social.example/feed')).toEqual({ redirectURL: 'https://shop.example/?id=2' })
     expect(request(1, 'https://shop.example/?id=2')).toBeNull()
     expect(seen).toEqual([{ kind: 'params', from: 'https://shop.example/?fbclid=abc&id=2', to: 'https://shop.example/?id=2' }])
+  })
+
+  it('judges same-site by the initiator, not the referrer: a rel=noreferrer link on the same site keeps its parameters', () => {
+    const { request } = setup()
+    // Referrer empty (rel=noreferrer, a no-referrer policy or an https to http downgrade), initiator the page's origin.
+    expect(request(13, 'https://www.youtube.com/watch?v=abc&si=xyz', '', { initiatorOrigin: 'https://www.youtube.com' } as Partial<OnBeforeRequestListenerDetails>)).toBeNull()
+    // An opaque initiator (a sandboxed frame, a data: page) is never the same site.
+    expect(request(14, 'https://shop.example/?fbclid=1', '', { initiatorOrigin: 'null' } as Partial<OnBeforeRequestListenerDetails>)).toEqual({ redirectURL: 'https://shop.example/' })
   })
 
   it('keeps parameters a site passes along itself, by link or by redirect', () => {

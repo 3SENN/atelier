@@ -25,9 +25,10 @@ Official builds are on the [releases page](https://github.com/3SENN/atelier/rele
 ## Features
 
 - **A full browser.** Tabs and a sidebar, split view, link peek, bookmarks, history, downloads, find in page, reader
-  mode, translation, ad and tracker blocking with links cleaned of tracking (on Brave's lists), private windows that
-  look private, permission prompts, Chrome Web Store extensions, passwords and passkeys,
-  and import from Chrome, Arc, Brave, Edge, Vivaldi, Firefox and Safari.
+  mode, translation, ad and tracker blocking with daily-updated lists and links cleaned of tracking (on Brave's lists),
+  phishing and malware warnings checked on your computer, fingerprinting protection, private windows that look private,
+  permission prompts, Chrome Web Store extensions, passwords and passkeys, and import from Chrome, Arc, Brave, Edge,
+  Vivaldi, Firefox and Safari.
 - **A companion at work.** Anthropic's browser toolset in your real tabs, web search, persistent memory, MCP connectors,
   skills, scheduled routines, meetings with on-device transcription, and saved chat history. Anything consequential
   waits for your approval.
