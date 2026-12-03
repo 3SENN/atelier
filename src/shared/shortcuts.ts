@@ -235,6 +235,8 @@ export const MENU_ONLY_COMMANDS = [
   'group-tabs',
   // SH-69: Tidy tabs, from the command bar, the Tabs menu and the strip's and sidebar's menus.
   'tidy-tabs',
+  // SH-72: Keep open for the tab in front, from the Tabs menu and the command bar.
+  'keep-tab',
   // PT-02, PT-03: the page tools, from the main menu and the command bar.
   'take-screenshot',
   'pick-color',

@@ -6,6 +6,7 @@
 // Tab groups and tab state shared by main and the chrome. The
 // colour names are Atelier's own; their tokens (--group-<color>-fill, -text and
 // -ring) are defined for light and dark in styles.css.
+import { t } from './i18n/core'
 
 export const GROUP_COLORS = ['graphite', 'berry', 'honey', 'fern', 'lagoon', 'iris', 'coral', 'sage'] as const
 
@@ -32,6 +33,36 @@ export function closeAfterMs(choice: CloseAfter): number | null {
   return choice === 'never' ? null : CLOSE_AFTER_MS[choice]
 }
 
+/** SH-73: a tab or chat shows that it closes soon in the last quarter of the period: 6 h of a day, 42 h of a week, 7.5 days of a month. */
+export const CLOSING_SOON_SHARE = 0.25
+
+/** How long before it closes a tab or chat starts showing it, or null for never. */
+export function closingSoonMs(choice: CloseAfter): number | null {
+  const limit = closeAfterMs(choice)
+  return limit === null ? null : limit * CLOSING_SOON_SHARE
+}
+
+/** SH-73: how long until `at` when it falls in its last stretch (0 once it is due), else null. */
+export function closingSoonIn(at: number | null | undefined, now: number, choice: CloseAfter): number | null {
+  const stretch = closingSoonMs(choice)
+  if (at === null || at === undefined || stretch === null) return null
+  const left = at - now
+  return left <= stretch ? Math.max(0, left) : null
+}
+
+const MINUTE_MS = 60_000
+const HOUR_MS = 60 * MINUTE_MS
+
+/** SH-73: "in a few minutes", "in 25 minutes", "in 3 hours", "in 2 days": when something closes, in words. */
+export function closesInWords(ms: number): string {
+  const left = Number.isFinite(ms) ? Math.max(0, ms) : 0
+  if (left < 15 * MINUTE_MS) return t('tabs.closesIn.fewMinutes')
+  if (left < 50 * MINUTE_MS) return t('tabs.closesIn.minutes', { count: Math.round(left / (5 * MINUTE_MS)) * 5 })
+  const hours = Math.max(1, Math.round(left / HOUR_MS))
+  if (hours < 24) return t('tabs.closesIn.hours', { count: hours })
+  return t('tabs.closesIn.days', { count: Math.max(1, Math.round(left / DAY_MS)) })
+}
+
 /** How far a tab's page has got; drives the progress bar and favicon spinner (SS-01). */
 export type LoadStage = 'idle' | 'started' | 'response' | 'dom-ready' | 'finished'
 
@@ -51,6 +82,7 @@ export const TAB_INFO_DEFAULTS = {
   pageError: null,
   crashed: false,
   unresponsive: false,
+  closesAt: null,
 } as const satisfies Record<string, unknown>
 
 

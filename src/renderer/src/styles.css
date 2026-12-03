@@ -2588,6 +2588,19 @@ select {
 .tab--sleeping :is(.tab__icon, .tab__title) {
   opacity: 0.62;
 }
+/* SH-72, SH-73: the kept or closing-soon mark after the title, quiet at rest. */
+.tab__mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-tertiary);
+}
+.tabstrip--icon .tab__mark {
+  display: none;
+}
+/* SH-73: a strip tab is in the secondary tone at rest already, so closing soon goes one step quieter (still above 3.9:1). */
+.tab--closing:not(:hover) {
+  color: var(--chrome-faint);
+}
 /* A grouped tab carries its group's colour along the bottom edge. */
 .tab--grouped::before {
   content: '';

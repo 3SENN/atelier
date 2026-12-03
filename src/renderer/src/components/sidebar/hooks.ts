@@ -5,8 +5,8 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { ChatSummary } from '@shared/chats'
-import { edgeCues, type EdgeCue } from './logic/cues'
-import { closeChat, closeQuietChats, initialOpenChats, openChat, parseOpenChats, reopenChats, reorderChat, syncOpenChats, type OpenChatsState } from './logic/openChats'
+import { closingSoonMap, edgeCues, type EdgeCue } from './logic/cues'
+import { chatLeavesAt, closeChat, closeQuietChats, initialOpenChats, openChat, parseOpenChats, reopenChats, reorderChat, syncOpenChats, type OpenChatsState } from './logic/openChats'
 import { closeAfterMs, type CloseAfter } from '@shared/tabs'
 import { stableOrder } from './logic/order'
 import { atelier, call } from '../../api'
@@ -78,6 +78,8 @@ export interface OpenChats {
   /** Undo for Clear: these chats come back on top, in this order. */
   restore(ids: readonly string[]): void
   reorder(id: string, index: number): void
+  /** SH-73: when an open chat leaves the section by itself (chatLeavesAt), or null when it won't. */
+  leavesAt(chat: ChatSummary): number | null
 }
 
 /**
@@ -108,16 +110,47 @@ export function useOpenChats(chats: readonly ChatSummary[] | null, chatTabIds: r
       // Storage can be unavailable; the section still works for this session.
     }
   }, [state])
-  return useMemo(
-    () => ({
+  return useMemo(() => {
+    const keep = new Set(chatTabIds)
+    const maxAgeMs = closeAfterMs(closeAfter)
+    return {
       order: state.order,
       open: (id: string) => setState((s) => openChat(s, id)),
       close: (id: string, lastActiveAt: number) => setState((s) => closeChat(s, id, lastActiveAt, Date.now())),
       restore: (ids: readonly string[]) => setState((s) => reopenChats(s, ids)),
       reorder: (id: string, index: number) => setState((s) => reorderChat(s, id, index)),
-    }),
-    [state.order],
-  )
+      leavesAt: (chat: ChatSummary) => chatLeavesAt(state, chat, maxAgeMs, keep),
+    }
+    // chatTabIds is read through tabKey.
+  }, [state.order, state.opened, closeAfter, tabKey])
+}
+
+/** How often the closing-soon marks look at the clock again (SH-73). */
+const CLOSING_SOON_TICK_MS = 30_000
+
+const signature = (soon: ReadonlyMap<string, string>): string => [...soon].map(([id, words]) => `${id}=${words}`).join('\n')
+
+/**
+ * SH-73: what of `entries` (a tab's closesAt, a chat's leave time) is in its
+ * last stretch before it closes by itself, with the words for when. The
+ * clock is read every half minute, but the caller redraws only when a mark
+ * or its words change; with the setting at never nothing ticks.
+ */
+export function useClosingSoon(entries: readonly { id: string; at: number | null }[], choice: CloseAfter): ReadonlyMap<string, string> {
+  const [tick, setTick] = useState(0)
+  const key = entries.map((e) => `${e.id}:${e.at ?? ''}`).join('\n')
+  // entries is read through key; tick says the clock moved a mark.
+  const soon = useMemo(() => closingSoonMap(entries, Date.now(), choice), [key, tick, choice])
+  const shown = useRef(soon)
+  shown.current = soon
+  useEffect(() => {
+    if (closeAfterMs(choice) === null || entries.every((e) => e.at === null)) return
+    const timer = setInterval(() => {
+      if (signature(closingSoonMap(entries, Date.now(), choice)) !== signature(shown.current)) setTick((n) => n + 1)
+    }, CLOSING_SOON_TICK_MS)
+    return () => clearInterval(timer)
+  }, [key, choice])
+  return soon
 }
 
 /**

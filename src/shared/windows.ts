@@ -38,6 +38,8 @@ export interface SavedTab {
   index: number
   /** SH-71: when you last used the tab, so its age survives a restart (absent in files from before). */
   lastActiveAt?: number
+  /** SH-72: kept open (never closed by age or a tidy-up); written only when true. */
+  kept?: boolean
 }
 
 export interface SavedGroup {

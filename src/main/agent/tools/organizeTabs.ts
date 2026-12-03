@@ -15,7 +15,8 @@ import { CLIENT_TOOL_RESULT_MAX, clientTool, registerClientTool, type ClientTool
 // its chat belongs to and arranges them as you would in the sidebar: make a
 // group, add or take out tabs, rename, recolour, fold, end a group, Group tabs
 // (DC-18) and Tidy tabs (SH-69). Grouping never closes anything; Tidy closes
-// duplicates only, and both automatic runs show their toast with Undo.
+// duplicates only, never a tab you keep open (SH-72), and both automatic runs
+// show their toast with Undo.
 
 export const ORGANIZE_TABS = 'organize_tabs'
 
@@ -107,6 +108,8 @@ export async function organizeTabs(input: OrganizeTabsInput, win: WindowContext,
           host,
           url: clip(info.url, LIST_URL_MAX),
           pinned: t.pinned,
+          // SH-72: the user keeps this tab open; nothing closes it but the user.
+          kept: t.kept,
           group_id: tabs.groupOf(t.id),
           active: t.id === active,
           // SH-71: the tab in view (a split side too) is in use now.
@@ -171,6 +174,7 @@ const DESCRIPTION = [
   'See and arrange the tabs and tab groups in the user’s browser window.',
   'Actions: "list" (tabs with ids, titles, hosts, groups and minutes since used, and the groups); "group" (tab_ids into a new group with an optional name and color, or into group_id); "remove_from_group" (tab_ids); "update_group" (group_id with name, color or collapsed to fold or open it); "ungroup" (group_id: ends the group, its tabs stay open); "group_automatically" (loose tabs by site or topic, or only tab_ids); "tidy" (closes duplicate tabs, groups loose tabs and folds groups unused for an hour).',
   'Grouping never closes a tab. Only "tidy" closes tabs, and only duplicates; use it when the user asked to clean up. The automatic runs tell the user what changed, with Undo.',
+  'Tabs listed with "kept": true are ones the user chose to keep open: nothing here closes them, not even as a duplicate.',
   `Group colors: ${GROUP_COLORS.join(', ')}. Pinned tabs never join a group. Tab ids are the same as the browser tools' (t12).`,
 ].join(' ')
 

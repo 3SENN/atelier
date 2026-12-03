@@ -330,6 +330,7 @@ export class WindowManager {
     target.tabs.create(record.url, {
       index: record.index,
       pinned: record.pinned,
+      kept: record.kept === true,
       ...(record.groupId ? { groupId: record.groupId } : {}),
       history: { entries: record.entries.length ? record.entries : [{ url: record.url, title: record.title }], index: record.entryIndex },
     })
@@ -349,7 +350,7 @@ export class WindowManager {
         .all()
         .map((t) => win.tabs.info(t))
         .filter((i) => isRestorableUrl(i.url))
-        .map((i) => ({ url: i.url, title: i.title, pinned: i.pinned, groupId: null, entries: [{ url: i.url, title: i.title }], index: 0 }))
+        .map((i) => ({ url: i.url, title: i.title, pinned: i.pinned, groupId: null, entries: [{ url: i.url, title: i.title }], index: 0, ...(i.kept ? { kept: true } : {}) }))
     }
     // CH-30: a private chat's tab can't come back (nothing of the chat was saved), so neither a reopen nor a restore brings it.
     tabs = tabs.filter((t) => this.#keeps(t.url))
@@ -436,7 +437,7 @@ function closedTabRecord(win: WindowContext, tab: Tab, index: number): ClosedRec
       entryIndex = Math.max(0, kept.findIndex((e) => e.url === info.url))
     }
   }
-  return { kind: 'tab', title: info.title, url: info.url, closedAt: Date.now(), index, pinned: tab.pinned, entries, entryIndex, groupId: (info as { groupId?: string | null }).groupId ?? null }
+  return { kind: 'tab', title: info.title, url: info.url, closedAt: Date.now(), index, pinned: tab.pinned, entries, entryIndex, groupId: (info as { groupId?: string | null }).groupId ?? null, ...(tab.kept ? { kept: true } : {}) }
 }
 
 /** Quit when the last window closes, except on macOS where apps stay in the Dock. */

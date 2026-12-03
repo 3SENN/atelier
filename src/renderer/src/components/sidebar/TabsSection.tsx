@@ -6,14 +6,14 @@
 import type { KeyboardEvent, MouseEvent, PointerEvent, ReactElement } from 'react'
 import type { TabInfo, TabsSnapshot } from '@shared/ipc'
 import type { Bookmark } from '@shared/services'
-import type { TabGroup } from '@shared/tabs'
+import type { CloseAfter, TabGroup } from '@shared/tabs'
 import { ArrowDownToLine, Plus, Unlink2, Volume2, VolumeX, X } from 'lucide-react'
 import { atelier, call } from '../../api'
 import { t } from '../../i18n/useT'
 import { tabFace } from './logic/tabFace' // DS-67
 import { MOTION, RelativeTime, Skeleton, StatusDot, cx, usePresenceList, type PresencePhase } from '../../ui'
 import { useCompanionById, useShell } from '../shellContext'
-import { chatCard, splitCard, tabCard } from './cardContent'
+import { chatCard, keepChoice, splitCard, tabCard } from './cardContent'
 import { CompanionAvatarById } from './CompanionAvatar'
 import { currentDrag, useDragSource, useDropZone, type DragEntry, type TextDrop } from './dnd'
 import { GroupRow } from './GroupRow'
@@ -22,7 +22,9 @@ import { leadId, type ListItem } from './logic/groups'
 import { chatIdOfUrl, pinnedColumns, type TabRowItem } from './logic/order'
 import { isSelected } from './logic/selection'
 import { activateTab, clearTabs, openSplitRowMenu, openTabMenu } from './tabActions'
-import { TabIcon, agentColorVars, cssVars } from './util'
+import { RowMark, TabIcon, agentColorVars, cssVars } from './util'
+import { useClosingSoon } from './hooks'
+import { sweepable } from './logic/menus'
 
 interface RowHandlers {
   snapshot: TabsSnapshot
@@ -37,10 +39,23 @@ interface RowHandlers {
   onGroupCreated?(group: TabGroup): void
 }
 
-/** A tab's hover card: a chat tab shows the chat's preview, any other its page. */
-export function cardFor(tab: TabInfo): Promise<CardContent> {
+/** A tab's hover card: a chat tab shows the chat's preview, any other its page (and when it closes by itself, SH-73). */
+export function cardFor(tab: TabInfo, closesIn: string | null = null): Promise<CardContent> {
   const chatId = chatIdOfUrl(tab.url)
-  return chatId ? chatCard({ id: chatId, title: tab.title }) : tabCard(tab)
+  return chatId ? chatCard({ id: chatId, title: tab.title }) : tabCard(tab, closesIn)
+}
+
+/** The card's Keep open action (SH-73): the tab stops closing by itself. */
+export function keepFromCard(value: unknown): void {
+  const id = keepChoice(value)
+  if (id) void call('tabs', 'setKept', id, true)
+}
+
+/** SH-72, SH-73: a tab's mark: kept open, or closing soon (`closesIn` in words), with its tooltip. */
+export function tabMark(tab: TabInfo, closesIn: string | null): { mark: 'kept' | 'closing' | null; label: string } {
+  if (tab.kept && !tab.pinned) return { mark: 'kept', label: t('tabs.kept.tip') }
+  if (closesIn) return { mark: 'closing', label: t('tabs.closingSoon.tab', { when: closesIn }) }
+  return { mark: null, label: '' }
 }
 
 /** Hover-card handlers for a row (DS-92): the card follows after the dwell and leaves with the pointer. */
@@ -271,9 +286,11 @@ interface TabRowProps {
   group: TabGroup | null
   /** A drop of text would load in this row. */
   dropTarget: boolean
+  /** SH-73: when the tab closes by itself, in words, while it is in its last stretch. */
+  closesIn: string | null
 }
 
-function TabRow({ item, active, phase, props, handlers, gapBefore, dragging, focusable, group, dropTarget }: TabRowProps): ReactElement {
+function TabRow({ item, active, phase, props, handlers, gapBefore, dragging, focusable, group, dropTarget, closesIn }: TabRowProps): ReactElement {
   const lead = item.kind === 'tab' ? item.tab : item.primary
   const leaving = phase === 'exit'
   // Split rows drag as a pair: main moves the lead tab and the split follows it.
@@ -341,7 +358,8 @@ function TabRow({ item, active, phase, props, handlers, gapBefore, dragging, foc
   }
   const tab = item.tab
   const selected = isSelected(selection, tab.id)
-  const card = cardEvents(`tab:${tab.id}`, () => cardFor(tab), cardsOn)
+  const card = cardEvents(`tab:${tab.id}`, () => cardFor(tab, closesIn), cardsOn, { onChoose: keepFromCard })
+  const mark = tabMark(tab, closesIn)
   return (
     <div
       {...drag}
@@ -366,6 +384,7 @@ function TabRow({ item, active, phase, props, handlers, gapBefore, dragging, foc
         group && 'tab-row--grouped',
         tab.sleeping && 'tab-row--sleeping',
         tab.agentControlled && 'tab-row--agent',
+        mark.mark === 'closing' && 'tab-row--closing',
         gapBefore && 'side-row--gap-before',
         dragging && 'side-row--dragging',
         dropTarget && 'side-row--drop-target',
@@ -383,6 +402,7 @@ function TabRow({ item, active, phase, props, handlers, gapBefore, dragging, foc
           <span className="side-row__title">{tab.title || t('tabs.sidebarTabs.newTab')}</span>
         </>
       )}
+      <RowMark mark={mark.mark} label={mark.label} className="side-row__mark" />
       <TabBadges tab={tab} finished={props.finished.has(tab.id)} companionOfChat={props.companionOfChat} />
       <TrailingSlot lastUsed={props.showLastUsed ? tab.lastActiveAt : null} closeLabel={t('tabs.sidebarTabs.close', { value: tab.title || 'tab' })} closeTitle="Close tab (⌘W)" onClose={() => void atelier.tabs.close(tab.id)} />
     </div>
@@ -417,6 +437,8 @@ export interface TabsSectionProps {
   onDrop(entry: DragEntry, index: number): void
   /** Text or a link dropped onto a row or between rows. */
   onText(drop: TextDrop): void
+  /** SH-73: the close-unused-tabs setting; its period sets when a row starts showing it closes soon. */
+  closeAfter: CloseAfter
 }
 
 export function listItemKey(item: ListItem): string {
@@ -446,8 +468,13 @@ export function TabsSection(props: TabsSectionProps): ReactElement {
   const groups = new Map((snapshot.groups ?? []).map((g) => [g.id, g]))
   const isActive = (id: string): boolean => snapshot.activeId === id || (snapshot.split !== null && (snapshot.split.primaryId === id || snapshot.split.secondaryId === id))
   const rowCount = items.filter((i) => i.kind !== 'group').length
-  // Clear closes every unpinned tab in the window (Undo in the toast), so it shows while there is one.
-  const clearable = snapshot.tabs.some((tab) => !tab.pinned)
+  // Clear closes every unpinned tab you don't keep open (Undo in the toast), so it shows while there is one.
+  const clearable = snapshot.tabs.some(sweepable)
+  // SH-73: the tabs in their last stretch before closing by age, rechecked on a half-minute clock.
+  const closing = useClosingSoon(
+    snapshot.tabs.map((tab) => ({ id: tab.id, at: tab.closesAt })),
+    props.closeAfter,
+  )
   let visual = 0
   return (
     <section className={cx('side-section tabs-section', drop.gap !== null && 'side-section--drop')} aria-label={t('tabs.sidebarTabs.tabs')}>
@@ -502,6 +529,7 @@ export function TabsSection(props: TabsSectionProps): ReactElement {
               focusable={focusId === lead}
               group={group}
               dropTarget={drop.textTarget === lead}
+              closesIn={item.kind === 'tab' ? (closing.get(item.tab.id) ?? null) : null}
             />
           )
         })}

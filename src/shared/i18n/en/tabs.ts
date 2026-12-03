@@ -37,6 +37,11 @@ export const tabs = {
   'tabs.menu.groupTabs': 'Group Tabs Automatically',
   'tabs.menu.tidyTabs': 'Tidy Tabs',
   'tabs.menu.groupManyTabs': 'Group {count, plural, one {# Tab} other {# Tabs}} Automatically',
+  // Keep open (SH-72): the tab stays where it is and never closes by itself.
+  'tabs.menu.keepOpen': 'Keep Open',
+  'tabs.menu.dontKeepOpen': 'Don’t Keep Open',
+  'tabs.menu.keepManyOpen': 'Keep {count, plural, one {# Tab} other {# Tabs}} Open',
+  'tabs.menu.dontKeepManyOpen': 'Don’t Keep {count, plural, one {# Tab} other {# Tabs}} Open',
 
   // Groups (SH-23, SH-24).
   'tabs.group.expand': 'Expand Group',
@@ -73,6 +78,18 @@ export const tabs = {
   'tabs.autoClose.age.day': 'a day',
   'tabs.autoClose.age.week': 'a week',
   'tabs.autoClose.age.month': 'a month',
+  // Keep open (SH-72) and the closing-soon cue (SH-73).
+  'tabs.keep.command': 'Keep this tab open',
+  'tabs.keep.commandOff': 'Don’t keep this tab open',
+  'tabs.keep.subtitle': 'It won’t close by itself, with Tidy tabs or with Clear',
+  'tabs.keep.subtitleOff': 'It can close by itself again when you don’t use it',
+  'tabs.kept.tip': 'Kept open: never closed automatically',
+  'tabs.closingSoon.tab': 'Closes {when} unless you use it',
+  'tabs.closingSoon.chat': 'Leaves the sidebar {when} · Pin it to keep it',
+  'tabs.closesIn.fewMinutes': 'in a few minutes',
+  'tabs.closesIn.minutes': '{count, plural, one {in # minute} other {in # minutes}}',
+  'tabs.closesIn.hours': '{count, plural, one {in # hour} other {in # hours}}',
+  'tabs.closesIn.days': '{count, plural, one {in # day} other {in # days}}',
   'tabs.topic.work': 'Work',
   'tabs.topic.shopping': 'Shopping',
   'tabs.topic.news': 'News',
@@ -110,6 +127,7 @@ export const tabs = {
   'tabs.card.noRuns': 'No runs scheduled.',
   'tabs.card.moreRuns': '{count, plural, one {# more run} other {# more runs}}',
   'tabs.card.live': 'Live',
+  'tabs.card.keepOpen': 'Keep open',
 
   // Recent-tab switcher (SH-29).
   'tabs.recent.label': 'Recent tabs',
@@ -152,6 +170,7 @@ export const tabs = {
   'tabs.strip.microphone': 'Using your microphone',
   'tabs.strip.screen': 'Sharing your screen',
   'tabs.strip.loading': 'Loading',
+  'tabs.strip.kept': 'Kept open',
   'tabs.rail.label': '{brand} rail',
   'tabs.rail.newChat': 'New Chat',
   'tabs.rail.recent': 'Recent chats',
@@ -249,7 +268,7 @@ export const tabs = {
   'tabs.chats.search': 'Search chats',
   'tabs.chats.new': 'New chat',
   'tabs.clear.label': 'Clear',
-  'tabs.clear.tabsTitle': 'Close all unpinned tabs (you can undo it)',
+  'tabs.clear.tabsTitle': 'Close all tabs that aren’t pinned or kept open (you can undo it)',
   'tabs.clear.closed': 'Closed {count} tabs',
   'tabs.clear.closedOne': 'Closed 1 tab',
   'tabs.clear.what': 'Clear tabs',

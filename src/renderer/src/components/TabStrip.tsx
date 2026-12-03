@@ -27,14 +27,16 @@ import { NumberHints } from './sidebar/NumberHints'
 import { runShellMenu, shellMenuContext } from './sidebar/shellMenu'
 import { useRecentTabsSwitcher } from './sidebar/switcher'
 import { activateTab, openTabMenu, runTextDrop } from './sidebar/tabActions'
-import { cardEvents, cardFor } from './sidebar/TabsSection'
-import { TabIcon } from './sidebar/util'
+import { cardEvents, cardFor, keepFromCard, tabMark } from './sidebar/TabsSection'
+import { RowMark, TabIcon } from './sidebar/util'
+import { useClosingSoon } from './sidebar/hooks'
 
 // The horizontal layout's tab strip (SH-21). Pinned tabs are icons at the
 // leading edge; the other tabs shrink from about 200 to about 20 px and then
 // the strip scrolls, keeping the active tab in view. Groups are chips in
 // front of their tabs. Rows behave as in the sidebar: the same menus,
-// selection, hover cards (below the tab), drops, tear-off and number hints.
+// selection, hover cards (below the tab), drops, tear-off and number hints,
+// and the kept and closing-soon marks (SH-72, SH-73).
 
 /** The strip's hover card follows a little sooner than the sidebar's (SH-28). */
 const STRIP_DWELL_MS = 300
@@ -59,6 +61,8 @@ interface StripTabProps {
   dragActive: boolean
   unread: boolean
   onGroupCreated(group: TabGroup): void
+  /** SH-73: when the tab closes by itself, in words, while it is in its last stretch. */
+  closesIn: string | null
 }
 
 /** What the tab is capturing, in words: its marks' label and part of the tab's own. */
@@ -79,14 +83,16 @@ function CaptureMarks({ tab }: { tab: TabInfo }): ReactElement | null {
   )
 }
 
-function StripTab({ tab, props, order, gapBefore, group, dropTarget, dragActive, unread, onGroupCreated }: StripTabProps): ReactElement {
+function StripTab({ tab, props, order, gapBefore, group, dropTarget, dragActive, unread, onGroupCreated, closesIn }: StripTabProps): ReactElement {
   const { snapshot, bookmarks } = props
   const drag = useDragSource({ kind: 'tab', id: tab.id })
   const active = tab.id === snapshot.activeId
   const selected = isSelected(snapshot.selection ?? [], tab.id)
   const inSplit = snapshot.split !== null && (snapshot.split.primaryId === tab.id || snapshot.split.secondaryId === tab.id)
   const title = tab.title || t('tabs.card.newTab')
-  const card = cardEvents(`strip:${tab.id}`, () => cardFor(tab), !dragActive, { side: 'below', dwellMs: STRIP_DWELL_MS })
+  const card = cardEvents(`strip:${tab.id}`, () => cardFor(tab, closesIn), !dragActive, { side: 'below', dwellMs: STRIP_DWELL_MS, onChoose: keepFromCard })
+  // SH-72, SH-73: kept open, or closing soon; a pinned icon has no room for a mark.
+  const mark = tab.pinned ? { mark: null, label: '' } : tabMark(tab, closesIn)
   const status = [
     ...captureLabels(tab),
     tab.audible && !tab.muted && t('tabs.strip.audio'),
@@ -96,6 +102,7 @@ function StripTab({ tab, props, order, gapBefore, group, dropTarget, dragActive,
     unread && t('tabs.strip.unread'),
     inSplit && t('tabs.strip.split'),
     tab.sleeping && t('tabs.strip.sleeping'),
+    mark.label,
   ].filter(Boolean)
   return (
     <div
@@ -119,6 +126,7 @@ function StripTab({ tab, props, order, gapBefore, group, dropTarget, dragActive,
         inSplit && 'tab--split',
         group && 'tab--grouped',
         tab.sleeping && 'tab--sleeping',
+        mark.mark === 'closing' && 'tab--closing',
         gapBefore && 'tab--gap-before',
         tab.needsInput && 'tab--attention',
         unread && 'tab--unread',
@@ -141,6 +149,7 @@ function StripTab({ tab, props, order, gapBefore, group, dropTarget, dragActive,
     >
       <span className="tab__icon">{tab.restoring ? <Skeleton width={16} height={16} radius={4} /> : <TabIcon tab={tab} />}</span>
       {!tab.pinned && (tab.restoring ? <Skeleton className="tab__title" width="60%" height={10} radius={5} /> : <span className="tab__title">{title}</span>)}
+      <RowMark mark={mark.mark} label={mark.label} className="tab__mark" />
       <CaptureMarks tab={tab} />
       {tab.needsInput && <StatusDot status="needs-input" size={7} label={t('tabs.strip.attention')} pulse={false} />}
       {unread && !tab.needsInput && <StatusDot status="unread" size={7} label={t('tabs.strip.unread')} pulse={false} />}
@@ -196,6 +205,11 @@ export function TabStrip(props: TabStripProps): ReactElement {
   const unread = useMemo(() => unreadTabIds(snapshot.tabs, snapshot.activeId, chats, finishedState.finished), [snapshot.tabs, snapshot.activeId, chats, finishedState])
 
   const tabById = useMemo(() => new Map(snapshot.tabs.map((tab) => [tab.id, tab])), [snapshot.tabs])
+  // SH-73: the tabs in their last stretch before closing by age.
+  const closing = useClosingSoon(
+    snapshot.tabs.map((tab) => ({ id: tab.id, at: tab.closesAt })),
+    settings.autoCloseTabs,
+  )
   const pinned = snapshot.tabs.filter((tab) => tab.pinned)
   const rest = snapshot.tabs.filter((tab) => !tab.pinned)
   const items: ListItem[] = groupedItems(
@@ -296,6 +310,7 @@ export function TabStrip(props: TabStripProps): ReactElement {
         dragActive={dragActive}
         unread={unread.has(tab.id)}
         onGroupCreated={(g) => setRenaming(g.id)}
+        closesIn={closing.get(tab.id) ?? null}
       />
     )
   }

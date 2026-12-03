@@ -104,13 +104,24 @@ export function closeQuietChats(state: OpenChatsState, chats: readonly ChatSumma
   const kept = new Set(keep)
   const quiet = state.order.filter((id) => {
     const chat = byId.get(id)
-    if (!chat || kept.has(id) || chat.pinned || chat.unread || chat.needsInput) return false
-    // Opening or bringing a chat back counts too, so one you just reopened by hand stays.
-    const used = Math.max(chat.lastActiveAt, state.opened?.[id] ?? 0)
-    return chat.status !== 'running' && chat.status !== 'needs-approval' && now - used >= maxAgeMs
+    const at = chat ? chatLeavesAt(state, chat, maxAgeMs, kept) : null
+    return at !== null && now >= at
   })
   if (quiet.length === 0) return state
   return quiet.reduce((s, id) => closeChat(s, id, byId.get(id)?.lastActiveAt ?? 0, now), state)
+}
+
+/**
+ * SH-11a, SH-73: when an open chat leaves the Chats section by itself, or null
+ * when it won't: pinned, unread, needing you or working, shown as a page tab
+ * (`keep`), not open, or no age limit. The one rule closeQuietChats and the
+ * leaving-soon cue share.
+ */
+export function chatLeavesAt(state: OpenChatsState, chat: Pick<ChatSummary, 'id' | 'pinned' | 'unread' | 'needsInput' | 'status' | 'lastActiveAt'>, maxAgeMs: number | null, keep: ReadonlySet<string> = new Set()): number | null {
+  if (maxAgeMs === null || !state.order.includes(chat.id) || keep.has(chat.id)) return null
+  if (chat.pinned || chat.unread || chat.needsInput || chat.status === 'running' || chat.status === 'needs-approval') return null
+  // Opening or bringing a chat back counts too, so one you just reopened by hand stays.
+  return Math.max(chat.lastActiveAt, state.opened?.[chat.id] ?? 0) + maxAgeMs
 }
 
 /** Opens a chat at the top (opening it from All chats, or as a page); a chat already open stays where it is. */

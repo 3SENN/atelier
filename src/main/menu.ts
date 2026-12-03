@@ -715,8 +715,15 @@ export function menuTemplate(items: readonly MenuItemSpec[], pick: (id: string) 
   })
 }
 
+/** A check can't click a native menu, so smoke runs answer the chrome's popups themselves; null hands them back. */
+let popupAnswer: ((items: readonly MenuItemSpec[]) => string | null) | null = null
+export function answerPopupMenus(answer: ((items: readonly MenuItemSpec[]) => string | null) | null): void {
+  popupAnswer = answer
+}
+
 /** Shows a native menu at a point in the chrome (CSS pixels) and resolves to the picked id, or null when dismissed. */
 export function popupMenu(window: BrowserWindow, items: readonly MenuItemSpec[], x: number, y: number): Promise<string | null> {
+  if (popupAnswer) return Promise.resolve(popupAnswer(items))
   return new Promise((resolve) => {
     let settled = false
     const finish = (id: string | null): void => {

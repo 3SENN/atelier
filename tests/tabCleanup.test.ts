@@ -4,19 +4,21 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest'
-import { CLOSE_AFTER, closeAfterMs } from '@shared/tabs'
+import { setLanguage } from '@shared/i18n/core'
+import { CLOSE_AFTER, CLOSING_SOON_SHARE, closeAfterMs, closesInWords, closingSoonIn, closingSoonMs } from '@shared/tabs'
 import { pageKey, samePage } from '@shared/url'
-import { duplicateTabs, idleGroups, staleTabs, type TidyTab } from '../src/main/tabCleanup'
+import { closesAt, duplicateTabs, idleGroups, staleTabs, type TidyTab } from '../src/main/tabCleanup'
 
 // Tidy tabs (SH-69) and tabs that close by themselves (SH-70): which tabs a
-// tidy-up closes, which it must never touch, and which groups it folds away.
+// tidy-up closes, which it must never touch, and which groups it folds away;
+// tabs you keep open (SH-72), and when a tab closes and starts saying so (SH-73).
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
 const now = 100 * DAY
 
 function tab(id: string, url: string, patch: Partial<TidyTab> = {}): TidyTab {
-  return { id, url, pinned: false, groupId: null, lastActiveAt: now - HOUR, keep: false, ...patch }
+  return { id, url, pinned: false, kept: false, groupId: null, lastActiveAt: now - HOUR, keep: false, ...patch }
 }
 
 describe('a page’s identity (samePage, duplicates)', () => {
@@ -78,6 +80,105 @@ describe('tabs that close by themselves (SH-70)', () => {
     ]
     expect(staleTabs(tabs, now, DAY)).toEqual(['stale'])
     expect(staleTabs(tabs, now, 7 * DAY)).toEqual([])
+  })
+})
+
+describe('tabs you keep open (SH-72)', () => {
+  it('are never stale, however old', () => {
+    const tabs = [tab('kept', 'https://a.test/', { kept: true, lastActiveAt: now - 90 * DAY }), tab('loose', 'https://b.test/', { lastActiveAt: now - 90 * DAY })]
+    expect(staleTabs(tabs, now, DAY)).toEqual(['loose'])
+  })
+
+  it('are never closed as a duplicate, and a kept copy is the one that stays', () => {
+    const tabs = [tab('recent', 'https://a.test/x'), tab('kept', 'https://a.test/x#top', { kept: true, lastActiveAt: now - 9 * DAY })]
+    expect(duplicateTabs(tabs)).toEqual(['recent'])
+    // Two kept copies both stay; a loose third goes.
+    const both = [tab('k1', 'https://b.test/', { kept: true }), tab('k2', 'https://b.test/', { kept: true, lastActiveAt: now - DAY }), tab('loose', 'https://b.test/', { lastActiveAt: now - 2 * DAY })]
+    expect(duplicateTabs(both)).toEqual(['loose'])
+    // The copy in view still wins over a kept one, which stays anyway.
+    const seen = [tab('kept', 'https://c.test/', { kept: true }), tab('seen', 'https://c.test/', { keep: true, lastActiveAt: now - DAY })]
+    expect(duplicateTabs(seen)).toEqual([])
+  })
+
+  it('keep a kept copy in its group as the keeper, so a loose copy elsewhere goes', () => {
+    const tabs = [tab('grouped-kept', 'https://d.test/', { kept: true, groupId: 'g', lastActiveAt: now - DAY }), tab('grouped', 'https://d.test/', { groupId: 'g' }), tab('loose', 'https://d.test/')]
+    expect(duplicateTabs(tabs)).toEqual(['grouped', 'loose'])
+  })
+})
+
+describe('when a tab closes by itself (SH-73)', () => {
+  it('is its last use plus the age limit for a tab that can close', () => {
+    expect(closesAt(tab('a', 'https://a.test/', { lastActiveAt: now - 2 * DAY }), 7 * DAY)).toBe(now + 5 * DAY)
+    expect(closesAt(tab('a', 'http://a.test/'), DAY)).toBe(now - HOUR + DAY)
+  })
+
+  it('is null for every tab the rules never close, and with the setting at never', () => {
+    const limit = 7 * DAY
+    expect(closesAt(tab('pinned', 'https://a.test/', { pinned: true }), limit)).toBeNull()
+    expect(closesAt(tab('kept', 'https://a.test/', { kept: true }), limit)).toBeNull()
+    expect(closesAt(tab('grouped', 'https://a.test/', { groupId: 'g' }), limit)).toBeNull()
+    expect(closesAt(tab('in-view', 'https://a.test/', { keep: true }), limit)).toBeNull()
+    expect(closesAt(tab('page', 'atelier://history'), limit)).toBeNull()
+    expect(closesAt(tab('blank', 'about:blank'), limit)).toBeNull()
+    expect(closesAt(tab('file', 'file:///tmp/a.html'), limit)).toBeNull()
+    expect(closesAt(tab('loose', 'https://a.test/'), closeAfterMs('never'))).toBeNull()
+  })
+
+  it('agrees with staleTabs: a tab is stale exactly when its time has come', () => {
+    const tabs = [tab('due', 'https://a.test/', { lastActiveAt: now - DAY }), tab('soon', 'https://b.test/', { lastActiveAt: now - DAY + 1 })]
+    expect(staleTabs(tabs, now, DAY)).toEqual(['due'])
+    expect(tabs.map((t) => closesAt(t, DAY))).toEqual([now, now + 1])
+  })
+
+  it('follows each setting value', () => {
+    const t = tab('a', 'https://a.test/', { lastActiveAt: now })
+    expect(CLOSE_AFTER.map((c) => closesAt(t, closeAfterMs(c)))).toEqual([null, now + DAY, now + 7 * DAY, now + 30 * DAY])
+  })
+})
+
+describe('the closing-soon cue (SH-73)', () => {
+  it('shows in the last quarter of the period: 6 hours of a day, 42 hours of a week, 7.5 days of a month', () => {
+    expect(CLOSING_SOON_SHARE).toBe(0.25)
+    expect(closingSoonMs('never')).toBeNull()
+    expect(closingSoonMs('day')).toBe(6 * HOUR)
+    expect(closingSoonMs('week')).toBe(42 * HOUR)
+    expect(closingSoonMs('month')).toBe(7.5 * DAY)
+  })
+
+  it('gives the time left only inside that stretch, and never with the setting at never', () => {
+    expect(closingSoonIn(now + 42 * HOUR, now, 'week')).toBe(42 * HOUR)
+    expect(closingSoonIn(now + 42 * HOUR + 1, now, 'week')).toBeNull()
+    expect(closingSoonIn(now + 5 * HOUR, now, 'day')).toBe(5 * HOUR)
+    expect(closingSoonIn(now + 7 * HOUR, now, 'day')).toBeNull()
+    expect(closingSoonIn(now - HOUR, now, 'week')).toBe(0)
+    expect(closingSoonIn(now + HOUR, now, 'never')).toBeNull()
+    expect(closingSoonIn(null, now, 'week')).toBeNull()
+    expect(closingSoonIn(undefined, now, 'week')).toBeNull()
+  })
+
+  it('says when in words: a few minutes, minutes, hours, then days', () => {
+    const MINUTE = 60_000
+    expect(closesInWords(0)).toBe('in a few minutes')
+    expect(closesInWords(14 * MINUTE)).toBe('in a few minutes')
+    expect(closesInWords(26 * MINUTE)).toBe('in 25 minutes')
+    expect(closesInWords(55 * MINUTE)).toBe('in 1 hour')
+    expect(closesInWords(3 * HOUR + 10 * MINUTE)).toBe('in 3 hours')
+    expect(closesInWords(23 * HOUR + 40 * MINUTE)).toBe('in 1 day')
+    expect(closesInWords(42 * HOUR)).toBe('in 2 days')
+    expect(closesInWords(7.5 * DAY)).toBe('in 8 days')
+    expect(closesInWords(Number.NaN)).toBe('in a few minutes')
+  })
+
+  it('says it in Dutch too', () => {
+    setLanguage('nl')
+    try {
+      expect(closesInWords(5 * 60_000)).toBe('over een paar minuten')
+      expect(closesInWords(3 * HOUR)).toBe('over 3 uur')
+      expect(closesInWords(DAY)).toBe('over 1 dag')
+      expect(closesInWords(2 * DAY)).toBe('over 2 dagen')
+    } finally {
+      setLanguage('en')
+    }
   })
 })
 

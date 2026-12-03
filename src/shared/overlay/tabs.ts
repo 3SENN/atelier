@@ -37,9 +37,11 @@ export interface CardPlacement {
 }
 
 export type TabHoverCardContent =
-  | { kind: 'tab'; page: TabCardPage; live: boolean }
+  /** SH-72, SH-73: `kept` says the tab never closes by itself; `closesIn` ("in 2 days") that it will soon, with a Keep open action resolving `{ keep: tabId }`. */
+  | { kind: 'tab'; page: TabCardPage; live: boolean; kept?: boolean; closesIn?: string | null }
   | { kind: 'split'; pages: TabCardPage[] }
-  | { kind: 'chat'; chatId: string; title: string; preview: ChatPreview | null }
+  /** SH-73: `leavesIn` ("in 1 day") when the chat leaves the sidebar soon. */
+  | { kind: 'chat'; chatId: string; title: string; preview: ChatPreview | null; leavesIn?: string | null }
   | { kind: 'routines'; runs: { id: string; name: string; at: number }[]; more: number }
 
 export type TabHoverCardProps = TabHoverCardContent & CardPlacement

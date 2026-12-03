@@ -9,7 +9,7 @@ import { engineHasOwnAccount } from '@shared/engine'
 import { atelier, call, errorText } from '../../api'
 import { toast } from '../../ui'
 import type { ShellActions } from '../shellContext'
-import { canAutoGroup, isWebUrl, type MainMenuContext, type ShellMenuContext } from './logic/menus'
+import { canAutoGroup, isWebUrl, sweepable, type MainMenuContext, type ShellMenuContext } from './logic/menus'
 import { clearTabs } from './tabActions'
 import { t } from '@shared/i18n/core'
 
@@ -45,7 +45,7 @@ export function shellMenuContext({ snapshot, settings, bookmarks, sidebarOpen }:
     sidebarOpen,
     theme: settings.theme,
     closedCount: snapshot.closedCount,
-    unpinnedCount: snapshot.tabs.filter((t) => !t.pinned).length,
+    unpinnedCount: snapshot.tabs.filter(sweepable).length,
     bookmarkable: bookmarkableTabs(snapshot, bookmarks).length,
     canGroup: canAutoGroup(snapshot.tabs, snapshot.groups ?? []),
   }

@@ -3,18 +3,20 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useState, type CSSProperties, type ReactElement } from 'react'
+import { useRef, useState, type CSSProperties, type ReactElement } from 'react'
 import { accentTokens } from '@shared/accent'
 import type { Companion } from '@shared/companion'
 import type { TabInfo } from '@shared/ipc'
 import { isBlankUrl, parseInternalUrl } from '@shared/url'
 import {
+  Anchor,
   AppWindow,
   Bookmark,
   CalendarClock,
   Clock,
   Download,
   Globe,
+  Hourglass,
   ListChecks,
   MessageSquare,
   MessagesSquare,
@@ -25,6 +27,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { Spinner } from '../../ui'
+import { useTooltip } from '../../ui/Tooltip'
 import { BrandMark } from '../../brand/BrandLogo'
 
 /** CSS custom properties for a style prop. */
@@ -73,6 +76,23 @@ export function TabIcon({ tab, size = 16 }: { tab: TabInfo; size?: number }): Re
     return <img src={src} alt="" width={size} height={size} draggable={false} onError={() => setBroken(src)} />
   }
   return <Globe size={size - 1} aria-hidden />
+}
+
+/**
+ * SH-72, SH-73: a row's quiet mark: an anchor while you keep the tab open,
+ * an hourglass in the last stretch before it closes (or a chat leaves the
+ * sidebar) by itself. `label` is the tooltip and the accessible name.
+ */
+export function RowMark({ mark, label, className }: { mark: 'kept' | 'closing' | null; label: string; className: string }): ReactElement | null {
+  const ref = useRef<HTMLSpanElement>(null)
+  useTooltip(ref, { label, disabled: mark === null || !label })
+  if (mark === null) return null
+  const Icon = mark === 'kept' ? Anchor : Hourglass
+  return (
+    <span ref={ref} className={`${className} ${className}--${mark}`} role="img" aria-label={label} data-row-mark={mark}>
+      <Icon size={12} aria-hidden />
+    </span>
+  )
 }
 
 /** Whether keyboard focus is in a text field (so shell shortcuts leave the key alone). */
