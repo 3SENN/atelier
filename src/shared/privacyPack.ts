@@ -71,8 +71,9 @@ export interface AdListInfo {
 
 /**
  * Lists the person can add to the ad and tracker blocker, as in Brave's
- * filter list settings. Downloaded from their maintainers only once turned
- * on, then refreshed with the main lists.
+ * filter list settings. Downloaded only once turned on, from their
+ * maintainers (uBlock's Annoyances from Ghostery's copy, as the main lists
+ * are), then refreshed with the main lists.
  */
 export const AD_LISTS: readonly AdListInfo[] = [
   { id: 'easylist-germany', name: 'EasyList Germany', url: 'https://easylist.to/easylistgermany/easylistgermany.txt', source: 'easylist.to', licence: 'GPL-3.0 / CC BY-SA 3.0', kind: 'regional', lang: 'de' },

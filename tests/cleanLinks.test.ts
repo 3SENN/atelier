@@ -3,8 +3,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, expect, it } from 'vitest'
-import type { OnBeforeRequestListenerDetails } from 'electron'
+import { describe, expect, it, vi } from 'vitest'
+import type { ContextMenuParams, MenuItemConstructorOptions, OnBeforeRequestListenerDetails } from 'electron'
+
+const clipboard = vi.hoisted(() => ({ writeText: vi.fn() }))
+vi.mock('electron', () => ({ clipboard, Menu: {} }))
+
 import { CLEAN_URL_RULES, DEBOUNCE_RULES, QUERY_FILTER_RULES } from '../src/main/privacy/braveLists'
 import {
   MAX_HOPS,
@@ -21,6 +25,11 @@ import {
   type CleanLinksContext,
   type NavigationRequest,
 } from '../src/main/privacy/cleanLinks'
+import type { AppContext, WindowContext } from '../src/main/features/types'
+import { registerLinkMenu } from '../src/main/linkMenu'
+import { pageMenuSections } from '../src/main/pageMenu'
+import type { Tab } from '../src/main/tabs'
+import { addressMenu } from '../src/renderer/src/components/sidebar/logic/menus'
 
 // Clean links (PV-06 to PV-11). The query-filter cases are Brave's own, from
 // brave-core components/query_filter/browser/utils_unittest.cc, run against
@@ -176,6 +185,32 @@ describe('Copy clean link (PV-09, Brave’s strict cleaning)', () => {
   it('leaves anything else as it is', () => {
     expect(cleanLinkForCopy('https://example.com/search?q=atelier')).toBe('https://example.com/search?q=atelier')
     expect(cleanLinkForCopy('mailto:someone@example.com')).toBe('mailto:someone@example.com')
+  })
+
+  it('is offered on a page’s link only when it has tracking to leave out, and copies the clean address', () => {
+    const off = registerLinkMenu({ settings: { get: () => ({ searchEngine: 'google', customSearchEngines: [] }) } } as unknown as AppContext)
+    try {
+      const section = pageMenuSections().find((s) => s.id === 'address.links')!
+      const menuFor = (linkURL: string): MenuItemConstructorOptions[] =>
+        section.build({ linkURL, mediaType: 'none', srcURL: '', selectionText: '', isEditable: false } as unknown as ContextMenuParams, { id: 't1' } as Tab, { tabs: { pageFullScreen: () => false } } as unknown as WindowContext)
+      const cleanItem = (items: MenuItemConstructorOptions[]) => items.find((i) => i.label === 'Copy clean link')
+      const tracked = menuFor('https://shop.example/item?id=7&utm_source=news&fbclid=abc')
+      expect(tracked.find((i) => i.label === 'Copy link')).toBeDefined()
+      cleanItem(tracked)?.click?.({} as never, undefined, {} as never)
+      expect(clipboard.writeText).toHaveBeenLastCalledWith('https://shop.example/item?id=7')
+      expect(cleanItem(menuFor('https://shop.example/item?id=7'))).toBeUndefined()
+    } finally {
+      off()
+    }
+  })
+
+  it('is in the address menu for web pages only (Copy Clean Link)', () => {
+    const item = (url: string) => addressMenu({ url, showFullUrls: false, canPaste: false }).find((i) => i.id === 'copy-clean')
+    expect(item('https://shop.example/item?fbclid=abc')).toMatchObject({ label: 'Copy Clean Link', enabled: true })
+    expect(item('http://shop.example/')?.enabled).toBe(true)
+    expect(item('atelier://settings')?.enabled).toBe(false)
+    expect(item('about:blank')?.enabled).toBe(false)
+    expect(item('file:///Users/me/report.pdf')?.enabled).toBe(false)
   })
 })
 

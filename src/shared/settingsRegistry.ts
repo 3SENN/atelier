@@ -93,8 +93,8 @@ export const SETTINGS = defineSettings({
   tabSleepMinutes: { scope: 'app', schema: z.number().int().min(5).max(1440).nullable(), default: 120 },
   /** SH-70: off by default; closing a tab you might come back to is your call. */
   autoCloseTabs: { scope: 'app', schema: z.enum(CLOSE_AFTER), default: 'never' as CloseAfter },
-  /** SS-07b: sites whose tabs never sleep (registrable domains), as Brave's "Always keep these sites active". */
-  tabSleepExceptions: { scope: 'app', schema: z.array(z.string().min(1).max(253).regex(/^[a-z0-9.-]+$/)).max(200), default: [] as string[] },
+  /** SS-07b: sites whose tabs never sleep (registrable domains, or addresses as siteOfHost gives them: IPv6 without brackets), as Brave's "Always keep these sites active". */
+  tabSleepExceptions: { scope: 'app', schema: z.array(z.string().min(1).max(253).regex(/^[a-z0-9.:-]+$/)).max(200), default: [] as string[] },
   memorySaver: { scope: 'app', schema: z.boolean(), default: true }, // resourceSaver.ts
   energySaver: { scope: 'app', schema: z.boolean(), default: true },
   proxy: {
