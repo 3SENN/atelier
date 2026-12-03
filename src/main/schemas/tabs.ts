@@ -23,6 +23,8 @@ export const TAB_SCHEMAS: SchemaMap<TabServices> = {
     newTab: z.tuple([idSchema]),
     auto: z.tuple([tabIdsSchema.optional()]),
     undoAuto: z.tuple([idSchema]),
+    tidy: z.tuple([]),
+    undoTidy: z.tuple([idSchema]),
   },
   tabMedia: {
     control: z.tuple([tabIdSchema, z.enum(['play', 'pause', 'mute', 'unmute', 'dismiss'])]),

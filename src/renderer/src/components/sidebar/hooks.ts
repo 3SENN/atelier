@@ -6,7 +6,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { ChatSummary } from '@shared/chats'
 import { edgeCues, type EdgeCue } from './logic/cues'
-import { closeChat, initialOpenChats, openChat, parseOpenChats, reopenChats, reorderChat, syncOpenChats, type OpenChatsState } from './logic/openChats'
+import { closeChat, closeQuietChats, initialOpenChats, openChat, parseOpenChats, reopenChats, reorderChat, syncOpenChats, type OpenChatsState } from './logic/openChats'
+import { closeAfterMs, type CloseAfter } from '@shared/tabs'
 import { stableOrder } from './logic/order'
 import { atelier, call } from '../../api'
 
@@ -57,6 +58,8 @@ export function useStableIds(live: readonly string[], held: boolean): string[] {
 }
 
 const OPEN_CHATS_KEY = 'atelier.sidebar.openChats'
+/** How often the Chats section looks for chats that went quiet (SH-11a). */
+const QUIET_CHATS_CHECK_MS = 10 * 60_000
 
 function loadOpenChats(): OpenChatsState {
   try {
@@ -82,12 +85,19 @@ export interface OpenChats {
  * is null until the first list arrives (the section must not seed from an
  * empty list). Chats shown as page tabs always count as open.
  */
-export function useOpenChats(chats: readonly ChatSummary[] | null, chatTabIds: readonly string[]): OpenChats {
+export function useOpenChats(chats: readonly ChatSummary[] | null, chatTabIds: readonly string[], closeAfter: CloseAfter = 'never'): OpenChats {
   const [state, setState] = useState(loadOpenChats)
+  // SH-11a: a quiet chat can pass its age while nothing changes, so look again now and then.
+  const [tick, setTick] = useState(0)
   useEffect(() => {
-    if (chats) setState((s) => syncOpenChats(s, chats))
-  }, [chats])
+    const timer = setInterval(() => setTick((n) => n + 1), QUIET_CHATS_CHECK_MS)
+    return () => clearInterval(timer)
+  }, [])
   const tabKey = chatTabIds.join('\n')
+  useEffect(() => {
+    if (chats) setState((s) => closeQuietChats(syncOpenChats(s, chats), chats, Date.now(), closeAfterMs(closeAfter), chatTabIds))
+    // chatTabIds is read through tabKey.
+  }, [chats, closeAfter, tick, tabKey])
   useEffect(() => {
     setState((s) => chatTabIds.reduce((acc, id) => openChat(acc, id), s))
   }, [tabKey])

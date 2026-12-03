@@ -223,7 +223,7 @@ function filesOf(client: Client): FilesApi | null {
 
 export interface SessionDeps {
   settings: {
-    get(): { model: string; effort: Effort; webTools: boolean; memory: boolean; confirmConsequentialActions: boolean; userName?: string; shareDetails?: boolean; engine?: EngineId; documents?: boolean; unlimitedSteps?: boolean }
+    get(): { model: string; effort: Effort; webTools: boolean; memory: boolean; confirmConsequentialActions: boolean; userName?: string; shareDetails?: boolean; engine?: EngineId; documents?: boolean; unlimitedSteps?: boolean; monthlyBudgetUsd?: number | null }
     view(): { hasApiKey: boolean }
     apiKey(): string | null
   }
@@ -242,8 +242,8 @@ export interface SessionDeps {
   client?: (apiKey: string | null) => Client
   /** Engines besides the API key (ST-59). An engine that is absent here isn't offered: drafts fall back to the API key. */
   backends?: Partial<Record<Exclude<EngineId, 'api-key'>, AgentBackend>>
-  /** Adds each API-key turn's cost to this month's spend (DS-18). */
-  spend?: { add(usd: number): void }
+  /** Adds each API-key turn's cost to this month's spend (DS-18); `view` reads it back for the budget (ST-62). */
+  spend?: { add(usd: number): void; view?(): { usd: number } }
   /** Approvals, site rules, usage and delegation; the agentTools feature installs it on the host. */
   agentTools?: AgentToolsRuntime
   /** The attachment, connector and memory main-side APIs; the richChat feature installs them (AgentHost.useRichChat). */

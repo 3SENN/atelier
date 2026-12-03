@@ -5,7 +5,7 @@
 
 import { useEffect, useMemo, useSyncExternalStore, type ReactElement } from 'react'
 import type { OverlayTier } from '@shared/overlay'
-import { EMPTY_RECT, clipRect, unionRect } from '@shared/overlayLayout'
+import { EMPTY_RECT, clipRect, growRect, shadowBleed, unionRect } from '@shared/overlayLayout'
 import { atelier } from '../api'
 import { surfaceModule } from './registry'
 import { SurfaceFrame } from './host/SurfaceFrame'
@@ -43,10 +43,29 @@ export function OverlayApp({ tier }: { tier: OverlayTier }): ReactElement {
     return () => window.removeEventListener('keydown', onKey)
   }, [tier])
 
+  // OV-01a: a press in the room left around a surface for its shadow lands in this view, not on what is
+  // under it, so it counts as a press outside: what closes on an outside click closes, as it would have.
+  useEffect(() => {
+    if (tier !== 'interactive') return
+    const onDown = (e: MouseEvent): void => {
+      if (e.target instanceof Element && e.target.closest('.ov-frame')) return
+      for (const i of hostedSnapshot()) {
+        if (!i.closing && !i.message.hidden && surfaceModule(i.message.surface)?.policy.outsideClick === 'close') atelier.overlay.dismiss(i.message.instanceId, 'outside')
+      }
+    }
+    window.addEventListener('mousedown', onDown, true)
+    return () => window.removeEventListener('mousedown', onDown, true)
+  }, [tier])
+
   const origin = useMemo(() => {
     if (tier === 'passive') return { x: 0, y: 0 }
     const viewport = items[0]?.message.viewport ?? EMPTY_RECT
-    const union = unionRect(items.filter((i) => !i.message.hidden).map((i) => i.rect))
+    // Grown as main grows them (overlayState.interactiveUnion), so the origin matches the view main sized.
+    const rects = items.filter((i) => !i.message.hidden).map((i) => {
+      const policy = surfaceModule(i.message.surface)?.policy
+      return i.rect && policy ? growRect(i.rect, shadowBleed(policy)) : i.rect
+    })
+    const union = unionRect(rects)
     const clipped = union && clipRect(union, viewport)
     return clipped ? { x: clipped.x, y: clipped.y } : { x: 0, y: 0 }
   }, [items, tier])

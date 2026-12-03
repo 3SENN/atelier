@@ -80,7 +80,7 @@ import type { ServiceParts, WindowContext } from './features/types'
 import { log } from './log'
 import { browserUserAgent } from './userAgent'
 import { followIdentityExperiments, watchSignInIdentity } from './signInIdentity'
-import { notifyRoutineResult } from './features/settings'
+import { notifyBudgetPaused, notifyRoutineResult } from './features/settings'
 import { setSettingsDeps } from './settingsDeps'
 import { OverlayHost } from './overlayHost'
 import { uiOriginOf } from '@shared/url'
@@ -418,6 +418,9 @@ void app.whenReady().then(async () => {
     run: (routine) => agent.runRoutine(routine),
     // NS-01: routine results go through notifications.notify, by category.
     notify: (routine, run) => notifyRoutineResult(routine, run),
+    // ST-62: past the monthly budget scheduled runs wait, with one notice a month.
+    budgetReached: () => agent.budgetReached(),
+    budgetPaused: (routine) => notifyBudgetPaused(routine),
     // DC-07: an "Only tell me if…" condition reads the run's closing reply.
     reply: (chatId) => {
       try {

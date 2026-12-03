@@ -27,6 +27,7 @@ const iso = (ms: number | null): string | null => (ms === null ? null : new Date
 export function registerCalendarTools(calendar: CalendarService): void {
   registerClientTool({
     name: 'calendar_events',
+    untrusted: 'your calendar (events can come from other people)',
     group: 'calendar',
     description:
       "Reads events from the person's macOS Calendar, read-only. Give an ISO 8601 range (from defaults to now, to to seven days later; at most two months). Optionally filter by text in the title, calendar or location. Times come back in ISO 8601 UTC with the person's time zone.",
@@ -66,6 +67,7 @@ export function registerCalendarTools(calendar: CalendarService): void {
 
   registerClientTool({
     name: 'list_reminders',
+    untrusted: 'your reminders',
     group: 'calendar',
     description: "Lists the person's macOS Reminders, read-only: title, list, due date and whether it is done. Completed ones are left out unless includeCompleted is true.",
     inputSchema: {

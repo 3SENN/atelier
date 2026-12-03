@@ -76,6 +76,7 @@ export function formatResults(items: readonly ActivityItem[]): string {
 
 export const searchActivityTool: ClientTool<Input> = {
   name: 'search_activity',
+  untrusted: 'the pages you browsed, from your activity memory',
   group: 'activity',
   description:
     `Search the person's activity memory: pages they visited in ${BRAND_NAME}, text ${BRAND_NAME} kept from those pages, and hourly notes about what they worked on. ` +

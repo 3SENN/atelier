@@ -93,6 +93,10 @@ export function runShellMenu(id: string, deps: ShellMenuDeps): boolean {
       // Main groups and shows the outcome with Undo (DC-18).
       void call('tabGroups', 'auto').catch((err: unknown) => toast.show({ message: t('tabs.error.action', { what: t('tabs.error.group'), reason: errorText(err) }), tone: 'error' }))
       return true
+    case 'tidy':
+      // Main tidies and shows the outcome with one Undo (SH-69).
+      void call('tabGroups', 'tidy').catch((err: unknown) => toast.show({ message: t('tabs.error.action', { what: t('tabs.error.tidy'), reason: errorText(err) }), tone: 'error' }))
+      return true
     case 'layout-sidebar':
     case 'layout-horizontal':
       void atelier.settings.set({ layout: id === 'layout-sidebar' ? 'sidebar' : 'horizontal' })

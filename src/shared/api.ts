@@ -103,7 +103,7 @@ export interface OverlayApi {
   /** The surface mounted with this policy (main enforces it from then on). */
   mounted(instanceId: string, policy: SurfacePolicy): void
   /** Dismisses without a value: Escape, or the surface's own close. */
-  dismiss(instanceId: string, reason: 'escape' | 'closed'): void
+  dismiss(instanceId: string, reason: 'escape' | 'closed' | 'outside'): void
   /** Popup windows' origin strip (SH-62): its state, pushed by main. */
   onStrip(fn: (state: PopupStripState) => void): Unsubscribe
 }

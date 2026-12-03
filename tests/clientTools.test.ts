@@ -12,6 +12,7 @@ import type { LibraryFiles } from '../src/main/files/types'
 import { ArtifactReports, beginArtifact, matchDirectory, runReplyTool, type ReplyToolContext, type DirectoryView } from '../src/main/agent/replyToolRun'
 import { replyToolNames, replyToolParams, saveArtifactInput, suggestNextStepsInput } from '../src/main/agent/replyTools'
 import { callLocalTool, ConnectorApprovals, localToolApiNames, snapshotLocalTools, type LocalCallContext } from '../src/main/agent/localTools'
+import { untrusted } from '../src/main/agent/untrusted'
 
 // The reply client tools (suggest_next_steps, save_artifact, suggest_connector)
 // and the local connector tools' approval round trip. Fakes only.
@@ -203,7 +204,8 @@ const tick = () => new Promise((r) => setTimeout(r, 0))
 describe('local connector approvals', () => {
   it('runs an allowed tool at once', async () => {
     const t = localSetup('allow')
-    expect(await callLocalTool(issueTool, { title: 'Bug' }, t.ctx)).toEqual({ content: 'Created #42', isError: false })
+    // CH-52: the service's answer comes back as data from that connector.
+    expect(await callLocalTool(issueTool, { title: 'Bug' }, t.ctx)).toEqual({ content: untrusted('the Tracker connector', 'Created #42'), isError: false })
     expect(t.events).toEqual([])
   })
 
@@ -217,7 +219,7 @@ describe('local connector approvals', () => {
     expect(() => t.approvals.respond(t.approvalId(), { allowed: true, input: { title: '' } })).toThrow(/Check the form: title: Required/)
     expect(t.approvals.pending).toBe(1)
     t.approvals.respond(t.approvalId(), { allowed: true, input: { title: 'Login bug' } })
-    expect(await pending).toEqual({ content: 'Created #42', isError: false })
+    expect(await pending).toEqual({ content: untrusted('the Tracker connector', 'Created #42'), isError: false })
     expect(t.calls).toEqual([{ title: 'Login bug' }])
     expect(t.awaiting).toEqual([true, false])
     expect(t.events.at(-1)).toEqual({ type: 'connector-approval-resolved', approvalId: t.approvalId(), outcome: 'confirmed', edited: true })

@@ -18,9 +18,22 @@ body.float-body {
   user-select: none;
 }
 
+/* OV-01a: the window is only as big as this root, so a card's shadow past its
+   edge was cut straight (a grey square behind the rounded corners). The root
+   leaves room for the shadow, and the shadows here fade out inside it. The
+   window's size is measured from the root, so the room is part of it. */
 .float-root {
+  --float-shadow-room: 14px;
+  --shadow-lg:
+    0 4px 10px light-dark(rgba(46, 36, 24, 0.14), rgba(0, 0, 0, 0.36)),
+    0 1px 3px light-dark(rgba(46, 36, 24, 0.07), rgba(0, 0, 0, 0.28));
+  --shadow-md: var(--shadow-lg);
+  --shadow-overlay: 0 0 0 1px var(--border-card), var(--shadow-lg);
+  --at-shadow: var(--shadow-lg);
+  box-sizing: border-box;
   display: inline-block;
   width: 100%;
+  padding: var(--float-shadow-room);
 }
 
 .float-card {

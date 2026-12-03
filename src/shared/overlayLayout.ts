@@ -100,6 +100,30 @@ export function placeSurface(anchor: Rect, size: { width: number; height: number
   return { x: Math.round(clamp(x, minX, maxX)), y: Math.round(clamp(y, minY, maxY)), width: Math.ceil(width), height: Math.ceil(height) }
 }
 
+/**
+ * OV-01a: room around a surface in the interactive view for its shadow. The
+ * view is a native child view only as big as what it shows, so a shadow
+ * reaching past its edge was cut straight: the grey square behind rounded
+ * menus, popovers, toasts and the working pill. Menus and popovers get room
+ * for their shadow; a hint that stays over the page gets a little, since the
+ * view swallows clicks there; full-size surfaces get none. overlay.css keeps
+ * the surfaces' shadows inside these margins, and main and the renderer grow
+ * each rect by the same amount, so their unions (the view and its origin)
+ * stay equal.
+ */
+export const SHADOW_BLEED = { menu: 16, hint: 8 } as const
+
+/** How far a surface's rect grows in the interactive view for its shadow. */
+export function shadowBleed(policy: Pick<SurfacePolicy, 'size' | 'layer'>): number {
+  if (policy.size !== 'fixed') return 0
+  return policy.layer === 'hint' ? SHADOW_BLEED.hint : SHADOW_BLEED.menu
+}
+
+/** A rect grown by `by` on every side. */
+export function growRect(rect: Rect, by: number): Rect {
+  return by > 0 ? { x: rect.x - by, y: rect.y - by, width: rect.width + 2 * by, height: rect.height + 2 * by } : rect
+}
+
 /** The smallest rect holding every non-empty rect, or null when there are none. */
 export function unionRect(rects: readonly (Rect | null | undefined)[]): Rect | null {
   let left = Infinity

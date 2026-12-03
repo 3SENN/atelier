@@ -8,6 +8,7 @@ import type { Routine, RoutineRunStatus, RoutineTrigger } from '@shared/routines
 import type { AgentHostApi, BackgroundRunInput } from './agent/hostApi'
 import { NOT_YET } from './serviceKit'
 import { nextRunAfter } from './routines/schedule'
+import { spendMonth } from '@shared/pricing'
 import type { RoutineRunStore } from './routines/runs'
 import type { RoutineStore } from './routines/store'
 import { yesNo } from '@shared/decisions'
@@ -41,6 +42,10 @@ interface RoutineRunnerDeps extends Partial<RoutineRunnerExtras> {
   notify: (routine: Routine, run: RoutineRun) => void
   /** DC-07: the run's closing reply, for an "Only tell me if…" condition. */
   reply?: (chatId: string) => string | null
+  /** ST-62: this month's budget is reached, so scheduled runs wait (Run now still runs). */
+  budgetReached?: () => boolean
+  /** ST-62: tells you once a month that scheduled routines are paused by the budget, naming the first one that skipped. */
+  budgetPaused?: (routine: Routine) => void
   now?: () => number
 }
 
@@ -112,6 +117,8 @@ export class RoutineRunner {
   readonly #deps: RoutineRunnerDeps
   readonly #running = new Set<string>()
   #timer: NodeJS.Timeout | null = null
+  /** The month whose budget notice was given (ST-62), so it comes once. */
+  #budgetNoticeMonth: string | null = null
 
   constructor(deps: RoutineRunnerDeps) {
     this.#deps = deps
@@ -160,6 +167,8 @@ export class RoutineRunner {
   async #execute(id: string, trigger: RoutineTrigger, scheduledFor: number): Promise<void> {
     const routine = this.#deps.store.get(id)
     if (!routine || routine.needsCompanion || this.#running.has(id)) return
+    // ST-62: past the monthly budget a scheduled run waits for its next time instead of spending; Run now is yours, so it runs.
+    if (trigger !== 'manual' && this.#deps.budgetReached?.()) return this.#skipForBudget(routine)
     this.#running.add(id)
     const record = this.#deps.runs?.start({ routineId: id, scheduledFor, trigger, startedAt: this.#now() }) ?? null
     let run: RoutineRun = { ok: false, chatId: null }
@@ -194,6 +203,16 @@ export class RoutineRunner {
     this.#deps.notify(latest, run)
   }
 
+  /** ST-62: a scheduled run the budget stopped moves on to its next time, without a run record; the notice comes once a month. */
+  #skipForBudget(routine: Routine): void {
+    const now = this.#now()
+    this.#deps.store.upsert({ ...routine, nextRunAt: routine.schedule.kind === 'once' ? routine.nextRunAt : routine.enabled ? nextRunAfter(routine.schedule, now, routine.timeZone) : null })
+    const month = spendMonth(now)
+    if (this.#budgetNoticeMonth === month) return
+    this.#budgetNoticeMonth = month
+    this.#deps.budgetPaused?.(routine)
+  }
+
   async #background(routine: Routine, routineRun: ChatSummary['routineRun']): Promise<{ ok: boolean; chatId: string | null; status: ChatStatus }> {
     const d = this.#deps
     const prompt = routinePrompt(routine, (sid) => d.skillName?.(sid) ?? null)
@@ -201,7 +220,7 @@ export class RoutineRunner {
     if (d.host) {
       const companionId = routine.owner === SHARED_OWNER ? (d.activeCompanionId?.() ?? routine.owner) : routine.owner
       // `routineId` rides along for the chat's routine pill; BackgroundRunInput doesn't name it yet.
-      const input: BackgroundRunInput & { routineId: string } = { companionId, prompt, kind: 'routine', title: routine.name, routineRun, routineId: routine.id, ...(appendTo ? { appendTo } : {}) }
+      const input: BackgroundRunInput & { routineId: string } = { companionId, prompt, kind: 'routine', title: routine.name, routineRun, routineId: routine.id, ...(appendTo ? { appendTo } : {}), ...(routineRun?.trigger === 'manual' ? { userStarted: true } : {}) }
       try {
         return await d.host.runBackground(input)
       } catch (err) {

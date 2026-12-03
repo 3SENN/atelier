@@ -233,6 +233,8 @@ export const MENU_ONLY_COMMANDS = [
   'close-other-tabs',
   // DC-18: Group tabs, from the command bar and the tab menus.
   'group-tabs',
+  // SH-69: Tidy tabs, from the command bar, the Tabs menu and the strip's and sidebar's menus.
+  'tidy-tabs',
   'actual-size',
   'help',
   'open-passwords',

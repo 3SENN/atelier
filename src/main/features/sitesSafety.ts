@@ -152,7 +152,7 @@ export function createSafety(app: AppContext): SafetyRuntime {
       return
     }
     if (answer === 'always' && origin) setSite(wc.session, origin, kind === 'downloads' ? { automaticDownloads: 'allow' } : { popups: 'allow' })
-    if (kind === 'popup') for (const url of blockedPopups.take(e.tab.id)) e.win.tabs.create(url, { afterId: e.tab.id })
+    if (kind === 'popup') for (const url of blockedPopups.take(e.tab.id)) e.win.tabs.create(url, { afterId: e.tab.id, inheritGroup: true })
     if (kind === 'redirect' && e.blockedRedirect) {
       const target = e.blockedRedirect
       e.blockedRedirect = null

@@ -84,6 +84,8 @@ export const menus = {
   'menus.tabs.muteSite': 'Zet site op stil',
   'menus.tabs.unmuteSite': 'Zet geluid van site aan',
   'menus.tabs.searchTabsChats': 'Zoek in tabbladen en chats…',
+  'menus.tabs.groupTabs': 'Groepeer tabbladen automatisch',
+  'menus.tabs.tidyTabs': 'Ruim tabbladen op',
   'menus.tabs.untitled': 'Nieuw tabblad',
   'menus.tabs.more': '{count, plural, one {Nog # tabblad niet getoond} other {Nog # tabbladen niet getoond}}',
   'menus.bookmarks.bookmarkPage': 'Zet deze pagina bij bladwijzers…',

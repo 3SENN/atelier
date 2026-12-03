@@ -58,7 +58,7 @@ export function stepKind(label: string): StepKind {
   if (/^Search the web\b/.test(label)) return 'search'
   if (/^(Open|Read)\s+(https?:|www\.|\S+\.\S+)/.test(label) || /^Read (the page|interactive elements)/.test(label) || /^Find\b/.test(label)) return 'page'
   if (/^(Check|Save to|Update|Reorganize) memory\b|^Forget\b|^Memory\b/.test(label)) return 'memory'
-  if (/^(Open a new tab|List tabs|Switch to|Close)\b/.test(label)) return 'tabs'
+  if (/^(Open a new tab|List tabs|Switch to|Close|Look over the tabs|Arrange tabs|Arrange a tab group|Tidy tabs)\b/.test(label)) return 'tabs'
   if (/^(Click|Right-click|Middle-click|Double-click|Triple-click|Hover|Move the pointer|Drag|Press|Release|Hold|Scroll|Type|Fill|Wait|Zoom|Take a screenshot|Go back|Go forward|Reload)\b/.test(label)) return 'act'
   return 'other'
 }

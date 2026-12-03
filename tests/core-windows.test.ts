@@ -100,6 +100,15 @@ describe('session.json', () => {
     expect(read).toEqual({ ok: true, session })
   })
 
+  it('keeps when each tab was last used, and still reads files from before it (SH-71)', () => {
+    const used = savedWindow()
+    used.tabs = used.tabs.map((t, i) => ({ ...t, lastActiveAt: 1_000 + i }))
+    const read = parseSession(JSON.stringify({ version: 1, windows: [used] }))
+    expect(read.ok && read.session.windows[0]?.tabs.map((t) => t.lastActiveAt)).toEqual([1_000, 1_001])
+    const old = parseSession(JSON.stringify({ version: 1, windows: [savedWindow()] }))
+    expect(old.ok && old.session.windows[0]?.tabs[0]?.lastActiveAt).toBeUndefined()
+  })
+
   it('starts fresh, with a reason, from a missing, corrupt or newer file', () => {
     expect(parseSession(null)).toEqual({ ok: false, reason: 'missing' })
     expect(parseSession('{"version":1,"windows":[')).toEqual({ ok: false, reason: 'corrupt' })

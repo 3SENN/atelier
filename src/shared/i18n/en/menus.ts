@@ -80,6 +80,8 @@ export const menus = {
   'menus.tabs.muteSite': 'Mute Site',
   'menus.tabs.unmuteSite': 'Unmute Site',
   'menus.tabs.searchTabsChats': 'Search Tabs and Chats…',
+  'menus.tabs.groupTabs': 'Group Tabs Automatically',
+  'menus.tabs.tidyTabs': 'Tidy Tabs',
   'menus.tabs.untitled': 'New Tab',
   'menus.tabs.more': '{count, plural, one {# more tab not shown} other {# more tabs not shown}}',
   'menus.bookmarks.bookmarkPage': 'Bookmark This Page…',

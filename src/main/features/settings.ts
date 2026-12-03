@@ -109,6 +109,16 @@ export function notifyRoutineResult(routine: { name: string }, run: { ok: boolea
   })
 }
 
+/** ST-62: once a month, when the budget first pauses a scheduled routine, naming it. */
+export function notifyBudgetPaused(routine: { name: string }): void {
+  notifications.notify({
+    category: 'routine-results',
+    title: mainT('settings.notify.budget.title'),
+    body: mainT('settings.notify.budget.body', { name: routine.name }),
+    target: { url: 'atelier://settings/you' },
+  })
+}
+
 function applyZoom(rt: Runtime, settings: Settings): void {
   const factor = clampZoom(settings.uiZoom, 'ui')
   for (const win of rt.ctx.windows.all()) if (!win.chrome.isDestroyed()) win.chrome.setZoomFactor(factor)

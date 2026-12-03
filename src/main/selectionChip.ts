@@ -116,7 +116,7 @@ export class SelectionChips {
         break
       case 'search': {
         const query = quotePreview(input.text, 400)
-        win?.tabs.create(searchUrl(query, this.#deps.searchEngine()), { activate: true, afterId: tabId })
+        win?.tabs.create(searchUrl(query, this.#deps.searchEngine()), { activate: true, afterId: tabId, inheritGroup: true })
         break
       }
     }

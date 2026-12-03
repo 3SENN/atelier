@@ -243,8 +243,11 @@ export class FloatManager extends EventEmitter<{ closed: [kind: FloatKind]; acti
       frame: false,
       transparent: true,
       backgroundColor: '#00000000',
-      hasShadow: true,
-      roundedCorners: true,
+      // OV-01a: macOS shades a transparent window by what it draws. Windows shades and rounds the whole
+      // rectangle, a grey frame around the card's rounded corners, so there the card draws its own
+      // shadow inside the window (float.css) and the system draws none.
+      hasShadow: process.platform === 'darwin',
+      roundedCorners: process.platform === 'darwin',
       resizable: false,
       minimizable: false,
       maximizable: false,

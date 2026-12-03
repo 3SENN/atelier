@@ -66,7 +66,7 @@ export function mediaMenuItems(params: ContextMenuParams, tab: Tab, win: WindowC
   if (/^https?:/i.test(src)) {
     items.push(
       { type: 'separator' },
-      { label: mainT(video ? 'media.menu.openVideo' : 'media.menu.openAudio'), click: () => void win.tabs.create(src, { activate: false, afterId: tab.id }) },
+      { label: mainT(video ? 'media.menu.openVideo' : 'media.menu.openAudio'), click: () => void win.tabs.create(src, { activate: false, afterId: tab.id, inheritGroup: true }) },
       { label: mainT(video ? 'media.menu.saveVideo' : 'media.menu.saveAudio'), enabled: f.canSave, click: () => tab.view.webContents.isDestroyed() || tab.view.webContents.downloadURL(src) },
       { label: mainT(video ? 'media.menu.copyVideo' : 'media.menu.copyAudio'), click: () => clipboard.writeText(src) },
     )

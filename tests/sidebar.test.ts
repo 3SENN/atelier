@@ -10,7 +10,7 @@ import type { ChatSummary } from '../src/shared/chats'
 import type { TabInfo } from '../src/shared/ipc'
 import { fullAddress, middleEllipsis, pillParts } from '../src/renderer/src/components/address'
 import { addressMenu, backgroundMenu, chatCounts, chatMenu, mainMenu, tabMenu } from '../src/renderer/src/components/sidebar/logic/menus'
-import { closeChat, initialOpenChats, openChat, parseOpenChats, reopenChats, reorderChat, SEED_RECENT, syncOpenChats } from '../src/renderer/src/components/sidebar/logic/openChats'
+import { closeChat, closeQuietChats, initialOpenChats, openChat, parseOpenChats, reopenChats, reorderChat, SEED_RECENT, syncOpenChats } from '../src/renderer/src/components/sidebar/logic/openChats'
 import {
   chatIdOfUrl,
   dropIndex,
@@ -240,6 +240,26 @@ describe('open chats', () => {
     // No longer closed: a later sync keeps them, activity or not.
     const list = ['a', 'b', 'c', 'new', 'pin'].map((id) => chat(id))
     expect(syncOpenChats(state, list).order).toEqual(['a', 'b', 'c', 'new', 'pin'])
+  })
+
+  it('closes quiet chats by age, keeping pinned, unread, waiting, working and page-tab chats (SH-11a)', () => {
+    const week = 7 * 86_400_000
+    const later = now + 2 * week
+    const list = [
+      chat('quiet'),
+      chat('recent', { lastActiveAt: later - 1000 }),
+      chat('pin', { pinned: true }),
+      chat('unread', { unread: true }),
+      chat('waiting', { needsInput: true }),
+      chat('working', { status: 'running' }),
+      chat('as-tab'),
+    ]
+    const state = { ...initialOpenChats(now), seeded: true, order: list.map((c) => c.id) }
+    expect(closeQuietChats(state, list, later, null)).toBe(state)
+    const closed = closeQuietChats(state, list, later, week, ['as-tab'])
+    expect(closed.order).toEqual(['recent', 'pin', 'unread', 'waiting', 'working', 'as-tab'])
+    // Still in the list, and back with new activity.
+    expect(syncOpenChats(closed, [...list.slice(1), chat('quiet', { lastActiveAt: later + 5 })]).order).toContain('quiet')
   })
 
   it('reads stored state defensively', () => {

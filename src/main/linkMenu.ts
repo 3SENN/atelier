@@ -58,14 +58,14 @@ export function registerLinkMenu(app: AppContext): () => void {
         const link = params.linkURL
         if (link && /^(https?|file):/i.test(link)) {
           items.push(
-            { label: mainT('address.menu.openLinkNewTab'), click: () => win.tabs.create(link, { activate: false, afterId: tab.id }) },
+            { label: mainT('address.menu.openLinkNewTab'), click: () => win.tabs.create(link, { activate: false, afterId: tab.id, inheritGroup: true }) },
             { label: mainT('address.menu.openLinkNewWindow'), click: () => openInWindow(app, win, tab, link, 'normal') },
             { label: mainT('address.menu.openLinkPrivate'), click: () => openInWindow(app, win, tab, link, 'private') },
             { type: 'separator' },
             {
               label: mainT('address.menu.openLinkSplit'),
               click: () => {
-                const partner = win.tabs.create(link, { activate: false, afterId: tab.id })
+                const partner = win.tabs.create(link, { activate: false, afterId: tab.id, inheritGroup: true })
                 win.tabs.openSplitWith(tab.id, partner.id)
               },
             },
@@ -79,7 +79,7 @@ export function registerLinkMenu(app: AppContext): () => void {
         if (params.mediaType === 'image' && /^(https?|data):/i.test(params.srcURL)) {
           if (items.length) items.push({ type: 'separator' })
           items.push(
-            ...(/^https?:/i.test(params.srcURL) ? [{ label: mainT('address.menu.openImage'), click: () => win.tabs.create(params.srcURL, { activate: false, afterId: tab.id }) }] : []),
+            ...(/^https?:/i.test(params.srcURL) ? [{ label: mainT('address.menu.openImage'), click: () => win.tabs.create(params.srcURL, { activate: false, afterId: tab.id, inheritGroup: true }) }] : []),
             { label: mainT('address.menu.copyImage'), click: () => tab.view.webContents.copyImageAt(params.x, params.y) },
             ...(/^https?:/i.test(params.srcURL) ? [{ label: mainT('address.menu.copyImageAddress'), click: () => clipboard.writeText(params.srcURL) }] : []),
           )
@@ -91,7 +91,7 @@ export function registerLinkMenu(app: AppContext): () => void {
           if (items.length) items.push({ type: 'separator' })
           items.push({
             label: mainT('address.menu.searchFor', { engine: engine.name, text: middleTruncate(selection, 40) }),
-            click: () => win.tabs.create(engineSearchUrl(engine, selection.slice(0, 2000)), { activate: true, afterId: tab.id }),
+            click: () => win.tabs.create(engineSearchUrl(engine, selection.slice(0, 2000)), { activate: true, afterId: tab.id, inheritGroup: true }),
           })
         }
         return items

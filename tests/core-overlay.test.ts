@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type { SurfacePolicy } from '@shared/overlay'
-import { EXIT_SAFETY_MS, clipRect, compareStacking, exitDuration, placeSurface, resolveAnchorRect, toCssPx, toWindowPx, unionRect, zIndexFor } from '@shared/overlayLayout'
+import { EXIT_SAFETY_MS, SHADOW_BLEED, clipRect, compareStacking, exitDuration, growRect, placeSurface, resolveAnchorRect, shadowBleed, toCssPx, toWindowPx, unionRect, zIndexFor } from '@shared/overlayLayout'
 import { OverlayState, defaultPolicy } from '../src/main/overlayState'
 
 // The overlay host rules: the policy reducer, anchor maths, stacking
@@ -75,15 +75,33 @@ describe('the overlay policy reducer', () => {
     expect(s.outsidePress()).toEqual([{ kind: 'close', id: 'menu', reason: 'outside' }])
   })
 
-  it('sizes the interactive view to the union of what is drawn, or the window for fill-window', () => {
-    const s = stateWith({ id: 'a', surface: 'command-bar', policy: {} }, { id: 'b', surface: 'downloads', policy: {} })
+  it('sizes the interactive view to the union of what is drawn, with room for shadows, or the window for fill-window', () => {
+    const s = stateWith({ id: 'a', surface: 'command-bar', policy: { size: 'fixed', layer: 'menu' } }, { id: 'b', surface: 'downloads', policy: { size: 'fixed', layer: 'menu' } })
     const viewport = { x: 0, y: 0, width: 800, height: 600 }
     expect(s.interactiveUnion(viewport)).toBeNull()
     s.setRect('a', { x: 10, y: 10, width: 100, height: 50 })
     s.setRect('b', { x: 300, y: 200, width: 40, height: 40 })
-    expect(s.interactiveUnion(viewport)).toEqual({ x: 10, y: 10, width: 330, height: 230 })
+    const m = SHADOW_BLEED.menu
+    expect(s.interactiveUnion(viewport)).toEqual({ x: 10 - m, y: 10 - m, width: 330 + 2 * m, height: 230 + 2 * m })
     s.mounted('b', policy({ size: 'fill-window' }))
-    expect(s.interactiveUnion(viewport)).toEqual(viewport)
+    // The other surface's shadow room reaches past the window; main clips the view to it.
+    expect(clipRect(s.interactiveUnion(viewport)!, viewport)).toEqual(viewport)
+  })
+
+  it('leaves menus room for their shadow, hints a little, and full-size surfaces none (OV-01a)', () => {
+    expect(shadowBleed({ size: 'fixed', layer: 'menu' })).toBe(SHADOW_BLEED.menu)
+    expect(shadowBleed({ size: 'fixed', layer: 'modal' })).toBe(SHADOW_BLEED.menu)
+    expect(shadowBleed({ size: 'fixed', layer: 'hint' })).toBe(SHADOW_BLEED.hint)
+    expect(shadowBleed({ size: 'fill-tab', layer: 'hint' })).toBe(0)
+    expect(shadowBleed({ size: 'fill-window', layer: 'modal' })).toBe(0)
+    expect(SHADOW_BLEED.hint).toBeLessThan(SHADOW_BLEED.menu)
+    expect(growRect({ x: 10, y: 20, width: 30, height: 40 }, 8)).toEqual({ x: 2, y: 12, width: 46, height: 56 })
+    // A hint (the working pill) grows by the hint room; clipping to the window happens when main sizes the view.
+    const s = stateWith({ id: 'pill', surface: 'agent-pill', policy: { size: 'fixed', layer: 'hint' } })
+    s.setRect('pill', { x: 700, y: 40, width: 160, height: 32 })
+    const h = SHADOW_BLEED.hint
+    expect(s.interactiveUnion({ x: 0, y: 0, width: 800, height: 600 })).toEqual({ x: 700 - h, y: 40 - h, width: 160 + 2 * h, height: 32 + 2 * h })
+    expect(clipRect(s.interactiveUnion({ x: 0, y: 0, width: 800, height: 600 })!, { x: 0, y: 0, width: 800, height: 600 })).toEqual({ x: 692, y: 32, width: 108, height: 48 })
   })
 
   it('gives focus to the newest focusable surface and reports modals and blockers', () => {

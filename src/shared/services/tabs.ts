@@ -55,6 +55,15 @@ export interface AutoGroupResult {
   undo: string | null
 }
 
+/** What a "Tidy tabs" run did (SH-69): duplicates closed, loose tabs grouped, idle groups folded, and its undo id (null when nothing changed). */
+export interface TidyResult {
+  closed: number
+  grouped: number
+  groups: number
+  folded: number
+  undo: string | null
+}
+
 export interface TabServices {
   /** `tabs.group.*`; flattened because services dispatch two levels deep. */
   tabGroups: {
@@ -75,6 +84,14 @@ export interface TabServices {
     auto(tabIds?: string[]): Promise<AutoGroupResult>
     /** Undoes a "Group tabs" run by its result's `undo` id; the tabs stay where they are. */
     undoAuto(id: string): void
+    /**
+     * "Tidy tabs" (SH-69): closes duplicate tabs, groups the loose ones as
+     * Group tabs does, and folds away groups nobody used for an hour. Main
+     * shows the outcome in a toast with one Undo for all of it.
+     */
+    tidy(): Promise<TidyResult>
+    /** Undoes a "Tidy tabs" run by its result's `undo` id. */
+    undoTidy(id: string): void
   }
   /** The media card's buttons (SH-17). */
   tabMedia: {

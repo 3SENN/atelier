@@ -109,7 +109,15 @@ export class ClosedTabStack {
 
   /** Forgets the tabs pushed since `mark`, so ⇧⌘T doesn't bring back tabs that are open again. */
   dropSince(mark: number): void {
-    for (let i = this.#items.length - 1; i >= 0; i--) if ((this.#items[i]?.seq ?? 0) > mark) this.#items.splice(i, 1)
+    this.dropBetween(mark, Infinity)
+  }
+
+  /** Forgets the tabs pushed after `mark` up to `upTo` (one batch that was undone; later closes stay). */
+  dropBetween(mark: number, upTo: number): void {
+    for (let i = this.#items.length - 1; i >= 0; i--) {
+      const seq = this.#items[i]?.seq ?? 0
+      if (seq > mark && seq <= upTo) this.#items.splice(i, 1)
+    }
   }
 
   get size(): number {

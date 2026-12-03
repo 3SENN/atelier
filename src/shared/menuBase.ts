@@ -332,6 +332,9 @@ export function baseNativeMenus(state: MenuState, data: MenuData): Record<MenuTa
     cmd('close-tab', t('menus.file.closeTab'), { id: 'tabs:close-tab', accelerator: undefined }),
     sep('tabs-3'),
     cmd('search-tabs-chats', t('menus.tabs.searchTabsChats')),
+    // DC-18 and SH-69 in the menu bar too, where people look for them.
+    cmd('group-tabs', t('menus.tabs.groupTabs')),
+    cmd('tidy-tabs', t('menus.tabs.tidyTabs')),
     ...(shown.length ? [sep('tabs-4')] : []),
     ...shown.map(
       (tab): MenuItemModel => ({

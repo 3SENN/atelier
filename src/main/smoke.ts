@@ -260,8 +260,11 @@ export async function runSmoke(deps: SmokeDeps): Promise<number> {
       expectError(() => call('form_input', { target: { type: 'ref', ref: ref(/textbox "Password" \[(ref_\d+)\]/) }, value: 'hunter2' }), /password/))
     await check('find ranks the matching element first', async () => {
       const found = textOf(await call('find', { query: 'place order button' }))
-      assert(found.split('\n')[0]?.includes('"Place order"'), found)
-      return found.split('\n')[0] ?? ''
+      // CH-52: the page's answer comes as data from the page: the block's tag and notice, then the matches.
+      const lines = found.split('\n')
+      assert(lines[0]?.startsWith('<untrusted_data source="the page at ') && lines.at(-1) === '</untrusted_data>', found)
+      assert(lines[2]?.includes('"Place order"'), found)
+      return lines[2] ?? ''
     })
     await check('a consequential click waits for approval and honors a denial', async () => {
       const message = await expectError(() => call('left_click', { target: { type: 'ref', ref: ref(/button "Place order" \[(ref_\d+)\]/) } }), /declined/)

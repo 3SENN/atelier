@@ -35,6 +35,7 @@ export const tabs = {
   'tabs.menu.editBookmark': 'Edit Bookmark…',
   // DC-18: Group tabs, for the whole window or the selected tabs.
   'tabs.menu.groupTabs': 'Group Tabs Automatically',
+  'tabs.menu.tidyTabs': 'Tidy Tabs',
   'tabs.menu.groupManyTabs': 'Group {count, plural, one {# Tab} other {# Tabs}} Automatically',
 
   // Groups (SH-23, SH-24).
@@ -60,6 +61,18 @@ export const tabs = {
   'tabs.autoGroup.done': 'Grouped {tabs, plural, one {# tab} other {# tabs}} into {groups, plural, one {# group} other {# groups}}',
   'tabs.autoGroup.nothing': 'Nothing to group: no two open tabs share a site',
   'tabs.autoGroup.nothingTopic': 'Nothing to group: no two open tabs share a topic or a site',
+  // Tidy tabs (SH-69) and tabs that close by themselves (SH-70).
+  'tabs.tidy.command': 'Tidy tabs',
+  'tabs.tidy.subtitle': 'Close duplicates, group loose tabs and fold away quiet groups',
+  'tabs.tidy.closed': '{count, plural, one {closed # duplicate} other {closed # duplicates}}',
+  'tabs.tidy.grouped': '{count, plural, one {grouped # tab} other {grouped # tabs}}',
+  'tabs.tidy.folded': '{count, plural, one {folded away # quiet group} other {folded away # quiet groups}}',
+  'tabs.tidy.done': 'Tidied up: {parts}',
+  'tabs.tidy.nothing': 'Your tabs are already tidy',
+  'tabs.autoClose.done': '{count, plural, one {Closed # tab you hadn’t used for {age}} other {Closed # tabs you hadn’t used for {age}}}',
+  'tabs.autoClose.age.day': 'a day',
+  'tabs.autoClose.age.week': 'a week',
+  'tabs.autoClose.age.month': 'a month',
   'tabs.topic.work': 'Work',
   'tabs.topic.shopping': 'Shopping',
   'tabs.topic.news': 'News',
@@ -167,6 +180,7 @@ export const tabs = {
   'tabs.error.action': '{what} {reason}',
   'tabs.error.tabs': 'Couldn’t update those tabs.',
   'tabs.error.group': 'Couldn’t change the group.',
+  'tabs.error.tidy': 'Couldn’t tidy your tabs.',
   'tabs.error.split': 'Couldn’t open split view.',
   'tabs.error.separate': 'Couldn’t separate the split.',
   'tabs.error.swap': 'Couldn’t swap the sides.',

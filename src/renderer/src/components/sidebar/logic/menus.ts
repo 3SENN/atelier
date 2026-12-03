@@ -289,6 +289,8 @@ export function backgroundMenu(ctx: ShellMenuContext): MenuItemSpec[] {
     { id: 'bookmark-all', label: ctx.bookmarkable > 1 ? t('tabs.sidebarMenus.bookmarkTabs', { bookmarkable: ctx.bookmarkable }) : t('tabs.sidebarMenus.bookmarkAllTabs'), enabled: ctx.bookmarkable > 0 },
     { id: 'close-all', label: t('tabs.sidebarMenus.closeAllTabs'), enabled: ctx.unpinnedCount > 0 },
     { id: 'group-auto', label: t('tabs.menu.groupTabs'), enabled: ctx.canGroup ?? true },
+    // SH-69: duplicates, loose tabs and quiet groups in one go, with one Undo.
+    { id: 'tidy', label: t('tabs.menu.tidyTabs'), enabled: ctx.unpinnedCount > 0 },
     sep(1),
     {
       id: 'layout',

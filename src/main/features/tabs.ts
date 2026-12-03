@@ -8,11 +8,11 @@ import { powerMonitor } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { AutoGroupResult, SplitServiceAdditions, TabServices, TabsServiceAdditions } from '@shared/services/tabs'
+import type { AutoGroupResult, SplitServiceAdditions, TabServices, TabsServiceAdditions, TidyResult } from '@shared/services/tabs'
 import { UI } from '@shared/ipc'
 import { OMNIBOX_GROUPS, matchRanges, textScore } from '@shared/omnibox'
 import { isInternalUrl, samePage } from '@shared/url'
-import type { SplitZonesBlock } from '@shared/tabs'
+import type { CloseAfter, SplitZonesBlock } from '@shared/tabs'
 import { APP_ORIGIN, devRendererUrl } from '../appProtocol'
 import { decider } from '../decisions/service'
 import { toasts } from '../dialogs'
@@ -20,6 +20,8 @@ import { mainT } from '../i18n/mainT'
 import { log } from '../log'
 import { omnibox } from '../omnibox'
 import { groupTabs } from '../tabAutoGroup'
+import { closeAfterMs, duplicateTabs, idleGroups, staleTabs, type TidyTab } from '../tabCleanup'
+import { organizeTarget, registerOrganizeTabs } from '../agent/tools/organizeTabs'
 import { captureTracker } from '../capture'
 import { MediaSessions } from '../mediaSessions'
 import { AutoPip } from '../pip'
@@ -98,6 +100,7 @@ function registerCommands(ctx: AppContext): void {
   register('move-tab-down', (win) => win.tabs.moveActive(1))
   register('toggle-split', (win) => (win.tabs.split() ? win.tabs.closeSplit() : win.tabs.openSplit()))
   register('group-tabs', (win) => void autoGroup(win).catch((err: unknown) => log.warn('tabs', 'Group tabs failed', { error: err instanceof Error ? err.message : String(err) })))
+  register('tidy-tabs', (win) => void tidyTabs(win).catch((err: unknown) => log.warn('tabs', 'Tidy tabs failed', { error: err instanceof Error ? err.message : String(err) })))
   // ⌘W with a selection closes the selection, before the active tab (never more than one target per press).
   appDisposers.push(
     ctx.commands.intercept('close-tab', {
@@ -160,6 +163,121 @@ function undoAutoGroup(id: string): void {
   undo?.()
 }
 
+// ── SH-69 Tidy tabs, SH-70 tabs that close by themselves ──
+const tidyUndo = new Map<string, () => void>()
+const tidyRuns = new Map<number, Promise<TidyResult>>()
+/** How often a window looks for tabs to close by age; the first look comes a minute after it opens. */
+const AUTO_CLOSE_CHECK_MS = 10 * 60_000
+const AUTO_CLOSE_FIRST_MS = 60_000
+/** A page that doesn't answer the edited-forms check in time counts as edited, so it stays open. */
+const FORMS_CHECK_MS = 1_500
+
+/** The window's tabs as a tidy-up sees them (tabCleanup.ts); `keep` marks the ones it must never close. */
+function tidyTabsOf(win: WindowContext): TidyTab[] {
+  const { tabs } = win
+  const split = tabs.split()
+  const active = tabs.activeId()
+  return tabs.all().map((t) => {
+    const info = tabs.info(t)
+    const visible = t.id === active || (split !== null && (split.primaryId === t.id || split.secondaryId === t.id))
+    const { capture } = info
+    const busy = info.audible || capture.camera || capture.microphone || capture.screen || captureTracker.isShared(t.id) || (!t.view.webContents.isDestroyed() && isServing(t.view.webContents.id))
+    return { id: t.id, url: info.url, pinned: t.pinned, groupId: tabs.groupOf(t.id), lastActiveAt: t.lastActiveAt, keep: visible || busy || t.agentControlled || t.sandbox !== undefined }
+  })
+}
+
+/** These tabs without the ones whose page has edited form fields: closing those would lose what you typed. */
+async function withoutEditedForms(win: WindowContext, ids: readonly string[]): Promise<string[]> {
+  const out: string[] = []
+  for (const id of ids) {
+    // A sleeping tab has no live page, so nothing typed to lose.
+    if (win.tabs.isAsleep(id)) {
+      out.push(id)
+      continue
+    }
+    const wc = win.tabs.find(id)?.view.webContents
+    if (!wc || wc.isDestroyed()) continue
+    const check = wc.executeJavaScriptInIsolatedWorld(FORMS_WORLD, [{ code: EDITED_FORMS_SCRIPT }]).then((v) => v === true, () => true)
+    const edited = await Promise.race([check, new Promise<boolean>((resolve) => setTimeout(() => resolve(true), FORMS_CHECK_MS).unref?.())])
+    if (!edited) out.push(id)
+  }
+  return out
+}
+
+/**
+ * "Tidy tabs" in a window (SH-69), for the menus, the command bar and the
+ * companion (organize_tabs): closes duplicates, groups loose tabs as Group
+ * tabs does (DC-18) and folds away groups nobody used for an hour. One run per
+ * window at a time; the outcome in a toast with one Undo for all of it.
+ */
+export function tidyTabs(win: WindowContext): Promise<TidyResult> {
+  const running = tidyRuns.get(win.id)
+  if (running) return running
+  const run = (async (): Promise<TidyResult> => {
+    const { tabs } = win
+    const dupes = await withoutEditedForms(win, duplicateTabs(tidyTabsOf(win)))
+    const closed = dupes.length > 0 ? tabs.closeWithUndo(dupes) : null
+    const grouped = await groupTabs(tabs, tabs.all().map((t) => tabs.info(t)), {
+      isPrivate: win.kind === 'private',
+      topicName: (topic) => mainT(`tabs.topic.${topic}`),
+      asking: () => void toasts.show(win, { kind: 'info', text: mainT('tabs.autoGroup.working') }).catch(() => undefined),
+    })
+    const folded = idleGroups(tabs.groups(), tidyTabsOf(win), Date.now())
+    for (const id of folded) tabs.updateGroup(id, { collapsed: true })
+    const result: TidyResult = { closed: closed?.closed ?? 0, grouped: grouped.tabs, groups: grouped.groups, folded: folded.length, undo: null }
+    if (result.closed + result.grouped + result.folded > 0) {
+      const id = randomUUID()
+      result.undo = id
+      tidyUndo.set(id, () => {
+        if (win.window.isDestroyed()) return
+        const live = new Set(tabs.groups().map((g) => g.id))
+        for (const g of folded) if (live.has(g)) tabs.updateGroup(g, { collapsed: false })
+        grouped.undo()
+        if (closed) tabs.undoClear(closed.id)
+      })
+      for (const old of [...tidyUndo.keys()].slice(0, -AUTO_UNDO_KEEP)) tidyUndo.delete(old)
+    }
+    if (!win.window.isDestroyed()) {
+      const parts = [
+        ...(result.closed > 0 ? [mainT('tabs.tidy.closed', { count: result.closed })] : []),
+        ...(result.grouped > 0 ? [mainT('tabs.tidy.grouped', { count: result.grouped })] : []),
+        ...(result.folded > 0 ? [mainT('tabs.tidy.folded', { count: result.folded })] : []),
+      ]
+      const undo = result.undo
+      const text = parts.length > 0 ? mainT('tabs.tidy.done', { parts: parts.join(', ') }) : mainT('tabs.tidy.nothing')
+      void toasts.show(win, { kind: parts.length > 0 ? 'success' : 'info', text, ...(undo ? { undo: () => undoTidy(undo) } : {}) }).catch(() => undefined)
+    }
+    return result
+  })().finally(() => tidyRuns.delete(win.id))
+  tidyRuns.set(win.id, run)
+  return run
+}
+
+export function undoTidy(id: string): void {
+  const undo = tidyUndo.get(id)
+  tidyUndo.delete(id)
+  undo?.()
+}
+
+/**
+ * SH-70: closes the window's ungrouped, unpinned tabs nobody used for the
+ * chosen time (Settings › General › Tabs), with a toast whose Undo brings them
+ * back asleep. Normal windows only; never a tab in view, playing, sharing,
+ * driven by a companion or with edited form fields. Returns how many closed.
+ */
+export async function closeUnusedTabs(win: WindowContext, choice: CloseAfter, now = Date.now()): Promise<number> {
+  const limit = closeAfterMs(choice)
+  if (limit === null || win.kind !== 'normal' || win.window.isDestroyed()) return 0
+  const ids = await withoutEditedForms(win, staleTabs(tidyTabsOf(win), now, limit))
+  if (ids.length === 0 || win.window.isDestroyed()) return 0
+  const done = win.tabs.closeWithUndo(ids)
+  if (!done) return 0
+  const age = choice as Exclude<CloseAfter, 'never'>
+  const text = mainT('tabs.autoClose.done', { count: done.closed, age: mainT(`tabs.autoClose.age.${age}`) })
+  void toasts.show(win, { kind: 'info', text, undo: () => void win.tabs.undoClear(done.id) }).catch(() => undefined)
+  return done.closed
+}
+
 /** The command bar's Group tabs row, saying how it will group in this window. */
 function registerGroupRow(ctx: AppContext): void {
   try {
@@ -181,6 +299,24 @@ function registerGroupRow(ctx: AppContext): void {
     )
   } catch (err) {
     log.warn('tabs', 'The Group tabs row was already registered', { error: err instanceof Error ? err.message : String(err) })
+  }
+  // SH-69: the command bar's Tidy tabs row.
+  try {
+    appDisposers.push(
+      omnibox.registerProvider({
+        id: 'tabs.tidy',
+        group: OMNIBOX_GROUPS.commands,
+        order: 82,
+        maxRows: 1,
+        query: async (text) => {
+          const title = mainT('tabs.tidy.command')
+          if (textScore(title, '', text) < 55) return []
+          return [{ id: 'commands:command:tidy-tabs', group: OMNIBOX_GROUPS.commands, title, subtitle: mainT('tabs.tidy.subtitle'), icon: 'command', match: matchRanges(title, text.trim()), action: { kind: 'command', id: 'tidy-tabs' } }]
+        },
+      }),
+    )
+  } catch (err) {
+    log.warn('tabs', 'The Tidy tabs row was already registered', { error: err instanceof Error ? err.message : String(err) })
   }
 }
 
@@ -279,6 +415,8 @@ function windowServices(ctx: AppContext, current: () => WindowContext): ServiceP
     newTab: (id) => void tabsOf().newTabInGroup(id),
     auto: (tabIds) => autoGroup(current(), tabIds),
     undoAuto: (id) => undoAutoGroup(id),
+    tidy: () => tidyTabs(current()),
+    undoTidy: (id) => undoTidy(id),
   }
   return {
     tabs: tabsParts,
@@ -314,6 +452,8 @@ export const tabsFeature: Feature = {
     app = ctx
     registerCommands(ctx)
     registerGroupRow(ctx)
+    // CH-51: the companion arranges tabs and groups in its chat's window.
+    registerOrganizeTabs({ window: (chatId, isPrivate) => organizeTarget(ctx, chatId, isPrivate), autoGroup: (win, only) => autoGroup(win, only), tidy: (win) => tidyTabs(win) })
     tearOff = new TearOff({
       windows: ctx.windows,
       preload: join(__dirname, '../preload/ui.js'),
@@ -417,6 +557,12 @@ export const tabsFeature: Feature = {
       sleep: (id) => tabs.sleep(id),
     })
 
+    // SH-70: tabs nobody used for the chosen time close by themselves (normal windows; smoke runs drive it directly).
+    const closeUnused = (): void =>
+      void closeUnusedTabs(win, ctx.settings.get().autoCloseTabs).catch((err: unknown) => log.warn('tabs', 'Closing unused tabs failed', { error: err instanceof Error ? err.message : String(err) }))
+    const autoClose = win.kind === 'normal' && !ctx.smoke ? setInterval(closeUnused, AUTO_CLOSE_CHECK_MS) : null
+    const autoCloseFirst = autoClose ? setTimeout(closeUnused, AUTO_CLOSE_FIRST_MS) : null
+
     // Memory running short, or the power cable coming out: don't wait for the next minute's check.
     const offResources = onResourceChange((state, before) => {
       if (state.pressure !== 'normal' && state.pressure !== before.pressure) void sleeper.check()
@@ -435,6 +581,8 @@ export const tabsFeature: Feature = {
         pip?.dispose()
         offResources()
         sleeper.dispose()
+        if (autoClose) clearInterval(autoClose)
+        if (autoCloseFirst) clearTimeout(autoCloseFirst)
       },
     }
     perWindow.set(win.id, parts)

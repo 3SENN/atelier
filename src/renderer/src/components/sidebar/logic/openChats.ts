@@ -82,6 +82,26 @@ export function syncOpenChats(state: OpenChatsState, chats: readonly ChatSummary
   return changed ? { order, closed, since: state.since, seeded: true } : state
 }
 
+/**
+ * SH-11a: closes open chats nobody touched for `maxAgeMs` (null: never), as
+ * you would by hand, so the section keeps what you're working on. Pinned and
+ * unread chats, ones that need you or are working, and ones shown as page
+ * tabs (`keep`) stay. A closed chat stays in All chats and comes back with
+ * new activity (syncOpenChats).
+ */
+export function closeQuietChats(state: OpenChatsState, chats: readonly ChatSummary[], now: number, maxAgeMs: number | null, keep: readonly string[] = []): OpenChatsState {
+  if (maxAgeMs === null) return state
+  const byId = new Map(chats.map((c) => [c.id, c]))
+  const kept = new Set(keep)
+  const quiet = state.order.filter((id) => {
+    const chat = byId.get(id)
+    if (!chat || kept.has(id) || chat.pinned || chat.unread || chat.needsInput) return false
+    return chat.status !== 'running' && chat.status !== 'needs-approval' && now - chat.lastActiveAt >= maxAgeMs
+  })
+  if (quiet.length === 0) return state
+  return quiet.reduce((s, id) => closeChat(s, id, byId.get(id)?.lastActiveAt ?? 0, now), state)
+}
+
 /** Opens a chat at the top (opening it from All chats, or as a page). */
 export function openChat(state: OpenChatsState, id: string): OpenChatsState {
   if (state.order.includes(id) && !(id in state.closed)) return state
