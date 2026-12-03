@@ -140,7 +140,8 @@ async function opensWith(ctx: SmokeContext): Promise<void> {
     if (tab) ctx.tabs.close(tab.id)
     service.remove(OPENER_ID)
   }
-  assert(!openWithTargets([{ name: 'scores.csv', type: 'text/csv' }]).some((t) => t.id.startsWith(`pack:${OPENER_ID}/`)), 'a removed pack is still offered')
+  // The packs sync after the change (in a microtask, before any menu can ask over IPC).
+  await waitFor(() => !openWithTargets([{ name: 'scores.csv', type: 'text/csv' }]).some((t) => t.id.startsWith(`pack:${OPENER_ID}/`)), 2000, 'a removed pack to stop being offered')
 }
 
 /** A featured pack's app gets a file through Open with and shows it: a picture converted in its worker, a CSV as a table. */

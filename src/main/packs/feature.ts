@@ -192,19 +192,26 @@ export function createPacksFeature(): Feature {
       stops.push(() => devLinks.dispose())
       // Store changes come in bursts (an install, an update check, a companion writing a draft's files): which
       // packs run is worked out again at once, and everything else is synced once, after the burst.
-      let syncing: ReturnType<typeof setImmediate> | null = null
+      // A microtask, not a later macrotask: a burst from one install or update is still synced once, but
+      // always before any IPC call or timer runs, so nothing can use a pack that runs (invalidate says so at
+      // once) before its tools, tool host and Open with entries exist. With setImmediate, a call in that gap
+      // started a tool host the late sync then tore down mid-load.
+      let syncing = false
+      let stopped = false
       const onChanged = (): void => {
         runtime.invalidate()
         if (syncing) return
-        syncing = setImmediate(() => {
-          syncing = null
+        syncing = true
+        queueMicrotask(() => {
+          syncing = false
+          if (stopped) return
           runtime.sync()
           devLinks.sync()
           publish()
         })
       }
       stops.push(() => {
-        if (syncing) clearImmediate(syncing)
+        stopped = true
       })
       store.on('changed', onChanged)
       store.on('shown', publish)
