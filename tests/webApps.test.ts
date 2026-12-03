@@ -7,10 +7,12 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { WEB_APP_LIMITS, hostOutsideApp, nameFromTitle, pageOfApp, suggestWebApps, webAppKey, webAppLaunchArg, webAppOfLaunchArg, type WebApp } from '@shared/webApps'
+import { WEB_APP_LIMITS, hostOutsideApp, nameFromTitle, pageOfApp, suggestWebApps, webAppKey, webAppLaunchArg, webAppOfLaunchArg, type WebApp, type WebAppsServices } from '@shared/webApps'
+import type { AppContext, WindowContext } from '../src/main/features/types'
+import { createWebAppsFeature } from '../src/main/features/webApps'
 import { WEB_APPS_FILE, WebAppStore, browserWindowFor, findAppTab, pngToIco } from '../src/main/webApps'
 
-vi.mock('electron', () => ({ nativeImage: {} }))
+vi.mock('electron', () => ({ nativeImage: {}, app: { isPackaged: false }, session: { defaultSession: {} }, BrowserWindow: class {} }))
 
 const DAY = 24 * 60 * 60 * 1000
 const NOW = Date.UTC(2026, 10, 5)
@@ -182,5 +184,88 @@ describe('an app’s own window (WA-02)', () => {
     expect(ico.readUInt32LE(14)).toBe(png.length)
     expect(ico.readUInt32LE(18)).toBe(22)
     expect(ico.subarray(22).equals(png)).toBe(true)
+  })
+})
+
+// ---- the feature, with fake windows: what a private window can't do, and an app window's Atelier pages ----
+
+type PageHandOff = (url: string, options: { newTab: boolean; background: boolean }) => void
+
+function fakeWin(id: number, kind: WindowContext['kind'], urls: string[] = []) {
+  const tabs = urls.map((url, i) => ({ id: `${id}-${i}`, agentControlled: false, favicon: null, view: { webContents: { isDestroyed: () => false, getURL: () => url } } }))
+  const state = { handOff: null as PageHandOff | null, opened: [] as Array<[string, unknown]>, focused: 0 }
+  const win = {
+    id,
+    kind,
+    session: 'normal',
+    window: { isDestroyed: () => false, isMinimized: () => false, restore: () => undefined, focus: () => void state.focused++, on: () => undefined },
+    tabs: {
+      all: () => tabs,
+      find: (tabId: string) => tabs.find((t) => t.id === tabId),
+      active: () => tabs[0] ?? null,
+      activeId: () => tabs[0]?.id ?? null,
+      on: () => undefined,
+      handOffPages: (fn: PageHandOff | null) => void (state.handOff = fn),
+      openInternal: (url: string, options: unknown) => void state.opened.push([url, options]),
+    },
+  }
+  return { win: win as unknown as WindowContext, state }
+}
+
+function feature(windows: WindowContext[]) {
+  const commands = new Map<string, { enabled?: (win: WindowContext | null) => boolean }>()
+  const opened: unknown[] = []
+  const ctx = {
+    dataDir: mkdtempSync(join(tmpdir(), 'atelier-web-apps-')),
+    broadcast: () => undefined,
+    windows: { all: () => windows, byRecent: () => windows, get: (id: number) => windows.find((w) => w.id === id), focused: () => windows[0] ?? null, onChange: () => () => undefined, open: (...args: unknown[]) => (opened.push(args), 99) },
+    commands: { register: (id: string, _run: unknown, opts?: { enabled?: (win: WindowContext | null) => boolean }) => (commands.set(id, opts ?? {}), () => undefined) },
+  } as unknown as AppContext
+  const f = createWebAppsFeature()
+  const services = (f.app?.(ctx) as { webApps: WebAppsServices['webApps'] }).webApps
+  return { f, services, commands, opened }
+}
+
+describe('Open as app in a private window (WA-01, WA-02, SH-32b)', () => {
+  it('isn’t offered or done: nothing is saved and the page stays private', async () => {
+    const priv = fakeWin(1, 'private', ['https://secret.test/'])
+    const normal = fakeWin(2, 'normal', ['https://mail.test/'])
+    const { f, services, commands } = feature([priv.win, normal.win])
+    try {
+      expect(commands.get('open-as-app')?.enabled?.(priv.win)).toBe(false)
+      expect(commands.get('open-as-app')?.enabled?.(normal.win)).toBe(true)
+      await expect(services.openTabAsApp('1-0')).rejects.toThrow(/private window/)
+      await expect(services.saveTab('1-0')).rejects.toThrow(/private window/)
+      expect(services.list()).toEqual([])
+    } finally {
+      f.dispose?.()
+    }
+  })
+})
+
+describe('an app window’s Atelier pages (WA-02)', () => {
+  it('go to the browser window behind it, or a new one when none is open', () => {
+    const app = fakeWin(1, 'app', ['https://mail.test/'])
+    const browser = fakeWin(2, 'normal', ['https://news.test/'])
+    const { f, opened } = feature([app.win, browser.win])
+    try {
+      f.window?.(app.win)
+      expect(app.state.handOff).not.toBeNull()
+      app.state.handOff?.('atelier://routines', { newTab: false, background: false })
+      expect(browser.state.opened).toEqual([['atelier://routines', { newTab: false, background: false }]])
+      expect(browser.state.focused).toBe(1)
+      expect(opened).toEqual([])
+    } finally {
+      f.dispose?.()
+    }
+    const alone = fakeWin(3, 'app', ['https://mail.test/'])
+    const solo = feature([alone.win])
+    try {
+      solo.f.window?.(alone.win)
+      alone.state.handOff?.('atelier://packs', { newTab: false, background: false })
+      expect(solo.opened).toEqual([['normal', { url: 'atelier://packs', profileId: 'default' }]])
+    } finally {
+      solo.f.dispose?.()
+    }
   })
 })

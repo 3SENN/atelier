@@ -29,13 +29,14 @@ interface FakeTab {
   internalUrl: string | null
 }
 
-function fakeWindow(kind: WindowContext['kind'], tabs: FakeTab[], id = 1): WindowContext {
+function fakeWindow(kind: WindowContext['kind'], tabs: FakeTab[], id = 1, split: { primaryId: string; secondaryId: string } | null = null): WindowContext {
   const store = new TabGroupStore()
   const manager = {
     all: () => tabs,
     find: (tabId: string) => tabs.find((t) => t.id === tabId),
     info: (t: FakeTab) => ({ title: t.title, url: t.url }),
     activeId: () => tabs[0]?.id ?? null,
+    split: () => split,
     groups: () => store.all(),
     groupOf: (tabId: string) => store.groupOf(tabId),
     createGroup: (ids: readonly string[], name?: string) => {
@@ -58,12 +59,21 @@ afterEach(() => resetClientToolsForTests())
 
 describe('organize_tabs (CH-51)', () => {
   it('lists tabs and groups as data, with ids, hosts and minutes since used', async () => {
-    const win = fakeWindow('normal', [tab('t1', 'https://mail.test/inbox'), tab('t2', 'atelier://history', { pinned: true })])
+    const win = fakeWindow('normal', [tab('t1', 'https://mail.test/inbox'), tab('t2', 'atelier://history', { pinned: true }), tab('t3', 'https://news.test/')])
     const result = await organizeTabs({ action: 'list' }, win, deps)
     expect(isBlock(result.content)).toBe(true)
     const body = JSON.parse(result.content.slice(result.content.indexOf('{'), result.content.lastIndexOf('}') + 1)) as { tabs: Array<Record<string, unknown>> }
-    expect(body.tabs[0]).toMatchObject({ tab_id: 't1', host: 'mail.test', active: true, minutes_since_used: 60, group_id: null })
+    // SH-71: the tab in view is in use now, however long ago you came to it.
+    expect(body.tabs[0]).toMatchObject({ tab_id: 't1', host: 'mail.test', active: true, minutes_since_used: 0, group_id: null })
     expect(body.tabs[1]).toMatchObject({ tab_id: 't2', host: '', pinned: true })
+    expect(body.tabs[2]).toMatchObject({ tab_id: 't3', active: false, minutes_since_used: 60 })
+  })
+
+  it('counts both sides of a split as in use', async () => {
+    const win = fakeWindow('normal', [tab('t1', 'https://a.test/'), tab('t2', 'https://b.test/'), tab('t3', 'https://c.test/')], 1, { primaryId: 't1', secondaryId: 't2' })
+    const result = await organizeTabs({ action: 'list' }, win, deps)
+    const body = JSON.parse(result.content.slice(result.content.indexOf('{'), result.content.lastIndexOf('}') + 1)) as { tabs: Array<{ minutes_since_used: number }> }
+    expect(body.tabs.map((t) => t.minutes_since_used)).toEqual([0, 0, 60])
   })
 
   it('keeps a long list whole inside its block, shortening titles and counting the tabs that don’t fit (CH-53)', async () => {

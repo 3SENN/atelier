@@ -563,7 +563,8 @@ export const tabsFeature: Feature = {
       sleep: (id) => tabs.sleep(id),
     })
 
-    // SH-70: tabs nobody used for the chosen time close by themselves (normal windows; smoke runs drive it directly).
+    // SH-70: tabs nobody used for the chosen time close by themselves (normal windows). Smoke runs keep
+    // the timers off and call closeUnusedTabs themselves (smokeBrowser/tabs.ts).
     const closeUnused = (): void =>
       void closeUnusedTabs(win, ctx.settings.get().autoCloseTabs).catch((err: unknown) => log.warn('tabs', 'Closing unused tabs failed', { error: err instanceof Error ? err.message : String(err) }))
     const autoClose = win.kind === 'normal' && !ctx.smoke ? setInterval(closeUnused, AUTO_CLOSE_CHECK_MS) : null

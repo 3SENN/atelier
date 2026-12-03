@@ -36,7 +36,7 @@ async function pressClear(doc: Chrome, section: string): Promise<void> {
 }
 
 /** Presses Undo on the toast, wherever it draws (the overlay's toast, or the chrome's own). */
-async function pressUndo(win: WindowContext): Promise<void> {
+export async function pressUndo(win: WindowContext): Promise<void> {
   const label = mainT('menus.toast.undo')
   await waitFor(
     async () => {

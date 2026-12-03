@@ -274,6 +274,7 @@ export const platform = {
   'platform.webApps.error.noWindow': 'Open a browser window first.',
   'platform.webApps.error.notWeb': 'Only websites can be saved as apps.',
   'platform.webApps.error.tabGone': 'That tab is closed.',
+  'platform.webApps.error.private': 'A private window can’t save a site as an app.',
   // ── AP-01: every app in one place, and in the sidebar your way ──
   'platform.library.getMore': 'Get more apps',
   'platform.library.emptyAll': 'Open a site you use a lot as an app (right-click its tab), get one from a pack, or choose New app and a companion builds it for you.',

@@ -62,6 +62,19 @@ export function createWebAppsFeature(): Feature {
     }
   }
 
+  /** WA-02: an Atelier page asked of an app window (a notification, a pack, a chat) opens in the browser instead: the window browserWindowFor picks, else a new one. */
+  const pageToBrowser = (ctx: AppContext, from: WindowContext, url: string, options: { newTab: boolean; background: boolean }): void => {
+    const into = browserWindowFor(from, ctx.windows.byRecent().filter(live))
+    if (!into) {
+      ctx.windows.open('normal', { url, profileId: profileOfWindowId(from.id) })
+      return
+    }
+    into.tabs.openInternal(url, options)
+    if (options.background) return
+    if (into.window.isMinimized()) into.window.restore()
+    into.window.focus()
+  }
+
   /** The app's icon on its window, and on Windows its own taskbar button (pinned, it opens the app again). */
   const dress = (ctx: AppContext, win: WindowContext, app: WebApp): void => {
     const { image, icoPath } = appWindowIcon(ctx.dataDir, app)
@@ -150,15 +163,24 @@ export function createWebAppsFeature(): Feature {
     throw new Error(mainT('platform.webApps.error.tabGone'))
   }
 
-  /** Saves the site a tab shows as an app, or finds the one saved for it. */
+  /** Saves the site a tab shows as an app, or finds the one saved for it. Never from a private window: an app is kept on disk and opens outside it. */
   const saveTab = async (win: WindowContext, tab: Tab): Promise<WebApp> => {
+    if (win.kind === 'private') throw new Error(mainT('platform.webApps.error.private'))
     const wc = tab.view.webContents
     if (wc.isDestroyed() || !/^https?:/i.test(wc.getURL())) throw new Error(mainT('platform.webApps.error.notWeb'))
     return need().byUrl(wc.getURL()) ?? need().add(await siteAsApp(wc, tab.favicon))
   }
 
-  /** WA-02: an app window holds its one page. Any other tab it gets (a link, ⌘T, a reopened tab) goes to the browser, and the window closes with its page. */
+  /**
+   * WA-02: an app window holds its one page. Any other tab it gets (a link, ⌘T, a reopened tab) goes to the
+   * browser, an Atelier page it is asked to open goes there too, and the window closes with its page.
+   */
   const keepOnePage = (win: WindowContext): void => {
+    // A destination would hide the page behind a surface an app window doesn't draw.
+    win.tabs.handOffPages((url, options) => {
+      if (!appCtx) throw new Error(mainT('platform.webApps.error.notReady'))
+      pageToBrowser(appCtx, win, url, options)
+    })
     // Any second page goes to the browser, a tab dragged in too: the window's own page is the one it opened with.
     win.tabs.on('created', (tab: Tab) => {
       if (win.tabs.all().length <= 1) return
@@ -259,7 +281,7 @@ export function createWebAppsFeature(): Feature {
           let app = await saveTab(win, tab)
           app = need().setOpens(app.id, 'window')
           if (win.kind === 'app') return app
-          // A private page stays private, and an agent's page stays with its agent: the app opens at its start page instead.
+          // An agent's page stays with its agent: the app opens at its start page instead. (A private window can't save one, saveTab.)
           const movable = win.kind === 'normal' && !tab.agentControlled && live(win) && win.tabs.find(tab.id) !== undefined
           openWindow(ctx, app, movable ? { win, tab } : undefined)
           need().touch(app.id)
@@ -271,10 +293,10 @@ export function createWebAppsFeature(): Feature {
         current: () => null,
         suggestions: () => suggestWebApps(ctx.workspaceStores?.history.search('', 5000) ?? [], need().list(), Date.now(), NOT_APPS),
       }
-      // The menus' Open as app: the front page's site, in its own window.
+      // The menus' Open as app: the front page's site, in its own window. Not in a private window, as in Chrome.
       if (typeof ctx.commands?.register === 'function') {
         const webPage = (win: WindowContext | null): Tab | null => {
-          const tab = win && (win.kind === 'normal' || win.kind === 'private') ? win.tabs.active() : null
+          const tab = win?.kind === 'normal' ? win.tabs.active() : null
           return tab && !tab.view.webContents.isDestroyed() && /^https?:/i.test(tab.view.webContents.getURL()) ? tab : null
         }
         offs.push(
