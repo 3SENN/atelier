@@ -107,14 +107,16 @@ export function uiOriginOf(url: string): string | null {
  * aside) and query; the #fragment doesn't count. Only http and https.
  */
 export function samePage(a: string, b: string): boolean {
-  const key = (u: string): string | null => {
-    const parsed = tryParse(u)
-    if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) return null
-    const path = parsed.pathname.length > 1 ? parsed.pathname.replace(/\/+$/, '') : parsed.pathname
-    return `${parsed.protocol}//${parsed.host.toLowerCase()}${path}${parsed.search}`
-  }
-  const ka = key(a)
-  return ka !== null && ka === key(b)
+  const ka = pageKey(a)
+  return ka !== null && ka === pageKey(b)
+}
+
+/** A web page's identity for samePage and duplicate tabs: no fragment, no trailing slash, the host in lower case; null for anything but http(s). */
+export function pageKey(url: string): string | null {
+  const parsed = tryParse(url)
+  if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) return null
+  const path = parsed.pathname.length > 1 ? parsed.pathname.replace(/\/+$/, '') : parsed.pathname
+  return `${parsed.protocol}//${parsed.host.toLowerCase()}${path}${parsed.search}`
 }
 
 export function originOf(url: string): string {

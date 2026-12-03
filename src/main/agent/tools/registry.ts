@@ -16,7 +16,7 @@ import type { AgentRequestResponse } from '@shared/agentTools'
 import type { AgentEvent } from '@shared/ipc'
 import { isUntrusted, untrusted } from '../untrusted'
 
-export type ClientToolGroup = 'chat' | 'routines' | 'skills' | 'workspace' | 'files' | 'tables' | 'apps' | 'calendar' | 'activity' | 'connectors' | /* docs/packs.md: the builder tools and each pack's own tools */ 'packs'
+export type ClientToolGroup = 'chat' | 'routines' | 'skills' | 'workspace' | 'files' | 'tables' | 'apps' | 'calendar' | 'activity' | 'connectors' | /* CH-51: organize_tabs */ 'tabs' | /* docs/packs.md: the builder tools and each pack's own tools */ 'packs'
 
 /** What a chat starts with; `enabled()` decides from this alone. */
 export interface ToolSetup {
@@ -125,6 +125,8 @@ export const CLIENT_TOOL_OWNERS = {
   browser_steps: 'decisions',
   // docs/decisions.md › Pictures: atelier-vision answers questions about pictures on a page, on this computer.
   label_pictures: 'decisions',
+  // CH-51: the companion arranges the window's tabs and groups (src/main/agent/tools/organizeTabs.ts).
+  organize_tabs: 'tabs',
 } as const
 
 const TOOL_NAME = /^[a-zA-Z0-9_-]{1,64}$/

@@ -560,7 +560,8 @@ export function startCore(deps: CoreDeps): CoreHandle {
     // form's POST body survive (sign-in compatibility). Links keep their implicit noopener.
     // Tabs an agent opens from its out-of-sight tab open out of sight too.
     if (web && tab && !tab.sandbox && (disposition === 'foreground-tab' || disposition === 'background-tab')) {
-      const placement = { activate: activate && !agentOutOfSight(win, tab), afterId: tab.id }
+      // SH-23a: a page's new tab joins the group of the tab that opened it.
+      const placement = { activate: activate && !agentOutOfSight(win, tab), afterId: tab.id, inheritGroup: true }
       return {
         action: 'allow',
         // Created as a tab's page is: the page preload, isolation and Atelier's dialogs.
@@ -574,7 +575,7 @@ export function startCore(deps: CoreDeps): CoreHandle {
         },
       }
     }
-    if (web) win.tabs.create(url, { activate: activate && !(tab && agentOutOfSight(win, tab)), afterId: tab?.id })
+    if (web) win.tabs.create(url, { activate: activate && !(tab && agentOutOfSight(win, tab)), afterId: tab?.id, inheritGroup: true })
     return { action: 'deny' }
   }
 

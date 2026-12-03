@@ -52,6 +52,8 @@ export interface CreateTabOptions {
   pinned?: boolean
   /** Join this group (new tab in group). */
   groupId?: string
+  /** SH-23a: opened from the `afterId` tab (a link, a page's new tab, a search for a selection): it joins that tab's group. */
+  inheritGroup?: boolean
   /** Restore this history when the tab is first shown, instead of loading `url` (lazy session restore). */
   history?: SavedHistory
   // Artifact tabs render in their own locked-down session, without the page preload
@@ -123,6 +125,8 @@ const EXTERNAL_SCHEMES = new Set(['mailto:'])
 const NO_BOUNDS: Bounds = { x: 0, y: 0, width: 0, height: 0 }
 const SNAPSHOT_WIDTH = 400
 const HISTORY_LIMIT = 25
+/** How many closes with Undo stay undoable (closeWithUndo). */
+const UNDO_BATCHES = 10
 
 /**
  * Owns every tab's WebContentsView. Emits 'changed' whenever the visible tab
@@ -142,8 +146,8 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
   /** The destination on the window-level surface (DS-99), or null while a tab shows. */
   #rail: string | null = null
   readonly #closed = new ClosedTabStack()
-  /** The last Clear, for its Undo (the toast's). */
-  #lastClear: { id: string; tabs: Array<{ id: string; index: number; active: boolean; saved: SavedTab | null }>; placeholder: string | null; mark: number } | null = null
+  /** The last few closes with Undo (Clear, a tidy-up, tabs closed by age), each for its toast's Undo. */
+  readonly #batches = new Map<string, { tabs: Array<{ id: string; index: number; active: boolean; saved: SavedTab | null }>; placeholder: string | null; mark: number; end: number }>()
   #fullScreenId: string | null = null
   #fullScreenWasNative = false
   /** Set while restoring pinned tabs, so the file isn't rewritten one tab at a time. */
@@ -194,9 +198,10 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
     // A lazily restored tab keeps its history until it is first shown.
     const history = options.history && !internal ? trimHistory(options.history) : null
     if (history) this.#asleep.set(tab.id, { ...history, url: history.entries[history.index]?.url ?? url, title: history.entries[history.index]?.title ?? '' })
-    if (options.groupId && this.#groups.get(options.groupId) && !tab.pinned) {
-      this.#groups.add(options.groupId, [tab.id])
-      this.#regroup(options.groupId)
+    const groupId = options.groupId ?? (options.inheritGroup && options.afterId && !options.sandbox ? this.#groups.groupOf(options.afterId) : null)
+    if (groupId && this.#groups.get(groupId) && !tab.pinned) {
+      this.#groups.add(groupId, [tab.id])
+      this.#regroup(groupId)
     }
     this.#wire(tab)
     view.setVisible(false)
@@ -395,36 +400,51 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
    * keeps what Undo needs to put them back. Null when there was none.
    */
   clearUnpinned(): { id: string; closed: number } | null {
-    const targets = this.#tabs.map((tab, index) => ({ tab, index })).filter(({ tab }) => !tab.pinned)
+    return this.closeWithUndo(this.#tabs.filter((tab) => !tab.pinned).map((tab) => tab.id))
+  }
+
+  /**
+   * Closes these tabs (pinned ones never) and keeps what Undo needs to put
+   * them back: Clear, a tidy-up and tabs closed by age (SH-69, SH-70). Null
+   * when nothing closed. The last few batches each keep their own Undo.
+   */
+  closeWithUndo(ids: readonly string[]): { id: string; closed: number } | null {
+    const pick = new Set(ids)
+    const targets = this.#tabs.map((tab, index) => ({ tab, index })).filter(({ tab }) => pick.has(tab.id) && !tab.pinned)
     if (targets.length === 0) return null
     const mark = this.#closed.mark()
     const batch = targets.map(({ tab, index }) => ({ id: tab.id, index, active: tab.id === this.#activeId, saved: this.#saved(tab) }))
     this.closeMany(batch.map((b) => b.id))
     // A tab that asks before it closes stays until you answer; it isn't counted, and Undo leaves it alone.
     const gone = batch.filter((b) => !this.find(b.id))
+    if (gone.length === 0) return null
     // Closing the last tab opens a new one; Undo closes it again if it is still empty.
     const left = this.#tabs.length === 1 ? this.#tabs[0] : undefined
     const placeholder = left && !left.pinned && !batch.some((b) => b.id === left.id) ? left.id : null
-    this.#lastClear = { id: randomUUID(), tabs: gone, placeholder, mark }
-    return { id: this.#lastClear.id, closed: gone.length }
+    const id = randomUUID()
+    this.#batches.set(id, { tabs: gone, placeholder, mark, end: this.#closed.mark() })
+    for (const old of [...this.#batches.keys()].slice(0, -UNDO_BATCHES)) this.#batches.delete(old)
+    return { id, closed: gone.length }
   }
 
-  /** Undo for clearUnpinned: the tabs come back where they were, asleep with their history, in their group if it is still there. */
+  /** Undo for closeWithUndo: the tabs come back where they were, asleep with their history, in their group if it is still there. */
   undoClear(id: string): number {
-    const clear = this.#lastClear
-    if (!clear || clear.id !== id) return 0
-    this.#lastClear = null
+    const clear = this.#batches.get(id)
+    if (!clear) return 0
+    this.#batches.delete(id)
     let restored = 0
     let toActivate: string | null = null
     for (const b of [...clear.tabs].sort((x, y) => x.index - y.index)) {
       if (!b.saved) continue
-      const { url, entries, index, groupId } = b.saved
+      const { url, entries, index, groupId, lastActiveAt } = b.saved
       const tab = this.create(url, { index: b.index, activate: false, history: { entries, index }, ...(groupId && this.#groups.get(groupId) ? { groupId } : {}) })
+      // SH-71: a tab that comes back keeps its age, so it isn't fresh to the next tidy-up.
+      if (lastActiveAt !== undefined) tab.lastActiveAt = lastActiveAt
       if (b.active) toActivate = tab.id
       restored++
     }
     if (restored === 0) return 0
-    this.#closed.dropSince(clear.mark)
+    this.#closed.dropBetween(clear.mark, clear.end)
     const placeholder = clear.placeholder ? this.find(clear.placeholder) : undefined
     if (placeholder && isBlankUrl(this.#urlOf(placeholder))) this.close(placeholder.id)
     // The tab you were on comes forward again; when that was a pinned tab, it stays.
@@ -443,7 +463,7 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
 
   duplicate(id: string): Tab {
     const tab = this.get(id)
-    return this.create(this.#urlOf(tab), { afterId: id })
+    return this.create(this.#urlOf(tab), { afterId: id, inheritGroup: true })
   }
 
   activate(id: string): void {
@@ -976,7 +996,7 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
       const active = Math.max(0, entries.findIndex((e) => e.url === url))
       history = trimHistory({ entries: entries.length ? entries : [{ url, title }], index: entries.length ? Math.min(nav.getActiveIndex(), entries.length - 1, Math.max(active, 0)) : 0 })
     }
-    return { url, title, pinned: tab.pinned, groupId: this.#groups.groupOf(tab.id), entries: history.entries, index: history.index }
+    return { url, title, pinned: tab.pinned, groupId: this.#groups.groupOf(tab.id), entries: history.entries, index: history.index, lastActiveAt: tab.lastActiveAt }
   }
 
   /**
@@ -998,6 +1018,8 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
           ? this.create(item.url, { activate: false, pinned: item.pinned })
           : this.create('about:blank', { activate: false, pinned: item.pinned, history: { entries: item.entries.length ? item.entries : [{ url: item.url, title: item.title }], index: item.entries.length ? item.index : 0 } })
         if (item.groupId && !item.pinned) this.#groups.assign(tab.id, item.groupId)
+        // SH-71: when you last used a tab survives a restart (a time from the future counts as now).
+        if (item.lastActiveAt !== undefined) tab.lastActiveAt = Math.min(item.lastActiveAt, Date.now())
         created.push(tab)
       }
     } finally {
@@ -1549,7 +1571,7 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
       const items: Electron.MenuItemConstructorOptions[] = []
       if (params.linkURL) {
         items.push(
-          { label: mainT('tabs.mainTabs.openLinkNewTab'), click: () => this.create(params.linkURL, { activate: false, afterId: tab.id }) },
+          { label: mainT('tabs.mainTabs.openLinkNewTab'), click: () => this.create(params.linkURL, { activate: false, afterId: tab.id, inheritGroup: true }) },
           ...(this.#options.onPeek && /^https?:/i.test(params.linkURL)
             ? [{ label: mainT('tabs.mainTabs.openLinkPeek'), click: () => this.#options.onPeek?.(params.linkURL) }]
             : []),

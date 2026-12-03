@@ -143,7 +143,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
   // ---- chats ----
   const chatById = useMemo(() => new Map((chats ?? []).map((c) => [c.id, c])), [chats])
   const chatTabIds = useMemo(() => [...new Set(snapshot.tabs.map((t) => chatIdOfUrl(t.url)).filter((id): id is string => id !== null))], [snapshot.tabs])
-  const openChats = useOpenChats(chats, chatTabIds)
+  const openChats = useOpenChats(chats, chatTabIds, options.closeChatsAfter)
   const sortedChats = useMemo(() => {
     const known = openChats.order.map((id) => chatById.get(id)).filter((c): c is ChatSummary => c !== undefined && !c.archived)
     return sortChats(known, options.chatSort, options.sections, openChats.order)

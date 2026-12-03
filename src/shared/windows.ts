@@ -35,6 +35,8 @@ export interface SavedTab {
   entries: { url: string; title: string }[]
   /** The current entry in `entries`. */
   index: number
+  /** SH-71: when you last used the tab, so its age survives a restart (absent in files from before). */
+  lastActiveAt?: number
 }
 
 export interface SavedGroup {

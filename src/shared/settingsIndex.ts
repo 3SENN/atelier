@@ -45,6 +45,8 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
   { id: 'confirm-close-tabs', page: 'general', title: 'settings.general.confirmCloseTabs', keywords: ['close tabs', 'confirm', 'window'], anchor: 'confirm-close-tabs' },
   { id: 'keep-awake', page: 'general', title: 'settings.general.keepAwake', keywords: ['sleep', 'awake', 'caffeinate', 'routines'], anchor: 'keep-awake' },
   { id: 'tab-sleep', page: 'general', title: 'settings.general.tabSleep', keywords: ['tab sleep', 'discard tabs', 'inactive tabs'], anchor: 'tab-sleep' },
+  { id: 'close-unused-tabs', page: 'general', title: 'settings.general.autoCloseTabs', keywords: ['close old tabs', 'auto close', 'archive tabs', 'tidy', 'clean up tabs', 'unused tabs'], anchor: 'close-unused-tabs' },
+  { id: 'close-quiet-chats', page: 'general', title: 'settings.general.closeChatsAfter', keywords: ['close old chats', 'sidebar chats', 'tidy', 'clean up chats'], anchor: 'close-quiet-chats' },
   { id: 'memory-saver', page: 'general', title: 'settings.general.memorySaver', keywords: ['memory saver', 'ram', 'performance', 'light', 'slow'], anchor: 'memory-saver' },
   { id: 'energy-saver', page: 'general', title: 'settings.general.energySaver', keywords: ['energy saver', 'battery', 'power', 'performance'], anchor: 'energy-saver' },
   { id: 'theme', page: 'appearance', title: 'settings.appearance.mode', keywords: ['theme', 'dark mode', 'light mode', 'system'], anchor: 'theme' },

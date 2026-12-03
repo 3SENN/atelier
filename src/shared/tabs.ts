@@ -20,6 +20,18 @@ export interface TabGroup {
 
 export const GROUP_NAME_MAX = 80
 
+/** How long an unused tab (SH-70) or a quiet chat in the sidebar (SH-11a) stays before it closes by itself. */
+export const CLOSE_AFTER = ['never', 'day', 'week', 'month'] as const
+export type CloseAfter = (typeof CLOSE_AFTER)[number]
+
+const DAY_MS = 86_400_000
+const CLOSE_AFTER_MS: Record<Exclude<CloseAfter, 'never'>, number> = { day: DAY_MS, week: 7 * DAY_MS, month: 30 * DAY_MS }
+
+/** The age limit in ms, or null for never. */
+export function closeAfterMs(choice: CloseAfter): number | null {
+  return choice === 'never' ? null : CLOSE_AFTER_MS[choice]
+}
+
 /** How far a tab's page has got; drives the progress bar and favicon spinner (SS-01). */
 export type LoadStage = 'idle' | 'started' | 'response' | 'dom-ready' | 'finished'
 

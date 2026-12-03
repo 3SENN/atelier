@@ -92,6 +92,18 @@ describe('closed tabs', () => {
     expect(stack.size).toBe(1)
     expect(stack.pop()).toEqual({ url: 'https://kept.example/', title: 'Kept', pinned: false, index: 0 })
   })
+
+  it('forgets one batch that was undone and keeps tabs closed after it (SH-69, SH-70)', () => {
+    const stack = new ClosedTabStack()
+    const mark = stack.mark()
+    stack.push({ url: 'https://batch.example/1', title: '1', pinned: false, index: 0 })
+    stack.push({ url: 'https://batch.example/2', title: '2', pinned: false, index: 1 })
+    const end = stack.mark()
+    stack.push({ url: 'https://later.example/', title: 'Later', pinned: false, index: 0 })
+    stack.dropBetween(mark, end)
+    expect(stack.size).toBe(1)
+    expect(stack.pop()?.url).toBe('https://later.example/')
+  })
 })
 
 describe('pinned tabs', () => {

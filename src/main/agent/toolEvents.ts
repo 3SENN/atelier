@@ -41,6 +41,7 @@ const KINDS: Record<string, ToolKind> = {
   list_tabs: 'tabs',
   switch_tab: 'tabs',
   close_tab: 'tabs',
+  organize_tabs: 'tabs',
   web_search: 'web-search',
   WebSearch: 'web-search',
   web_fetch: 'web-fetch',

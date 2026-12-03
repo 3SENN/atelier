@@ -84,6 +84,7 @@ const GROUP_LINES: Record<string, string> = {
   calendar: 'The calendar tools read the user\'s calendar events and reminders on this Mac.',
   activity: 'search_activity searches what the user browsed recently, from their opt-in activity memory.',
   connectors: 'Connector tools act in the services the user connected.',
+  tabs: 'organize_tabs sees the user’s tabs and tab groups and arranges them: group, name, colour, fold, or group automatically. Its "tidy" also closes duplicate tabs, so use it only when the user asked to clean up.',
 }
 
 /** Usage lines for the frozen client tools, grouped; `groupOf` comes from the registry. */

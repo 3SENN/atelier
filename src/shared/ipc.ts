@@ -17,7 +17,7 @@ import type { Destination } from './url'
 import type { NotificationCategory } from './notifications'
 import type { PageErrorKind, SecurityState, SitePermission } from './sites'
 import type { CookieListId } from './privacyPack' // privacy pack
-import type { LoadStage, TabGroup } from './tabs'
+import type { CloseAfter, LoadStage, TabGroup } from './tabs'
 // SS-03: error codes and where a message came from.
 import type { ChatErrorCode } from './chatErrors'
 import type { MessageSource } from './chats'
@@ -245,6 +245,8 @@ export interface SidebarOptions {
   /** Rows the Chats section shows above the divider; null shows them all. */
   chatRows: number | null
   chatsCollapsed: boolean
+  /** SH-11a: a chat nobody touched for this long leaves the Chats section (it stays in All chats, and comes back with new activity). */
+  closeChatsAfter: CloseAfter
   /** AP-01: how each app shows in the sidebar, in sidebar order (sidebarApps.ts). */
   apps: SidebarAppPin[]
 }
@@ -328,6 +330,8 @@ export interface Settings extends ExtraEngineSettings {
   nowPlayingButton: boolean
   /** Minutes before a background tab sleeps; null never. */
   tabSleepMinutes: number | null
+  /** SH-70: an ungrouped, unpinned tab nobody used for this long closes by itself (with Undo). */
+  autoCloseTabs: CloseAfter
   /** Background tabs sleep sooner while the computer is short of memory (resourceSaver.ts). */
   memorySaver: boolean
   /** On battery, background tabs sleep within half an hour and nothing loads ahead of use. */

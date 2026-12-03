@@ -19,6 +19,7 @@ import { NOTIFICATION_CATEGORIES, type NotificationCategory } from './notificati
 import { PROFILE_HUE_IDS, DEFAULT_PROFILE_HUE } from './profile'
 import { ACCENT_CHOICES, PACK_ACCENT_PATTERN, type PackAccentChoice } from './theme'
 import { SITE_PERMISSIONS, type SitePermission } from './sites'
+import { CLOSE_AFTER, type CloseAfter } from './tabs'
 import { COOKIE_LIST_IDS, type CookieListId } from './privacyPack' // privacy pack
 import { READER_FONTS, READER_RATE, READER_TEXT_SIZE, READER_THEMES, READER_WIDTHS } from './readerPrefs' // reader
 import { TRANSLATE_DEFAULTS, TRANSLATE_SETTINGS_SCHEMA, type TranslateSettings } from './translate' // translate
@@ -90,6 +91,8 @@ export const SETTINGS = defineSettings({
   mediaCard: { scope: 'app', schema: z.boolean(), default: false },
   nowPlayingButton: { scope: 'app', schema: z.boolean(), default: true }, // MD-01
   tabSleepMinutes: { scope: 'app', schema: z.number().int().min(5).max(1440).nullable(), default: 120 },
+  /** SH-70: off by default; closing a tab you might come back to is your call. */
+  autoCloseTabs: { scope: 'app', schema: z.enum(CLOSE_AFTER), default: 'never' as CloseAfter },
   memorySaver: { scope: 'app', schema: z.boolean(), default: true }, // resourceSaver.ts
   energySaver: { scope: 'app', schema: z.boolean(), default: true },
   proxy: {
@@ -166,6 +169,8 @@ export const SETTINGS = defineSettings({
   'sidebar.showLastUsed': { scope: 'profile', schema: z.boolean(), default: true },
   'sidebar.chatRows': { scope: 'profile', schema: z.number().int().min(1).max(200).nullable(), default: CHAT_ROWS_DEFAULT as number | null },
   'sidebar.chatsCollapsed': { scope: 'profile', schema: z.boolean(), default: false },
+  /** SH-11a: a week by default; a closed chat stays in All chats and comes back with new activity. */
+  'sidebar.closeChatsAfter': { scope: 'profile', schema: z.enum(CLOSE_AFTER), default: 'week' as CloseAfter },
   /** AP-01: how each app shows in the sidebar (row, icon or hidden), in sidebar order; apps not listed start where they say. */
   'sidebar.apps': { scope: 'profile', schema: z.array(z.object({ ref: z.string().min(1).max(400), show: z.enum(['row', 'icon', 'hidden']) }).strict()).max(SIDEBAR_APPS_MAX), default: [] as SidebarAppPin[] },
   'sidebar.destinations.chats': { scope: 'profile', schema: z.boolean(), default: true },

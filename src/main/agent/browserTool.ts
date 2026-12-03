@@ -155,6 +155,11 @@ export function describeToolCall(name: string, input: unknown): string {
     case 'list_tabs': return 'List tabs'
     case 'switch_tab': return `Switch to ${str(i.tab_id)}`
     case 'close_tab': return `Close ${str(i.tab_id)}`
+    case 'organize_tabs': {
+      // CH-51: "Arrange tabs" reads as a tabs step in the work trace (work.ts stepKind).
+      const what: Record<string, string> = { list: 'Look over the tabs', group: 'Arrange tabs into a group', remove_from_group: 'Arrange tabs out of a group', update_group: 'Arrange a tab group', ungroup: 'Arrange tabs: end a group', group_automatically: 'Arrange tabs into groups', tidy: 'Tidy tabs' }
+      return what[String(i.action)] ?? 'Arrange tabs'
+    }
     case 'memory': {
       const verbs: Record<string, string> = { view: 'Check memory', create: 'Save to memory', str_replace: 'Update memory', insert: 'Update memory', delete: 'Forget', rename: 'Reorganize memory' }
       const path = typeof i.path === 'string' ? i.path : typeof i.old_path === 'string' ? i.old_path : ''

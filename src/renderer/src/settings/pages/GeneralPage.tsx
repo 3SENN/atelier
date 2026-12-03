@@ -6,6 +6,7 @@
 // Settings › General (ST-22's rows for window behaviour, the network
 // section, the background and haptics rows).
 import type { ReactElement } from 'react'
+import { CLOSE_AFTER, type CloseAfter } from '@shared/tabs'
 import { useT } from '../../i18n/useT'
 import { Select } from '../../ui'
 import { BackgroundSettings } from '../../system/BackgroundSettings'
@@ -31,6 +32,7 @@ export function GeneralPage({ settings, update, tabId }: SettingsPageProps): Rea
     const minutes = Number(c)
     return minutes >= 60 ? t('settings.general.tabSleep.hours', { count: minutes / 60 }) : t('settings.general.tabSleep.minutes', { count: minutes })
   }
+  const closeAfterOptions = CLOSE_AFTER.map((c: CloseAfter) => ({ value: c, label: t(`settings.general.closeAfter.${c}`) }))
   return (
     <>
       <PageHeader title={t('settings.general.title')} description={t('settings.general.description')} />
@@ -73,6 +75,14 @@ export function GeneralPage({ settings, update, tabId }: SettingsPageProps): Rea
               options={SLEEP_CHOICES.map((c) => ({ value: c, label: sleepLabel(c) }))}
               onChange={(c) => void update({ tabSleepMinutes: c === 'never' ? null : Number(c) })}
             />
+          </Row>
+          {/* SH-70: pinned and grouped tabs never close by themselves; Undo brings the rest back. */}
+          <Row anchor="close-unused-tabs" title={t('settings.general.autoCloseTabs')} description={t('settings.general.autoCloseTabs.description')} htmlFor="settings-close-unused-tabs">
+            <Select id="settings-close-unused-tabs" size="sm" value={settings.autoCloseTabs} options={closeAfterOptions} onChange={(autoCloseTabs) => void update({ autoCloseTabs })} />
+          </Row>
+          {/* SH-11a: the chat stays in All chats and comes back with new activity. */}
+          <Row anchor="close-quiet-chats" title={t('settings.general.closeChatsAfter')} description={t('settings.general.closeChatsAfter.description')} htmlFor="settings-close-quiet-chats">
+            <Select id="settings-close-quiet-chats" size="sm" value={settings.sidebar.closeChatsAfter} options={closeAfterOptions} onChange={(closeChatsAfter) => void update({ sidebar: { closeChatsAfter } })} />
           </Row>
           <SwitchRow
             anchor="memory-saver"
