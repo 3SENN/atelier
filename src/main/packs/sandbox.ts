@@ -231,6 +231,8 @@ export interface PackFileSource {
   disk?(packId: string, path: string, mode: PackMode): string | null
   /** What a running pack's files are now (its hash), so what is made from them can be kept; null keeps nothing (a test run, a linked folder). */
   version?(packId: string, mode: PackMode): string | null
+  /** An installed pack's files being checked against its hash (start-up): nothing of it is served before that is done. Null when there's nothing to wait for. */
+  verified?(packId: string): Promise<void> | null
   /** The app whose folder holds a path of a running pack, or null. */
   appAt(packId: string, path: string, mode: PackMode): PackApp | null
   /** Where one of the kit's files (docs/apps.md › The kit), `<major>/<path>`, is on disk; null for a path outside it. A file that isn't there is a 404. */
@@ -375,6 +377,9 @@ export async function servePack(source: PackFileSource, packId: string, url: str
   const target = parsePackUrl(url)
   const notFound = (): Response => new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } })
   if (!target || target.packId !== packId) return notFound()
+  // A pack changed on disk since it was installed serves nothing: one not checked yet is checked first (and is then off).
+  const checking = mode === 'installed' ? (source.verified?.(packId) ?? null) : null
+  if (checking) await checking
   if (target.path === PACK_TOOL_HOST_PATH || target.path === PACK_TOOL_HOST_SCRIPT) {
     const host = source.toolHost(packId, mode)
     if (!host) return notFound()

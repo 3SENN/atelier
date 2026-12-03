@@ -129,9 +129,12 @@ export function createPacksFeature(): Feature {
       const runtime = new PacksRuntime({ store, app, preload: join(__dirname, '../preload/pack.js'), installSession: () => bound.installSession, cast: () => bound.cast, serverIndicator: serverBar, lighter: () => lighter() })
       const service = createPacksService({ store, runtime, author, trusted, app, services: () => bound.services, companionText: (id) => bound.companionText(id) })
       current = { store, runtime, service, serverBar }
+      // Checking big apps' files at start-up waits while a saver holds back (they're checked before they're served).
+      store.holdBack = () => lighter()
       stops.push(
         onResourceChange((state, before) => {
           if (lighter(state) && !lighter(before)) runtime.tools.lighten()
+          if (!lighter(state) && lighter(before)) void store.verifyNow()
         }),
       )
       // Pack storage and logs go to disk a moment after they change: what is still waiting goes when Atelier quits,

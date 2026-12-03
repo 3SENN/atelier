@@ -191,7 +191,16 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
 
   /** Installed packs whose app files were stubbed at start-up, still to be checked against their hash. */
   readonly #toVerify = new Set<string>()
+  /** Checks under way, so a page served while its pack is being checked waits for that check. */
+  readonly #verifying = new Map<string, Promise<void>>()
   readonly #verifyDelayMs: number
+  #verifyTimer: ReturnType<typeof setTimeout> | null = null
+  /**
+   * Whether the memory or energy saver asks Atelier to hold back now
+   * (feature.ts sets it): checking a pack whose code all runs in its
+   * sandbox, which is checked anyway before it is served, waits until then.
+   */
+  holdBack: () => boolean = () => false
 
   constructor(dataDir: string, options: { firstParty?: FirstPartyPack[]; now?: () => number; defaultIndexes?: ReadonlyArray<{ url: string; name: string }>; verifyDelayMs?: number; cipher?: SecretCipher } = {}) {
     super()
@@ -257,8 +266,9 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
       if (this.#firstParty.has(entry.id)) continue
       let files: PackFiles
       const dir = this.#dirOf(entry)
-      // An installed app's own files aren't read at start-up: their sizes are enough to load it, and verifyNow checks their hash afterwards.
-      const raw = entry.source.kind === 'dev' ? null : folderManifest(dir)
+      // An app's own files aren't read at start-up: their sizes are enough to load it, and verifyNow checks an
+      // installed one's hash afterwards (a linked folder's is read when served, and again whole when it changes).
+      const raw = folderManifest(dir)
       const roots = [...manifestAppRoots(raw), ...manifestAssetRoots(raw)]
       const icons = new Set(roots.length > 0 ? appIcons(raw) : [])
       const sizes = new Map<string, number>()
@@ -272,31 +282,73 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
     }
     // Entries whose folder is gone are dropped.
     this.#index.packs = this.#index.packs.filter((e) => this.#loaded.has(e.id))
-    if (this.#toVerify.size > 0) setTimeout(() => void this.verifyNow(), this.#verifyDelayMs).unref?.()
+    if (this.#toVerify.size > 0) this.#verifyLater(this.#verifyDelayMs, false)
+  }
+
+  /** The next look at the packs still to be checked; `all` includes those that can wait (see verifyNow). */
+  #verifyLater(ms: number, all: boolean): void {
+    if (this.#verifyTimer) clearTimeout(this.#verifyTimer)
+    this.#verifyTimer = setTimeout(() => {
+      this.#verifyTimer = null
+      void this.verifyNow(all)
+    }, ms)
+    this.#verifyTimer.unref?.()
   }
 
   /**
    * Checks the packs whose app files were only stubbed at start-up: a pack
    * whose files changed on disk since it was installed loads switched off, as
-   * one without an app does at once.
+   * one without an app does at once. One at a time, with a pause between.
+   *
+   * A pack whose code all runs in its sandbox (apps, asset sets, panels,
+   * cards) is checked anyway before any of its files is served (verifying),
+   * so its check may wait: for a quiet minute after start-up (`all` false
+   * leaves it for then), and while a saver holds back. Every other pack
+   * (skills, tweaks, tools, anything that reaches past its sandbox) is
+   * checked at the first look, as before.
    */
-  async verifyNow(): Promise<void> {
+  async verifyNow(all = true): Promise<void> {
+    let waiting = false
     for (const id of [...this.#toVerify]) {
-      this.#toVerify.delete(id)
       const pack = this.#loaded.get(id)
-      if (!pack || pack.firstParty || pack.entry.source.kind === 'dev') continue
+      if (pack && servedOnly(pack.manifest) && (!all || this.holdBack())) {
+        waiting = true
+        continue
+      }
+      await this.#verify(id)
+      await new Promise((resolve) => setImmediate(resolve))
+    }
+    if (waiting) this.#verifyLater(all ? VERIFY_AGAIN_MS : VERIFY_QUIET_MS, true)
+  }
+
+  /** A pack still to be checked is checked first (the sandbox waits for this before serving it); null when there's nothing to wait for. */
+  verifying(id: string): Promise<void> | null {
+    if (this.#toVerify.has(id)) return this.#verify(id)
+    return this.#verifying.get(id) ?? null
+  }
+
+  #verify(id: string): Promise<void> {
+    const under = this.#verifying.get(id)
+    if (under) return under
+    this.#toVerify.delete(id)
+    const check = (async () => {
+      const pack = this.#loaded.get(id)
+      if (!pack || pack.firstParty || pack.entry.source.kind === 'dev') return
       const hash = await packHashOnDisk(this.#dirOf(pack.entry), pack.files, pack.onDisk.keys())
-      if (hash === pack.entry.hash || this.#loaded.get(id) !== pack) continue
+      if (hash === pack.entry.hash || this.#loaded.get(id) !== pack) return
       pack.problems = ['The pack’s files changed on disk after it was installed.']
       this.emit('changed')
-    }
+    })().finally(() => this.#verifying.delete(id))
+    this.#verifying.set(id, check)
+    return check
   }
 
   #load(entry: IndexEntry, files: PackFiles, firstParty: boolean, stubbed?: Map<string, number>): void {
     const check = validatePack(files)
     if (check.ok) {
       // A linked folder changes on purpose: its hash follows it. Stubbed files are checked by verifyNow.
-      if (stubbed) this.#toVerify.add(entry.id)
+      if (stubbed && entry.source.kind !== 'dev') this.#toVerify.add(entry.id)
+      else this.#toVerify.delete(entry.id)
       const changed = !stubbed && !firstParty && entry.source.kind !== 'dev' && packHash(files) !== entry.hash
       const problems = changed ? ['The pack’s files changed on disk after it was installed.'] : []
       const kept = new Map(files)
@@ -1046,6 +1098,17 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
     rmSync(this.#logPath(id), { force: true })
     this.emit('log', id)
   }
+}
+
+/** How long after the first look the packs that can wait are checked, and how long a saver holds them back again. */
+const VERIFY_QUIET_MS = 60_000
+const VERIFY_AGAIN_MS = 10 * 60_000
+
+/** Contributions that only run in the pack's sandbox, from files it serves: a pack with nothing else is checked before it is served. */
+const SERVED_ONLY = new Set(['apps', 'assets', 'panels', 'cards'])
+
+function servedOnly(m: PackManifest): boolean {
+  return (m.provides ?? []).length === 0 && Object.entries(m.contributes).every(([kind, items]) => SERVED_ONLY.has(kind) || !Array.isArray(items) || items.length === 0)
 }
 
 /** One pack's atelier.storage in memory: `version` counts its sets, `written` the last one on disk. */

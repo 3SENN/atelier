@@ -227,6 +227,12 @@ export class PacksRuntime {
       source: {
         file: (packId, path, mode) => (mode === 'test' ? (this.#testRuns.get(packId)?.files.get(path) ?? null) : this.isRunning(packId) ? this.#store.file(packId, path) : null),
         disk: (packId, path, mode) => (mode === 'installed' && this.isRunning(packId) ? this.#store.diskPath(packId, path) : null),
+        // Its own files, and those of the asset packs filling its slots, which are served inside its origin.
+        verified: (packId) => {
+          const ids = [packId, ...Object.values(this.#store.get(packId)?.entry.assets ?? {}).map((choice) => choice.split('/')[0] ?? '')]
+          const checks = ids.flatMap((id) => this.#store.verifying(id) ?? [])
+          return checks.length > 0 ? Promise.all(checks).then(() => undefined) : null
+        },
         version: (packId, mode) => {
           const pack = mode === 'installed' && this.isRunning(packId) ? this.#store.get(packId) : undefined
           // A linked folder changes under it, between reloads: nothing of it is kept.

@@ -365,6 +365,65 @@ describe('start-up with big apps', () => {
     expect(tampered.get('cafe')?.problems.join(' ')).toMatch(/changed on disk/)
     expect(changed).toBe(1)
   })
+
+  /** An app pack installed in a fresh data folder, with its big file then changed on disk. */
+  const tamperedApp = async (over: Partial<PackManifest> = {}, extra: Record<string, string> = {}): Promise<string> => {
+    const { writeFileSync } = await import('node:fs')
+    const dir = tmp()
+    const files = pack(manifest([game()], over), { 'app/index.html': PAGE, 'app/big.bin': Buffer.alloc(300 * 1024, 7), ...extra })
+    const store = new PackStore(dir)
+    store.install(files, { source: { kind: 'file' }, signature: 'unsigned', keyId: null, enable: true })
+    writeFileSync(join(store.root, 'installed', 'cafe', 'app', 'big.bin'), Buffer.alloc(300 * 1024, 8))
+    return dir
+  }
+
+  it('lets an app whose code all runs in its sandbox wait for its check, and checks it before serving any of it', async () => {
+    const store = new PackStore(await tamperedApp(), { verifyDelayMs: 60_000 })
+    // The first look after start-up leaves it, and so does a saver holding back.
+    await store.verifyNow(false)
+    expect(store.isActive('cafe')).toBe(true)
+    store.holdBack = () => true
+    await store.verifyNow()
+    expect(store.isActive('cafe')).toBe(true)
+
+    // Its page is asked for: it is checked first, and serves nothing.
+    const src: PackFileSource = {
+      file: (id, p) => (store.isActive(id) ? store.file(id, p) : null),
+      disk: (id, p) => (store.isActive(id) ? store.diskPath(id, p) : null),
+      appAt: (_id, p) => packAppAt([game()], p),
+      verified: (id) => store.verifying(id),
+      toolHost: () => null,
+    }
+    expect((await servePack(src, 'cafe', 'atelier-pack://cafe/app/index.html')).status).toBe(404)
+    expect(store.get('cafe')?.problems.join(' ')).toMatch(/changed on disk/)
+  })
+
+  it('checks an app pack that reaches past its sandbox (a skill, a tweak) at the first look, whatever the savers say', async () => {
+    const SKILL = '---\nname: say-hi\ndescription: Says hi.\n---\n\nSay hi.\n'
+    const store = new PackStore(await tamperedApp({ contributes: { apps: [game()], skills: ['skills/hi'] } }, { 'skills/hi/SKILL.md': SKILL }), { verifyDelayMs: 60_000 })
+    store.holdBack = () => true
+    await store.verifyNow(false)
+    expect(store.isActive('cafe')).toBe(false)
+  })
+
+  it('reads a linked folder’s app files when they are served, not at start-up', async () => {
+    const { mkdirSync, writeFileSync } = await import('node:fs')
+    const folder = join(tmp(), 'my-game')
+    mkdirSync(join(folder, 'app'), { recursive: true })
+    writeFileSync(join(folder, PACK_MANIFEST_FILE), JSON.stringify(manifest()))
+    writeFileSync(join(folder, 'app', 'index.html'), PAGE)
+    writeFileSync(join(folder, 'app', 'big.bin'), Buffer.alloc(300 * 1024, 7))
+    const { readPackFolder } = await import('../src/main/packs/files')
+    const dataDir = tmp()
+    new PackStore(dataDir).install(readPackFolder(folder), { source: { kind: 'dev', url: folder }, signature: 'unsigned', keyId: null, enable: true })
+    const again = new PackStore(dataDir)
+    expect(again.isActive('cafe')).toBe(true)
+    expect(again.get('cafe')?.onDisk.get('app/big.bin')).toBe(300 * 1024)
+    expect(again.file('cafe', 'app/big.bin')).toBeNull()
+    expect(again.diskPath('cafe', 'app/big.bin')).toBe(join(folder, 'app', 'big.bin'))
+    // Nothing to check against: a linked folder's hash follows it.
+    expect(again.verifying('cafe')).toBeNull()
+  })
 })
 
 describe('asset slots and asset packs', () => {
