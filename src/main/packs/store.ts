@@ -13,7 +13,8 @@
 // say) loads switched off, with its problems.
 import { BRAND_NAME } from '@shared/branding'
 import { EventEmitter } from 'node:events'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFile as appendFileAsync, mkdir as mkdirAsync, readFile as readFileAsync, stat as statAsync, writeFile as writeFileAsync } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import {
@@ -781,72 +782,285 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
 
   // ---- atelier.storage ----
 
+  /**
+   * How long storage sets and log lines wait to go to disk together: a game
+   * saving every frame or a page logging in a loop writes once, not every
+   * time. flush() writes what is waiting at once (at quit).
+   */
+  writeDelayMs = 500
+
+  /**
+   * Each pack's atelier.storage, kept in memory once read, so a get reads no
+   * file. A set changes it here at once (get after set sees it, as before)
+   * and is written a moment later, beside the file and renamed over it, so a
+   * crash never leaves half a file. Kept by the installedAt of the pack it was
+   * read for: a pack removed and installed again starts from what is on disk.
+   */
+  readonly #kept = new Map<string, KeptStorage>()
+  #storageTimer: ReturnType<typeof setTimeout> | null = null
+
   #dataPath(id: string): string {
     if (!PACK_ID_PATTERN.test(id)) throw new PackFileError('Not a pack.')
     return join(this.#data, `${id}.json`)
   }
 
-  storage(id: string): Record<string, unknown> {
+  /** Whether what is kept was read for the pack that is installed now (not for one since removed). */
+  #current(id: string, kept: KeptStorage): boolean {
+    return (this.#loaded.get(id)?.entry.installedAt ?? -1) === kept.installedAt
+  }
+
+  #keptStorage(id: string): KeptStorage {
+    const kept = this.#kept.get(id)
+    if (kept && this.#current(id, kept)) return kept
     const raw = readJson(this.#dataPath(id))
-    return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+    const data = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+    const fresh: KeptStorage = { data, text: '', installedAt: this.#loaded.get(id)?.entry.installedAt ?? -1, version: 0, written: 0, writing: false }
+    this.#kept.set(id, fresh)
+    return fresh
+  }
+
+  /** A copy: the bridge changes it before writing it back, and a write that's refused (too big) must leave nothing behind. */
+  storage(id: string): Record<string, unknown> {
+    return { ...this.#keptStorage(id).data }
   }
 
   writeStorage(id: string, data: Record<string, unknown>): void {
     const text = JSON.stringify(data)
     if (Buffer.byteLength(text) > PACK_LIMITS.storageBytes) throw new PackFileError('This pack’s storage is full (1 MB).')
-    writeAtomic(this.#dataPath(id), text)
+    const kept = this.#keptStorage(id)
+    kept.data = data
+    kept.text = text
+    kept.version++
+    this.#scheduleStorage()
+  }
+
+  #scheduleStorage(): void {
+    if (this.#storageTimer) return
+    this.#storageTimer = setTimeout(() => {
+      this.#storageTimer = null
+      void this.#writeStorage()
+    }, this.writeDelayMs)
+    this.#storageTimer.unref?.()
+  }
+
+  /** Writes each pack's changed storage, the bytes off the main thread. */
+  async #writeStorage(): Promise<void> {
+    for (const [id, kept] of [...this.#kept]) {
+      if (!this.#current(id, kept)) {
+        this.#kept.delete(id)
+        continue
+      }
+      if (kept.writing || kept.written >= kept.version) continue
+      kept.writing = true
+      const version = kept.version
+      const path = this.#dataPath(id)
+      // Not writeAtomic's temp name: flush() may write with that one while this write is under way.
+      const temp = `${path}.${process.pid}.later.tmp`
+      try {
+        await mkdirAsync(dirname(path), { recursive: true })
+        await writeFileAsync(temp, kept.text, { mode: 0o600 })
+        // Checked and renamed in one step, so a newer write made by flush() in between is never replaced by this older one.
+        if (this.#kept.get(id) === kept && kept.written < version && this.#current(id, kept)) {
+          renameSync(temp, path)
+          kept.written = version
+        } else rmSync(temp, { force: true })
+      } catch (err) {
+        rmSync(temp, { force: true })
+        this.log(id, { level: 'error', source: 'storage', message: `atelier.storage could not be saved: ${err instanceof Error ? err.message : String(err)}` })
+      } finally {
+        kept.writing = false
+      }
+      // Set again while it was being written: that goes too.
+      if (kept.written < kept.version && this.#kept.get(id) === kept) this.#scheduleStorage()
+    }
+  }
+
+  /** Writes what storage and the logs still hold back, now and synchronously (quit, Windows ending the session). */
+  flush(): void {
+    if (this.#storageTimer) clearTimeout(this.#storageTimer)
+    this.#storageTimer = null
+    for (const [id, kept] of this.#kept) {
+      if (kept.written >= kept.version || !this.#current(id, kept)) continue
+      try {
+        writeAtomic(this.#dataPath(id), kept.text)
+        kept.written = kept.version
+      } catch {
+        // Nothing more can be done while quitting.
+      }
+    }
+    if (this.#logTimer) clearTimeout(this.#logTimer)
+    this.#logTimer = null
+    for (const [id, lines] of [...this.#logQueue]) {
+      this.#logQueue.delete(id)
+      if (!this.#hasLog(id)) continue
+      try {
+        mkdirSync(this.#logs, { recursive: true })
+        appendFileSync(this.#logPath(id), lines.join(''), { mode: 0o600 })
+      } catch {
+        // A log line that can't be written is dropped.
+      }
+    }
+  }
+
+  /** Forgets what storage and the logs hold back without writing it (Reset, which removes the folder). */
+  dropPending(): void {
+    if (this.#storageTimer) clearTimeout(this.#storageTimer)
+    if (this.#logTimer) clearTimeout(this.#logTimer)
+    this.#storageTimer = this.#logTimer = null
+    this.#kept.clear()
+    this.#logQueue.clear()
+    for (const id of this.#logWriting.keys()) this.#logEpoch.set(id, (this.#logEpoch.get(id) ?? 0) + 1)
+    this.#logWriting.clear()
+    this.#logSizes.clear()
   }
 
   // ---- logs ----
+
+  /**
+   * Lines go to disk together, a moment later, appended off the main thread;
+   * a log is trimmed then too, once it has grown past what it keeps, rather
+   * than now and then on the line's way in. A pack logs at most LOG_RATE
+   * lines a second (an organisation's audit log keeps every line).
+   */
+  readonly #logQueue = new Map<string, string[]>()
+  /** The lines being appended right now, by pack: logLines shows them while they are on their way. */
+  readonly #logWriting = new Map<string, string>()
+  /** Bumped when a log is cleared, so lines appended from before the clear are removed again. */
+  readonly #logEpoch = new Map<string, number>()
+  /** Each log file's size as far as this run knows (read once, then counted). */
+  readonly #logSizes = new Map<string, number>()
+  readonly #logRate = new Map<string, { second: number; count: number }>()
+  #logTimer: ReturnType<typeof setTimeout> | null = null
+  #logChain: Promise<void> = Promise.resolve()
 
   #logPath(id: string): string {
     if (!PACK_ID_PATTERN.test(id)) throw new PackFileError('Not a pack.')
     return join(this.#logs, `${id}.log`)
   }
 
+  /** A log goes on only for a pack that is still here (installed, or a draft under test). */
+  #hasLog(id: string): boolean {
+    return this.#loaded.has(id) || this.hasDraft(id)
+  }
+
   log(id: string, line: Omit<PackLogLine, 'at'> & { at?: number }): void {
     if (!PACK_ID_PATTERN.test(id)) return
-    const full: PackLogLine = { at: line.at ?? this.#now(), level: line.level, source: line.source.slice(0, 80), message: line.message.slice(0, 2_000) }
-    try {
-      mkdirSync(this.#logs, { recursive: true })
-      const path = this.#logPath(id)
-      appendFileSync(path, `${JSON.stringify(full)}\n`, { mode: 0o600 })
-      // Trim now and then, not on every line; an audit log (far longer) only once it has grown well past what it keeps.
-      const audit = this.#policy.audit
-      if (statSync(path).size > (audit ? 4_000_000 : 400_000) || (!audit && Math.random() < 0.05)) {
-        const lines = readFileSync(path, 'utf8').split('\n').filter(Boolean)
-        const keep = audit ? PACK_LIMITS.auditLogLines : PACK_LIMITS.logLines
-        if (lines.length > keep) writeFileSync(path, `${lines.slice(-keep).join('\n')}\n`, { mode: 0o600 })
+    const at = line.at ?? this.#now()
+    if (!this.#policy.audit) {
+      const second = Math.floor(Date.now() / 1000)
+      const rate = this.#logRate.get(id)
+      if (!rate || rate.second !== second) this.#logRate.set(id, { second, count: 1 })
+      else if (++rate.count > LOG_RATE) {
+        if (rate.count === LOG_RATE + 1) this.#queueLog(id, { at, level: 'warn', source: 'atelier', message: `More than ${LOG_RATE} log lines in a second: the rest of that second is left out.` })
+        return
       }
-    } catch {
-      // A log line that can't be written is dropped.
+    }
+    this.#queueLog(id, { at, level: line.level, source: line.source.slice(0, 80), message: line.message.slice(0, 2_000) })
+  }
+
+  #queueLog(id: string, full: PackLogLine): void {
+    const lines = this.#logQueue.get(id) ?? []
+    lines.push(`${JSON.stringify(full)}\n`)
+    this.#logQueue.set(id, lines)
+    if (!this.#logTimer) {
+      this.#logTimer = setTimeout(() => {
+        this.#logTimer = null
+        this.#logChain = this.#logChain.then(() => this.#writeLogs())
+      }, this.writeDelayMs)
+      this.#logTimer.unref?.()
     }
     this.emit('log', id)
   }
 
-  logLines(id: string): PackLogLine[] {
-    try {
-      return readFileSync(this.#logPath(id), 'utf8')
-        .split('\n')
-        .filter(Boolean)
-        .slice(-(this.#policy.audit ? PACK_LIMITS.auditLogLines : PACK_LIMITS.logLines))
-        .flatMap((l) => {
-          try {
-            return [JSON.parse(l) as PackLogLine]
-          } catch {
-            return []
+  /** Appends every pack's waiting lines, and trims a log that has grown well past what it keeps. */
+  async #writeLogs(): Promise<void> {
+    const batch = [...this.#logQueue]
+    this.#logQueue.clear()
+    for (const [id, lines] of batch) {
+      if (!this.#hasLog(id)) continue
+      const path = this.#logPath(id)
+      const text = lines.join('')
+      const epoch = this.#logEpoch.get(id) ?? 0
+      this.#logWriting.set(id, text)
+      try {
+        await mkdirAsync(this.#logs, { recursive: true })
+        let size = this.#logSizes.get(id)
+        if (size === undefined) size = await statAsync(path).then((st) => st.size, () => 0)
+        await appendFileAsync(path, text, { mode: 0o600 })
+        this.#logSizes.set(id, size + Buffer.byteLength(text))
+        // Cleared, or the pack removed, while the lines were on their way: they go with the rest.
+        if ((this.#logEpoch.get(id) ?? 0) !== epoch || !this.#hasLog(id)) {
+          rmSync(path, { force: true })
+          this.#logSizes.delete(id)
+          continue
+        }
+        // An audit log (far longer) only once it has grown well past what it keeps.
+        const audit = this.#policy.audit
+        if (size + Buffer.byteLength(text) > (audit ? 4_000_000 : 400_000)) {
+          const keep = audit ? PACK_LIMITS.auditLogLines : PACK_LIMITS.logLines
+          const kept = `${(await readFileAsync(path, 'utf8')).split('\n').filter(Boolean).slice(-keep).join('\n')}\n`
+          if ((this.#logEpoch.get(id) ?? 0) === epoch) {
+            const temp = `${path}.${process.pid}.tmp`
+            await writeFileAsync(temp, kept, { mode: 0o600 })
+            renameSync(temp, path)
+            this.#logSizes.set(id, Buffer.byteLength(kept))
           }
-        })
-    } catch {
-      return []
+        }
+      } catch {
+        // A log line that can't be written is dropped.
+      } finally {
+        if (this.#logWriting.get(id) === text) this.#logWriting.delete(id)
+      }
     }
   }
 
+  logLines(id: string): PackLogLine[] {
+    let text = ''
+    try {
+      text = readFileSync(this.#logPath(id), 'utf8')
+    } catch {
+      // No log yet, or not a pack.
+    }
+    // Lines still on their way: being appended (unless they already landed), then waiting.
+    const writing = this.#logWriting.get(id)
+    if (writing && !text.endsWith(writing)) text += writing
+    text += (this.#logQueue.get(id) ?? []).join('')
+    return text
+      .split('\n')
+      .filter(Boolean)
+      .slice(-(this.#policy.audit ? PACK_LIMITS.auditLogLines : PACK_LIMITS.logLines))
+      .flatMap((l) => {
+        try {
+          return [JSON.parse(l) as PackLogLine]
+        } catch {
+          return []
+        }
+      })
+  }
+
   clearLog(id: string): void {
+    this.#logEpoch.set(id, (this.#logEpoch.get(id) ?? 0) + 1)
+    this.#logQueue.delete(id)
+    this.#logWriting.delete(id)
+    this.#logSizes.delete(id)
     rmSync(this.#logPath(id), { force: true })
     this.emit('log', id)
   }
 }
+
+/** One pack's atelier.storage in memory: `version` counts its sets, `written` the last one on disk. */
+interface KeptStorage {
+  data: Record<string, unknown>
+  /** `data` as JSON, as the last set measured it. */
+  text: string
+  installedAt: number
+  version: number
+  written: number
+  writing: boolean
+}
+
+/** Log lines a pack may write in one second. */
+const LOG_RATE = 50
 
 /** The loaded packs, saying when they change, so what is derived from them (the sorted list) is made again only then. */
 class LoadedMap extends Map<string, LoadedPack> {

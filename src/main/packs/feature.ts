@@ -21,6 +21,7 @@ import type { AppContext, Feature, ServiceParts, SessionInfo } from '../features
 import { mainT } from '../i18n/mainT'
 import { log } from '../log'
 import { mayPreload, onResourceChange, resourceState, type SaverState } from '../resourceSaver'
+import { onSessionEnd } from '../system/sessionEnd'
 import { registerResetStep } from '../reset'
 import { registerStorageCategory } from '../storage'
 import { pathSize } from '../coreStorage'
@@ -133,6 +134,11 @@ export function createPacksFeature(): Feature {
           if (lighter(state) && !lighter(before)) runtime.tools.lighten()
         }),
       )
+      // Pack storage and logs go to disk a moment after they change: what is still waiting goes when Atelier quits,
+      // and when Windows ends the session, which sends no before-quit.
+      const flush = (): void => store.flush()
+      electronApp.on('before-quit', flush)
+      stops.push(() => electronApp.off('before-quit', flush), onSessionEnd(flush))
       // Worlds: Share… in the viewer saves an .atelierworld, a signed pack holding just the world.
       runtime.worldShare = async (ref, contents) => {
         const { name, data } = service.exportWorld(ref)
@@ -238,6 +244,8 @@ export function createPacksFeature(): Feature {
         const isSecret = (n: string): boolean => n === 'author-key.json' || n === PACK_SECRETS_FILE || n === PACK_SIGNINS_FILE
         const names = readdirSync(store.root).filter((n) => (secrets ? isSecret(n) : !isSecret(n)))
         if (!dryRun) {
+          // What storage and the logs still hold back would otherwise be written into the emptied folder.
+          if (!secrets) store.dropPending()
           for (const n of names) rmSync(join(store.root, n), { recursive: true, force: true })
           for (const p of store.all()) if (!p.firstParty) void runtime.sandbox.clear(p.manifest.id)
         }
@@ -395,6 +403,7 @@ export function createPacksFeature(): Feature {
           // Already gone.
         }
       }
+      current?.store.flush()
       current?.runtime.dispose()
       current = null
       afterBind = null

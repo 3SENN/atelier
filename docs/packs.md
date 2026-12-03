@@ -331,7 +331,8 @@ awake, and speaks English or Dutch by the phone's language.
 
 Bridge denials, tool calls (name, time, ok or error), console errors from
 panels and the tool host, and `atelier.log` lines go to `logs/<id>.log` (last 500
-lines). The pack's page shows them, and `test_pack` returns a test run's lines.
+lines; at most 50 a second per pack, then one line saying the rest of that second
+was left out, except in an organisation's audit log). The pack's page shows them, and `test_pack` returns a test run's lines.
 A tool host that doesn't start reports the page's last console error.
 
 ## Companions as builders
