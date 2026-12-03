@@ -20,6 +20,7 @@ import type { Services } from '@shared/services'
 import type { AppContext, Feature, ServiceParts, SessionInfo } from '../features/types'
 import { mainT } from '../i18n/mainT'
 import { log } from '../log'
+import { mayPreload, onResourceChange, resourceState, type SaverState } from '../resourceSaver'
 import { registerResetStep } from '../reset'
 import { registerStorageCategory } from '../storage'
 import { pathSize } from '../coreStorage'
@@ -119,9 +120,19 @@ export function createPacksFeature(): Feature {
       const author = new AuthorKey(store.root, keyVault(app.smoke))
       const trusted = new TrustedKeys(store.root)
       const serverBar = createServerIndicator(app)
-      const runtime = new PacksRuntime({ store, app, preload: join(__dirname, '../preload/pack.js'), installSession: () => bound.installSession, cast: () => bound.cast, serverIndicator: serverBar })
+      // Short of memory or on battery, with that saver on: what is only kept for speed (idle tool hosts) goes.
+      const lighter = (state: SaverState = resourceState()): boolean => {
+        const s = app.settings.get()
+        return !mayPreload(state, { memorySaver: s.memorySaver, energySaver: s.energySaver })
+      }
+      const runtime = new PacksRuntime({ store, app, preload: join(__dirname, '../preload/pack.js'), installSession: () => bound.installSession, cast: () => bound.cast, serverIndicator: serverBar, lighter: () => lighter() })
       const service = createPacksService({ store, runtime, author, trusted, app, services: () => bound.services, companionText: (id) => bound.companionText(id) })
       current = { store, runtime, service, serverBar }
+      stops.push(
+        onResourceChange((state, before) => {
+          if (lighter(state) && !lighter(before)) runtime.tools.lighten()
+        }),
+      )
       // Worlds: Share… in the viewer saves an .atelierworld, a signed pack holding just the world.
       runtime.worldShare = async (ref, contents) => {
         const { name, data } = service.exportWorld(ref)

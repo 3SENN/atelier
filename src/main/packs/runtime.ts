@@ -106,6 +106,8 @@ export interface PacksRuntimeDeps {
   fetchFn?: FetchFn
   /** Atelier's bar over an app whose web server runs (atelier.server); none in tests. */
   serverIndicator?: ServerIndicator
+  /** Whether the memory or energy saver asks Atelier to stay light right now (resourceSaver.ts); never in tests. */
+  lighter?(): boolean
 }
 
 /** The person's companions as the cast sees them: never memory, chats or settings. */
@@ -298,7 +300,7 @@ export class PacksRuntime {
       log: (ctx, level, message) => this.#store.log(ctx.packId, { level, source: ctx.mode === 'test' ? 'test server' : 'server', message }),
     })
     this.signIns = new PackSignIns(deps.store.signInFile, deps.fetchFn ?? ((url, init) => fetch(url, init)))
-    this.tools = new PackToolHost({ sandbox: this.sandbox, log: (ctx, line) => this.#store.log(ctx.packId, { ...line, source: ctx.mode === 'test' ? `test ${line.source}` : line.source }) })
+    this.tools = new PackToolHost({ sandbox: this.sandbox, log: (ctx, line) => this.#store.log(ctx.packId, { ...line, source: ctx.mode === 'test' ? `test ${line.source}` : line.source }), lighter: () => deps.lighter?.() ?? false })
     this.bridge = createBridge({
       contextOf: (sender) => this.#contextOf(sender),
       targetFor: (sender, ctx) => this.#targetFor(sender, ctx),

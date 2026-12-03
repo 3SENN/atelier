@@ -9,6 +9,9 @@
 // Calls to one pack run one at a time, so "the page" a call reads is always
 // that call's; each times out after a minute, and an idle host closes after
 // five. A host that crashes fails its calls and starts afresh on the next.
+// Each host is a renderer process, so at most four are open at once (the one
+// used longest ago with nothing to do makes room), and while the memory or
+// energy saver holds back, idle hosts close at once and new ones sooner.
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, ipcMain, type IpcMainEvent, type WebContents } from 'electron'
 import { PACK_IPC, PACK_LIMITS, PACK_TOOL_HOST_PATH, packUrl, type PackToolCallMessage, type PackToolResultMessage } from '@shared/packs'
@@ -30,6 +33,9 @@ interface Host {
   idle: ReturnType<typeof setTimeout> | null
   /** The page's latest console error, for a host that won't start. */
   lastError: string | null
+  /** Calls queued or running: a busy host is never closed for being idle or to make room. */
+  busy: number
+  usedAt: number
 }
 
 export interface ToolHostDeps {
@@ -38,7 +44,16 @@ export interface ToolHostDeps {
   timeoutMs?: number
   idleMs?: number
   readyMs?: number
+  /** How many hosts may be open at once. */
+  maxHosts?: number
+  /** Whether the memory or energy saver asks Atelier to stay light right now (resourceSaver.ts). */
+  lighter?(): boolean
 }
+
+/** Hosts open at once: each is a renderer process. */
+const MAX_HOSTS = 4
+/** How long an idle host stays while a saver holds back. */
+const LIGHT_IDLE_MS = 30_000
 
 const keyOf = (packId: string, mode: PackMode): string => `${mode}:${packId}`
 
@@ -85,6 +100,7 @@ export class PackToolHost {
       existing.ctx = ctx
       return existing
     }
+    this.#makeRoom()
     const win = new BrowserWindow({ show: false, width: 480, height: 320, webPreferences: { ...this.#deps.sandbox.viewPreferences(ctx.packId, ctx.mode), offscreen: true } })
     this.#deps.sandbox.harden(win.webContents, ctx.packId)
     win.webContents.setAudioMuted(true)
@@ -95,7 +111,7 @@ export class PackToolHost {
       failReady = reject
     })
     ready.catch(() => undefined)
-    const host: Host = { key, ctx, win, ready, markReady, failReady, queue: Promise.resolve(), target: null, pending: new Map(), idle: null, lastError: null }
+    const host: Host = { key, ctx, win, ready, markReady, failReady, queue: Promise.resolve(), target: null, pending: new Map(), idle: null, lastError: null, busy: 0, usedAt: Date.now() }
     const id = win.webContents.id
     this.#hosts.set(key, host)
     this.#byContents.set(id, host)
@@ -122,7 +138,20 @@ export class PackToolHost {
     }, this.#deps.readyMs ?? 10_000)
     void ready.then(() => clearTimeout(timer), () => clearTimeout(timer))
     void win.loadURL(packUrl(ctx.packId, PACK_TOOL_HOST_PATH)).catch((err: unknown) => gone(err instanceof Error ? err.message : String(err)))
+    // From the start, not only after a call: a host whose first call never ran (stopped before it started) closes too.
+    this.#touch(host)
     return host
+  }
+
+  /** Below the cap, or as close as hosts with nothing to do allow: the one used longest ago goes. */
+  #makeRoom(): void {
+    const max = this.#deps.maxHosts ?? MAX_HOSTS
+    while (this.#hosts.size >= max) {
+      let oldest: Host | null = null
+      for (const h of this.#hosts.values()) if (h.busy === 0 && (!oldest || h.usedAt < oldest.usedAt)) oldest = h
+      if (!oldest) return
+      this.#forget(oldest)
+    }
   }
 
   #forget(host: Host): void {
@@ -134,7 +163,23 @@ export class PackToolHost {
 
   #touch(host: Host): void {
     if (host.idle) clearTimeout(host.idle)
-    host.idle = setTimeout(() => this.#forget(host), this.#deps.idleMs ?? PACK_LIMITS.toolIdleMs)
+    host.idle = null
+    if (this.#hosts.get(host.key) !== host) return
+    host.usedAt = Date.now()
+    const normal = this.#deps.idleMs ?? PACK_LIMITS.toolIdleMs
+    host.idle = setTimeout(
+      () => {
+        host.idle = null
+        if (host.busy > 0) this.#touch(host)
+        else this.#forget(host)
+      },
+      this.#deps.lighter?.() ? Math.min(normal, LIGHT_IDLE_MS) : normal,
+    )
+  }
+
+  /** The memory or energy saver started holding back: every host with nothing to do closes now. */
+  lighten(): void {
+    for (const host of [...this.#hosts.values()]) if (host.busy === 0) this.#forget(host)
   }
 
   /** Runs one tool call; calls to the same pack queue behind each other. */
@@ -168,10 +213,20 @@ export class PackToolHost {
       })
       host.target = null
       this.#deps.log(ctx, { level: outcome.ok ? 'info' : 'warn', source: `tool:${tool}`, message: outcome.ok ? `ok in ${Date.now() - started} ms` : `failed: ${outcome.error}` })
-      this.#touch(host)
       return outcome
     }
-    const next = host.queue.then(run, run)
+    host.busy++
+    host.usedAt = Date.now()
+    // Every call, however it ends (stopped before it ran, a host that didn't start), counts down and restarts the idle time.
+    const counted = async (): Promise<ToolOutcome> => {
+      try {
+        return await run()
+      } finally {
+        host.busy--
+        this.#touch(host)
+      }
+    }
+    const next = host.queue.then(counted, counted)
     host.queue = next.catch(() => undefined)
     return next
   }
