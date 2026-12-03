@@ -20,6 +20,7 @@ import type { AttentionFeed, RoutineRunInfo } from '../features/maintenanceRunti
 import type { WindowContext } from '../features/types'
 import { mainT } from '../i18n/mainT'
 import { log } from '../log'
+import { openWebApp } from '../webApps'
 import type { SettingsStore } from '../settings'
 import type { WindowManager } from '../windows'
 import { LinuxAutostart, autostartDir } from './autostartLinux'
@@ -368,6 +369,15 @@ export class SystemRuntime {
   // ---- second launches ----
 
   handleLaunch(targets: LaunchTargets): void {
+    // WA-02: a pinned app window's taskbar button opens its app (an app that is gone opens Atelier).
+    const apps = (targets.webApps ?? []).filter((id) => {
+      try {
+        return openWebApp(null, id)
+      } catch {
+        return false
+      }
+    })
+    if (apps.length > 0 && targets.urls.length === 0 && targets.companionFiles.length === 0) return
     // A login launch meeting a running Atelier changes nothing.
     if (targets.urls.length === 0 && targets.companionFiles.length === 0) {
       if (!targets.background) void this.openAtelier()

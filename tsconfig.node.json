@@ -26,6 +26,7 @@
     "src/shared/**/*",
     "src/renderer/src/agentLog.ts",
     "src/renderer/src/packs/logic.ts",
+    "src/renderer/src/apps/launcherLogic.ts",
     "src/renderer/src/meetings/logic.ts",
     "src/renderer/src/companion/animator.ts",
     "src/renderer/src/companion/locomotion.ts",

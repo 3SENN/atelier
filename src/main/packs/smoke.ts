@@ -229,17 +229,18 @@ async function installs(ctx: SmokeContext): Promise<void> {
   const card = cards.find((c) => c.packId === ID)
   assert(card && card.error === null && card.lines.join('|') === 'First line|Second line', `the new tab card: ${JSON.stringify(card)}`)
   await ctx.chrome.until('return Boolean(document.querySelector(".side-apps .side-row"))', 5000, 'the pack app in the sidebar')
-  // The Packs page: its card says what it is (a panel makes it an app), and the card opens its sheet.
+  // The Packs page: its row says what it is (a panel makes it an app) in one line, with no switch of its own
+  // (on and off live in its sheet), and the row opens its sheet.
   ctx.tabs.openInternal('atelier://packs')
   await ctx.chrome.until(
-    `const tile = [...document.querySelectorAll('.pk-grid .pk-tile')].find((t) => t.textContent.includes('Smoke pack'))
-     return tile && tile.dataset.kind === 'app' && tile.querySelector('.pk-tile__line').textContent.startsWith('App')`,
+    `const row = [...document.querySelectorAll('.pk-rows .pk-row')].find((t) => t.textContent.includes('Smoke pack'))
+     return row && row.dataset.kind === 'app' && row.querySelector('.pk-row__line').textContent.trim().length > 0 && !row.querySelector('[role="switch"]')`,
     10_000,
-    'the pack’s card on the Packs page',
+    'the pack’s row on the Packs page',
   )
   assert(!(await ctx.chrome.js<boolean>('const s = document.querySelector(".sp-main"); return Boolean(s) && s.scrollWidth > s.clientWidth + 1')), 'atelier://packs scrolls sideways')
   await ctx.shot('packs-yours')
-  await ctx.chrome.js(`[...document.querySelectorAll('.pk-tile')].find((t) => t.textContent.includes('Smoke pack'))?.querySelector('.pk-tile__main')?.click(); return true`)
+  await ctx.chrome.js(`[...document.querySelectorAll('.pk-row')].find((t) => t.textContent.includes('Smoke pack'))?.querySelector('.pk-row__main')?.click(); return true`)
   await ctx.chrome.until(`const sheet = document.querySelector('.pk-sheet'); return sheet && sheet.querySelector('.pk-hero') && sheet.textContent.includes('What’s inside')`, 10_000, 'the pack’s sheet')
   await ctx.shot('packs-sheet')
   await ctx.chrome.escape()

@@ -7,8 +7,16 @@
 // Atelier. It stays a web address: nothing is converted or installed. Saving
 // takes the site's own name and icon (its web app manifest when it has one,
 // else its title and favicon); the app is listed in Workspace › Apps and the
-// command bar, and opening it goes back to its tab when one is open, else
-// opens one. Workspace › Apps also suggests the sites you visit most.
+// command bar. Workspace › Apps also suggests the sites you visit most.
+//
+// WA-02: an app opens in a window of its own, the way an installed app does:
+// its icon and name in a slim app bar (back, reload, a menu), no sidebar,
+// tabs or address field, and its own button on the Windows taskbar. Links to
+// other sites open in the browser. Open in Atelier moves the page into a
+// tab; an app set to open in a tab goes back to its tab, else opens one.
+
+/** Where an app opens: in a window of its own (the default), or as a tab in the browser. */
+export type WebAppOpens = 'window' | 'tab'
 
 export interface WebApp {
   id: string
@@ -19,6 +27,38 @@ export interface WebApp {
   icon: string | null
   addedAt: number
   lastOpenedAt: number | null
+  opens: WebAppOpens
+  /** WA-02: where its window was when it last closed, so it opens there again; null until then. */
+  bounds: { x: number; y: number; width: number; height: number } | null
+}
+
+/**
+ * WA-02: the switch an app window's taskbar button relaunches Atelier with
+ * (Windows), so an app pinned to the taskbar opens as that app.
+ */
+export const WEB_APP_LAUNCH_FLAG = '--atelier-web-app'
+
+export function webAppLaunchArg(id: string): string {
+  return `${WEB_APP_LAUNCH_FLAG}=${id}`
+}
+
+/** The app id in a launch argument, or null. Ids are uuids, so anything else is refused. */
+export function webAppOfLaunchArg(arg: string): string | null {
+  const prefix = `${WEB_APP_LAUNCH_FLAG}=`
+  if (!arg.startsWith(prefix)) return null
+  const id = arg.slice(prefix.length)
+  return /^[A-Za-z0-9-]{1,64}$/.test(id) ? id : null
+}
+
+/** WA-02: the host to show in an app window's bar when its page left the app's site (a sign-in, a payment), else null. */
+export function hostOutsideApp(pageUrl: string, appUrl: string): string | null {
+  try {
+    const page = new URL(pageUrl)
+    if (page.protocol !== 'https:' && page.protocol !== 'http:') return null
+    return page.origin === new URL(appUrl).origin ? null : page.host
+  } catch {
+    return null
+  }
 }
 
 /** A site you visit a lot that isn't an app yet (Workspace › Apps offers to save it). */
@@ -43,8 +83,16 @@ export interface WebAppsServices {
     saveUrl(url: string, name: string): Promise<WebApp>
     rename(id: string, name: string): WebApp
     remove(id: string): void
-    /** Opens it in the asking window: its own tab when one is open (in any window), else a new one. */
+    /** WA-02: whether it opens in a window of its own or as a tab. */
+    setOpens(id: string, opens: WebAppOpens): WebApp
+    /** Opens it: its own window (WA-02), else, set to open in a tab, its tab when one is open (in any window) or a new one in the asking window. */
     open(id: string): void
+    /** WA-02: saves the site a tab shows as an app (if it isn't one yet) and moves that tab into the app's own window. */
+    openTabAsApp(tabId: string): Promise<WebApp>
+    /** WA-02, an app window only: moves its page into a tab in the browser and closes the app window. */
+    openInBrowser(): void
+    /** WA-02: the app the asking window shows, or null (any window that isn't an app window). */
+    current(): WebApp | null
     /** Sites you visit a lot that aren't apps yet, most visited first. */
     suggestions(): WebAppSuggestion[]
   }

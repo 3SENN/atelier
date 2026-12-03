@@ -223,6 +223,8 @@ export const MENU_ONLY_COMMANDS = [
   'save-page',
   'save-as-pdf',
   'share',
+  // WA-02: the page's site, opened as an app in its own window.
+  'open-as-app',
   'qr-code',
   'task-manager',
   'import-data',

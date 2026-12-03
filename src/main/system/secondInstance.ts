@@ -7,18 +7,22 @@ import { posix, win32 } from 'node:path'
 import { COMPANION_FILE_EXTENSION } from '@shared/companion'
 import { LAUNCH_AT_LOGIN_FLAG, type OsPlatform } from '@shared/system'
 import { isPackArchiveName } from '@shared/packs'
+import { webAppOfLaunchArg } from '@shared/webApps'
 
 // Windows and Linux hand links and files to Atelier by
 // starting it again; the single-instance lock turns that into
 // 'second-instance' with the new process's argv. parseLaunchArgs is pure:
 // http(s) and file URLs, web files to open as tabs, .ateliercompanion files for
-// the import review. Flags and anything else are ignored.
+// the import review, and (WA-02) the app a pinned app window's taskbar
+// button opens. Other flags and anything else are ignored.
 
 export interface LaunchTargets {
   urls: string[]
   companionFiles: string[]
   /** The launch came from the login item (a second one is ignored). */
   background: boolean
+  /** WA-02: apps to open, by id: a pinned app window's taskbar button starts Atelier with its id. Absent when there are none. */
+  webApps?: string[]
 }
 
 /** Files Atelier opens as a tab, matching the file associations it registers. */
@@ -67,6 +71,11 @@ export function parseLaunchArgs(
     if (!arg) continue
     if (arg === LAUNCH_AT_LOGIN_FLAG) {
       out.background = true
+      continue
+    }
+    const webApp = webAppOfLaunchArg(arg)
+    if (webApp) {
+      if (!out.webApps?.includes(webApp)) out.webApps = [...(out.webApps ?? []), webApp].slice(0, MAX_LAUNCH_TARGETS)
       continue
     }
     // Switches (Chromium's, the person's, '--') never open anything.

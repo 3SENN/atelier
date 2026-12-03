@@ -7,13 +7,15 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { WEB_APP_LIMITS, nameFromTitle, pageOfApp, suggestWebApps, webAppKey, type WebApp } from '@shared/webApps'
-import { WEB_APPS_FILE, WebAppStore, findAppTab } from '../src/main/webApps'
+import { WEB_APP_LIMITS, hostOutsideApp, nameFromTitle, pageOfApp, suggestWebApps, webAppKey, webAppLaunchArg, webAppOfLaunchArg, type WebApp } from '@shared/webApps'
+import { WEB_APPS_FILE, WebAppStore, browserWindowFor, findAppTab, pngToIco } from '../src/main/webApps'
+
+vi.mock('electron', () => ({ nativeImage: {} }))
 
 const DAY = 24 * 60 * 60 * 1000
 const NOW = Date.UTC(2026, 10, 5)
 
-const app = (url: string, patch: Partial<WebApp> = {}): WebApp => ({ id: url, name: 'App', url, icon: null, addedAt: 0, lastOpenedAt: null, ...patch })
+const app = (url: string, patch: Partial<WebApp> = {}): WebApp => ({ id: url, name: 'App', url, icon: null, addedAt: 0, lastOpenedAt: null, opens: 'window', bounds: null, ...patch })
 
 describe('web app addresses (WA-01)', () => {
   it('keys websites without their fragment and refuses anything else', () => {
@@ -113,6 +115,21 @@ describe('WebAppStore', () => {
     expect(changes).toHaveBeenCalledTimes(4)
   })
 
+  it('opens apps in their own window, also those saved before app windows (WA-02), and remembers where that window was', () => {
+    const d = dir()
+    writeFileSync(join(d, WEB_APPS_FILE), JSON.stringify({ version: 1, apps: [{ id: 'old', name: 'Old', url: 'https://old.example.com/', icon: null, addedAt: 1, lastOpenedAt: null }] }))
+    const changes = vi.fn()
+    const store = new WebAppStore(d, changes)
+    expect(store.get('old')).toMatchObject({ opens: 'window', bounds: null })
+    expect(store.add({ name: 'New', url: 'https://new.example.com/', icon: null }).opens).toBe('window')
+    expect(store.setOpens('old', 'tab').opens).toBe('tab')
+    store.setBounds('old', { x: 10, y: 20, width: 900, height: 700 })
+    // Where a window was is saved quietly: nothing the windows show changed.
+    expect(changes).toHaveBeenCalledTimes(2)
+    expect(new WebAppStore(d).get('old')).toMatchObject({ opens: 'tab', bounds: { x: 10, y: 20, width: 900, height: 700 } })
+    expect(() => store.setOpens('gone', 'tab')).toThrow()
+  })
+
   it('refuses addresses that aren’t websites and drops oversized icons', () => {
     const store = new WebAppStore(dir())
     expect(() => store.add({ name: 'Workspace', url: 'atelier://workspace', icon: null })).toThrow()
@@ -125,5 +142,45 @@ describe('WebAppStore', () => {
     const store = new WebAppStore(d)
     expect(store.list()).toEqual([])
     expect(readFileSync(join(d, WEB_APPS_FILE), 'utf8')).toContain('"id":1')
+  })
+})
+
+describe('an app’s own window (WA-02)', () => {
+  it('relaunches as its app from a pinned taskbar button, and takes only app ids from the command line', () => {
+    expect(webAppOfLaunchArg(webAppLaunchArg('3f2a9c1e-77b0-4c55-9d1a-0c6f1b2e4d10'))).toBe('3f2a9c1e-77b0-4c55-9d1a-0c6f1b2e4d10')
+    expect(webAppOfLaunchArg('--atelier-web-app=a/b')).toBeNull()
+    expect(webAppOfLaunchArg('--atelier-web-app=')).toBeNull()
+    expect(webAppOfLaunchArg('--other=1')).toBeNull()
+  })
+
+  it('says where the page is when it left the app’s site, and nothing on the site', () => {
+    expect(hostOutsideApp('https://mail.google.com/mail/u/0/#inbox', 'https://mail.google.com/mail/u/0/')).toBeNull()
+    expect(hostOutsideApp('https://mail.google.com/settings', 'https://mail.google.com/mail/u/0/')).toBeNull()
+    expect(hostOutsideApp('https://accounts.google.com/signin', 'https://mail.google.com/mail/u/0/')).toBe('accounts.google.com')
+    expect(hostOutsideApp('about:blank', 'https://mail.google.com/')).toBeNull()
+    expect(hostOutsideApp('not a url', 'https://mail.google.com/')).toBeNull()
+  })
+
+  it('sends its links to a browser window on the same session, the front one first', () => {
+    const session = {}
+    const app = { kind: 'app', session }
+    const privateWin = { kind: 'private', session: {} }
+    const otherProfile = { kind: 'normal', session: {} }
+    const front = { kind: 'normal', session }
+    const back = { kind: 'normal', session }
+    expect(browserWindowFor(app, [app, privateWin, otherProfile, front, back])).toBe(front)
+    expect(browserWindowFor(app, [app, { kind: 'app', session }, privateWin])).toBeNull()
+  })
+
+  it('wraps a PNG as a Windows icon for its taskbar button', () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
+    const ico = pngToIco(png, 256, 192)
+    expect(ico.readUInt16LE(2)).toBe(1)
+    expect(ico.readUInt16LE(4)).toBe(1)
+    expect(ico[6]).toBe(0) // 256 is written as 0
+    expect(ico[7]).toBe(192)
+    expect(ico.readUInt32LE(14)).toBe(png.length)
+    expect(ico.readUInt32LE(18)).toBe(22)
+    expect(ico.subarray(22).equals(png)).toBe(true)
   })
 })

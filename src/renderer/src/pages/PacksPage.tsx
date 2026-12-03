@@ -3,12 +3,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// atelier://packs (docs/packs.md): your packs as cards that say what each one is
-// (an app, a game, a world, skills, a look, a companion, tools), filtered by
-// type and opened in a sheet with what it brings and what it may do; the
-// packs a companion is still building, above them; and Browse, the community
-// indexes you added. Add installs from a file, a link or a folder, and New
-// pack has a companion build one. Every install opens the review sheet first.
+// atelier://packs (docs/packs.md): what needs you first (updates waiting for
+// a review, packs a companion is still building), then your packs as one
+// compact list, a row each: what it is (an app, a game, a world, skills, a
+// look, a companion, tools), its name, one line (what's wrong, else what it
+// does) and Open. The packs that come with Atelier follow under their own
+// heading; a filter by type shows once there are many. A row opens the
+// pack's sheet with everything else. Browse lists the community indexes you
+// added. Add installs from a file, a link or a folder, and New pack has a
+// companion build one. Every install and update opens the review sheet first.
 // The address can say what to show: ?pack=<id>, ?draft=<id>&review=1,
 // ?tab=browse or ?install=<https url>.
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactElement } from 'react'
@@ -20,12 +23,12 @@ import { t } from '../i18n/useT'
 import { KindIcon } from '../packs/KindIcon'
 import { PackDetail } from '../packs/PackDetail'
 import { ReviewSheet } from '../packs/ReviewSheet'
-import { cardOpens, cardStatus, filterBrowse, filterPacks, kindCounts, packKind, sortDrafts, sortPacks, type PackKind } from '../packs/logic'
+import { cardOpens, filterBrowse, filterPacks, kindCounts, packKind, packsWithUpdates, rowStatus, showKindFilter, sortDrafts, sortPacks, type PackKind } from '../packs/logic'
 import { BrowseCard } from '../packs/BrowseCard'
 import { DestinationEmpty, DestinationFrame } from '../settings/destinations/common'
 import { DestinationToolbar, FilterChip, Notice, PageHeader, TextArea, TextInput } from '../settings/kit'
 import { useEvent, useResource } from '../settings/data'
-import { Badge, Button, Dialog, ErrorState, IconButton, RelativeTime, Sheet, SkeletonRows, Switch, cx, showMenu, useConfirm, useToast } from '../ui'
+import { Badge, Button, Dialog, ErrorState, IconButton, RelativeTime, Sheet, SkeletonRows, cx, showMenu, useConfirm, useToast } from '../ui'
 import '../packs/packs.css'
 
 type View = 'yours' | 'browse'
@@ -106,11 +109,24 @@ export function PacksPage({ url }: PacksPageProps): ReactElement {
   const packs = sortPacks(state.data?.packs ?? [])
   const drafts = sortDrafts(state.data?.drafts ?? [])
   const kinds = kindCounts(packs)
-  // A filter whose last pack went away shows everything again.
-  const activeKind = kind !== 'all' && kinds.some((k) => k.kind === kind) ? kind : 'all'
+  const kindFilter = showKindFilter(packs.length, kinds.length)
+  // A filter whose last pack went away (or that no longer shows) shows everything again.
+  const activeKind = kindFilter && kind !== 'all' && kinds.some((k) => k.kind === kind) ? kind : 'all'
   const shown = filterPacks(packs, activeKind, search)
   const filtering = activeKind !== 'all' || search.trim() !== ''
   const openPack = open ? (packs.find((p) => p.id === open) ?? null) : null
+  const updates = filtering ? [] : packsWithUpdates(packs)
+  const draftsShown = drafts.length > 0 && !filtering
+  // Yours first, then the ones that come with Atelier under their own heading (sortPacks keeps that order).
+  const own = shown.filter((p) => p.source.kind !== 'first-party')
+  const builtIn = shown.filter((p) => p.source.kind === 'first-party')
+
+  const checkUpdates = (): Promise<void> =>
+    run('updates', async () => {
+      const found = packsWithUpdates(await call('packs', 'checkUpdates')).length
+      toast.show({ message: found === 0 ? t('packs.updates.none') : t('packs.updates.found', { count: found }) })
+    })
+  const reviewUpdate = (p: PackSummary): Promise<void> => run(`update:${p.id}`, async () => setReview(await call('packs', 'reviewUpdate', p.id)))
 
   const addMenu = async (anchor: HTMLElement): Promise<void> => {
     const choice = await showMenu(
@@ -172,6 +188,11 @@ export function PacksPage({ url }: PacksPageProps): ReactElement {
         }}
         search={view === 'yours' ? { value: search, onChange: setSearch, placeholder: t('packs.view.search') } : { value: browseSearch, onChange: setBrowseSearch, placeholder: t('packs.browse.searchPlaceholder') }}
       >
+        {view === 'yours' && packs.length > 0 && (
+          <Button variant="ghost" icon={<RefreshCw />} loading={busy === 'updates'} onClick={() => void checkUpdates()}>
+            {t('packs.page.checkUpdates')}
+          </Button>
+        )}
         {view === 'browse' && !policy.indexesLocked && (state.data?.indexes.length ?? 0) > 0 && (
           <Button variant="ghost" icon={<Globe />} onClick={() => setSourcesOpen(true)}>
             {t('packs.sources.button')}
@@ -185,7 +206,7 @@ export function PacksPage({ url }: PacksPageProps): ReactElement {
         <SkeletonRows rows={4} label={t('packs.page.loading')} />
       ) : view === 'yours' ? (
         <div className="pk-view">
-          {kinds.length > 1 && (
+          {kindFilter && (
             <div className="pk-chips" role="group" aria-label={t('packs.kind.filter')}>
               <FilterChip label={<>{t('packs.kind.all')}<span className="pk-count">{packs.length}</span></>} pressed={activeKind === 'all'} onClick={() => setKind('all')} />
               {kinds.map((k) => (
@@ -204,7 +225,20 @@ export function PacksPage({ url }: PacksPageProps): ReactElement {
             </div>
           )}
 
-          {drafts.length > 0 && !filtering && (
+          {updates.length > 0 && (
+            <section className="pk-section" aria-labelledby="pk-updates-title">
+              <h2 className="pk-section__title" id="pk-updates-title">
+                {t('packs.updates.title')}
+              </h2>
+              <ul className="pk-rows" aria-labelledby="pk-updates-title">
+                {updates.map((p) => (
+                  <UpdateRow key={p.id} pack={p} busy={busy === `update:${p.id}`} onReview={() => void reviewUpdate(p)} onDetails={() => setOpen(p.id)} />
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {draftsShown && (
             <section className="pk-section" aria-labelledby="pk-drafts-title">
               <h2 className="pk-section__title" id="pk-drafts-title">
                 {t('packs.drafts.title')}
@@ -253,44 +287,31 @@ export function PacksPage({ url }: PacksPageProps): ReactElement {
               }
             />
           ) : (
-            <section className="pk-section" aria-labelledby={drafts.length > 0 && !filtering ? 'pk-installed-title' : undefined} aria-label={drafts.length > 0 && !filtering ? undefined : t('packs.view.yours')}>
-              {drafts.length > 0 && !filtering && (
-                <h2 className="pk-section__title" id="pk-installed-title">
-                  {t('packs.tab.installed')}
-                </h2>
+            <>
+              {own.length > 0 && (
+                <PackList
+                  id="pk-installed-title"
+                  // A heading only when something sits above it; a page of just your packs needs none.
+                  title={updates.length > 0 || draftsShown ? t('packs.tab.installed') : null}
+                  label={t('packs.view.yours')}
+                  packs={own}
+                  busy={busy}
+                  onDetails={setOpen}
+                  onOpen={openThing}
+                />
               )}
-              <ul className="pk-grid" aria-label={t('packs.view.yours')}>
-                {shown.map((p) => (
-                  <PackCard
-                    key={p.id}
-                    pack={p}
-                    busy={busy === `open:${p.id}`}
-                    onDetails={() => setOpen(p.id)}
-                    onOpen={() => openThing(p)}
-                    onToggle={(enabled) => void run(`toggle:${p.id}`, () => call('packs', 'setEnabled', p.id, enabled))}
-                  />
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {packs.length > 0 && (
-            <div className="pk-foot-row">
-              <Button
-                variant="ghost"
-                size="sm"
-                icon={<RefreshCw />}
-                loading={busy === 'updates'}
-                onClick={() =>
-                  void run('updates', async () => {
-                    await call('packs', 'checkUpdates')
-                    toast.show({ message: t('packs.detail.checked') })
-                  })
-                }
-              >
-                {t('packs.page.checkUpdates')}
-              </Button>
-            </div>
+              {builtIn.length > 0 && (
+                <PackList
+                  id="pk-builtin-title"
+                  title={own.length > 0 || updates.length > 0 || draftsShown ? t('packs.badge.firstParty') : null}
+                  label={t('packs.badge.firstParty')}
+                  packs={builtIn}
+                  busy={busy}
+                  onDetails={setOpen}
+                  onOpen={openThing}
+                />
+              )}
+            </>
           )}
         </div>
       ) : (
@@ -315,36 +336,74 @@ export function PacksPage({ url }: PacksPageProps): ReactElement {
   )
 }
 
-/** One installed pack: its type, name and line, what needs you, Open and on or off. The rest opens in its sheet. */
-function PackCard({ pack, busy, onDetails, onOpen, onToggle }: { pack: PackSummary; busy: boolean; onDetails(): void; onOpen(): void; onToggle(enabled: boolean): void }): ReactElement {
+/** Installed packs as one bordered list, under a heading when other sections share the page. */
+function PackList({ id, title, label, packs, busy, onDetails, onOpen }: { id: string; title: string | null; label: string; packs: PackSummary[]; busy: string | null; onDetails(id: string): void; onOpen(pack: PackSummary): void }): ReactElement {
+  return (
+    <section className="pk-section" aria-labelledby={title ? id : undefined} aria-label={title ? undefined : label}>
+      {title && (
+        <h2 className="pk-section__title" id={id}>
+          {title}
+        </h2>
+      )}
+      <ul className="pk-rows" aria-label={label}>
+        {packs.map((p) => (
+          <PackRow key={p.id} pack={p} busy={busy === `open:${p.id}`} onDetails={() => onDetails(p.id)} onOpen={() => onOpen(p)} />
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+/**
+ * One installed pack: its type, its name and one line (what's wrong when
+ * something is, else what it does), and Open when it has one thing to open.
+ * The row opens its sheet, where it turns on or off and everything else lives.
+ */
+function PackRow({ pack, busy, onDetails, onOpen }: { pack: PackSummary; busy: boolean; onDetails(): void; onOpen(): void }): ReactElement {
   const kind = packKind(pack)
-  const status = cardStatus(pack)
+  const status = rowStatus(pack)
   const opens = cardOpens(pack)
   // Open works on a pack that is off (it turns on); only one that can't run says no.
   const openable = pack.problems.length === 0 && !(pack.enabled && pack.waiting.length > 0)
+  const about = pack.description || packByline(pack)
   return (
-    <li className={cx('pk-tile', !pack.enabled && 'pk-tile--off')} data-kind={kind}>
-      <button type="button" className="pk-tile__main" onClick={onDetails} aria-label={t('packs.tile.details', { name: pack.name })}>
-        <span className="pk-tile__head">
-          <KindIcon kind={kind} />
-          <span className="pk-tile__titles">
-            <span className="pk-tile__name">{pack.name}</span>
-            <span className="pk-tile__line">{packByline(pack)}</span>
+    <li className={cx('pk-row', !pack.enabled && 'pk-row--off')} data-kind={kind}>
+      <button type="button" className="pk-row__main" onClick={onDetails} aria-label={t('packs.tile.details', { name: pack.name })}>
+        <KindIcon kind={kind} />
+        <span className="pk-row__text">
+          <span className="pk-row__name">{pack.name}</span>
+          <span className="pk-row__line">
+            {status && <span className={cx('pk-row__status', `pk-row__status--${status.tone ?? 'neutral'}`)}>{t(status.key, status.vars)}</span>}
+            {status && about ? ' · ' : ''}
+            {about}
           </span>
         </span>
-        <span className="pk-tile__desc">{pack.description}</span>
       </button>
-      <div className="pk-tile__foot">
-        {status ? <Badge tone={status.tone}>{t(status.key, status.vars)}</Badge> : <span />}
-        <span className="pk-tile__actions">
-          {opens && (
-            <Button size="sm" variant="secondary" disabled={!openable} loading={busy} onClick={onOpen}>
-              {t('packs.row.open')}
-            </Button>
-          )}
-          <Switch size="sm" aria-label={t('packs.row.toggle', { name: pack.name })} checked={pack.enabled} disabled={(pack.problems.length > 0 && !pack.enabled) || (pack.managed && pack.enabled)} onChange={onToggle} />
+      {opens && (
+        <Button size="sm" variant="secondary" disabled={!openable} loading={busy} onClick={onOpen}>
+          {t('packs.row.open')}
+        </Button>
+      )}
+    </li>
+  )
+}
+
+/** A pack with a newer version: what the new one asks, and Update…, which opens the review. */
+function UpdateRow({ pack, busy, onReview, onDetails }: { pack: PackSummary; busy: boolean; onReview(): void; onDetails(): void }): ReactElement | null {
+  const update = pack.update
+  if (!update) return null
+  return (
+    <li className="pk-row" data-kind={packKind(pack)}>
+      <button type="button" className="pk-row__main" onClick={onDetails} aria-label={t('packs.tile.details', { name: pack.name })}>
+        <KindIcon kind={packKind(pack)} />
+        <span className="pk-row__text">
+          <span className="pk-row__name">{pack.name}</span>
+          <span className="pk-row__line">{update.added.length > 0 ? t('packs.updates.asks', { version: update.version }) : t('packs.updates.ready', { version: update.version })}</span>
         </span>
-      </div>
+      </button>
+      <Button size="sm" variant="primary" loading={busy} onClick={onReview}>
+        {t('packs.updates.button')}
+      </Button>
     </li>
   )
 }

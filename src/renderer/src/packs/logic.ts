@@ -64,6 +64,31 @@ export function cardStatus(p: PackSummary): PackBadge | null {
   return null
 }
 
+/**
+ * What a pack's row says before its description, at most one: what's wrong,
+ * that it's off, that it waits or that its index withdrew it. Updates aren't
+ * here: they have their own section at the top of the page.
+ */
+export function rowStatus(p: PackSummary): PackBadge | null {
+  if (p.problems.length > 0) return { key: 'packs.tile.attention', tone: 'danger' }
+  if (!p.enabled) return { key: 'packs.badge.off', tone: 'neutral' }
+  if (p.waiting.length > 0) return { key: 'packs.badge.waiting', tone: 'warning' }
+  if (p.withdrawn) return { key: 'packs.badge.withdrawn', tone: 'warning' }
+  return null
+}
+
+/** The packs with an update waiting, in the page's order. */
+export function packsWithUpdates<P extends Pick<PackSummary, 'update'>>(packs: readonly P[]): P[] {
+  return packs.filter((p) => p.update !== null)
+}
+
+/** The kind filter earns its place once there are more packs than fit in a glance, of more than one kind. */
+export const KIND_FILTER_FROM = 7
+
+export function showKindFilter(packCount: number, kindCount: number): boolean {
+  return packCount >= KIND_FILTER_FROM && kindCount > 1
+}
+
 /** What Open on a card opens: its one app, else its one world; a pack with several opens its details instead. */
 export function cardOpens(p: Pick<PackSummary, 'apps' | 'worlds'>): { app: string } | { world: string } | null {
   if (p.apps.length === 1 && p.worlds.length === 0) return { app: (p.apps[0] as { id: string }).id }

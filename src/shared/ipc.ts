@@ -209,8 +209,8 @@ export interface WindowState {
   pageFullScreen: boolean
   /** Focus mode (⇧⌘F): draw no chrome, like page full screen, while the window stays as it is. */
   focusMode?: boolean
-  /** The window's kind: the toolbar shows the private label in a private window (SH-32). */
-  kind?: 'normal' | 'private' | 'popup' | 'chat'
+  /** The window's kind: the toolbar shows the private label in a private window (SH-32); an app window draws only its app bar (WA-02). */
+  kind?: 'normal' | 'private' | 'popup' | 'chat' | 'app'
 }
 
 export interface Bounds {

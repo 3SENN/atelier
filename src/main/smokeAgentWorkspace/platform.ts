@@ -22,6 +22,8 @@ import { core } from '../app'
 import { menuContributions, type MenuState } from '@shared/menuModel'
 import { lintAppDesign } from '@shared/appDesign'
 import { registerScenario } from '../smokeClient'
+import { Chrome } from '../smokeKit'
+import type { WindowContext } from '../features/types'
 import type { ShotSpec, SmokeCheck, SmokeContext } from '../smokeBrowser/types'
 
 // Apps in their sandbox, CSV tables and the SQL guard, flags, the calendar with the fake helper, app links and site suggestions.
@@ -286,7 +288,7 @@ export const checks: SmokeCheck[] = [
     },
   },
   {
-    name: 'WA-01: a tab saves as a web app with its manifest name, start page and icon; opening it goes back to its tab, else a new one; Workspace › Apps lists it',
+    name: 'WA-01, WA-02: a tab saves as a web app with its manifest name, start page and icon; it opens in a window of its own (or, set so, back in its tab), keeps to one page, moves to and from the browser; Workspace › Apps lists it',
     async run(ctx) {
       // A 1×1 PNG: the manifest's icon.
       const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
@@ -308,14 +310,17 @@ export const checks: SmokeCheck[] = [
       const tab = ctx.tabs.create(`${ctx.server.http}/d-wa/app/board`, { activate: true })
       await waitFor(() => !tab.view.webContents.isLoading() && tab.view.webContents.getTitle().startsWith('Board'), 'the page to load')
       const saved = await ctx.chrome.invoke<WebApp>('webApps', 'saveTab', tab.id)
+      const appWindows = (): WindowContext[] => (core()?.windows.all() ?? []).filter((w) => w.kind === 'app' && !w.window.isDestroyed())
       try {
         assert(saved.name === 'Orchard', `the app is named ${saved.name}, not the manifest's short name`)
         assert(saved.url === `${ctx.server.http}/d-wa/app/`, `the app opens at ${saved.url}, not the manifest's start page`)
         assert(saved.icon?.startsWith('data:image/png;base64,'), 'the manifest icon was not kept')
+        assert(saved.opens === 'window', 'a new app does not open in its own window')
         const again = await ctx.chrome.invoke<WebApp>('webApps', 'saveTab', tab.id)
         assert(again.id === saved.id, 'saving the same page twice made a second app')
 
-        // Its tab is open: opening the app goes back to it, from a tab off its site.
+        // Set to open in a tab, it goes back to its tab, from a tab off its site.
+        await ctx.chrome.invoke('webApps', 'setOpens', saved.id, 'tab')
         const other = ctx.tabs.create('about:blank', { activate: true })
         const count = ctx.tabs.all().length
         await ctx.chrome.invoke('webApps', 'open', saved.id)
@@ -330,12 +335,43 @@ export const checks: SmokeCheck[] = [
         ctx.tabs.activate(other.id)
         await ctx.chrome.invoke('webApps', 'open', saved.id)
         await waitFor(() => ctx.tabs.activeId() === reopened.id, 'the new tab to be reused')
-        ctx.tabs.close(other.id)
+        ctx.tabs.close(reopened.id)
+
+        // WA-02: in its own window, one per app, at its start page, with only its app bar.
+        await ctx.chrome.invoke('webApps', 'setOpens', saved.id, 'window')
+        const browserTabs = ctx.tabs.all().length
+        await ctx.chrome.invoke('webApps', 'open', saved.id)
+        await waitFor(() => appWindows().length === 1 && appWindows()[0]!.tabs.active()?.view.webContents.getURL() === saved.url, 'the app’s own window at its start page')
+        const appWin = appWindows()[0]!
+        assert(ctx.tabs.all().length === browserTabs, 'opening the app in its window made a tab in the browser')
+        const bar = new Chrome(appWin.chrome)
+        await bar.until(`return document.querySelector('.webapp-bar__name')?.textContent === 'Orchard' || null`, 8000, 'the app bar with the app’s name')
+        assert(!(await bar.js<boolean>(`return Boolean(document.querySelector('.sidebar, .tabstrip, .toolbar'))`)), 'the app window draws the browser’s sidebar, tabs or toolbar')
+        await ctx.chrome.invoke('webApps', 'open', saved.id)
+        await new Promise((r) => setTimeout(r, 300))
+        assert(appWindows().length === 1, 'opening the app again made a second window')
+
+        // A link it opens in a new tab goes to the browser; the app window keeps its one page.
+        await appWin.tabs.active()!.view.webContents.executeJavaScript(`(() => { const a = document.createElement('a'); a.href = '/d-wa/app/board'; a.target = '_blank'; document.body.append(a); a.click() })()`, true)
+        await waitFor(() => ctx.tabs.all().some((t) => t.view.webContents.getURL().endsWith('/d-wa/app/board')), 'the link in a browser tab')
+        assert(appWin.tabs.all().length === 1, 'the app window kept a second tab')
+        for (const t of [...ctx.tabs.all()]) if (t.view.webContents.getURL().endsWith('/d-wa/app/board')) ctx.tabs.close(t.id)
+
+        // Open in Atelier: the page moves into a browser tab as it is, and the app window closes.
+        const pageId = appWin.tabs.activeId()!
+        await bar.invoke('webApps', 'openInBrowser').catch(() => undefined)
+        await waitFor(() => appWin.window.isDestroyed() && ctx.tabs.find(pageId) !== undefined, 'the page in a browser tab and the app window closed')
+
+        // Open as app: a browser tab moves into the app's window as it is.
+        await ctx.chrome.invoke('webApps', 'openTabAsApp', pageId)
+        await waitFor(() => appWindows().length === 1 && appWindows()[0]!.tabs.find(pageId) !== undefined, 'the tab in the app’s window')
+        assert(ctx.tabs.find(pageId) === undefined, 'the tab stayed in the browser too')
+        appWindows()[0]!.window.close()
+        await waitFor(() => appWindows().length === 0, 'the app window to close')
 
         ctx.tabs.openInternal('atelier://workspace/apps')
-        await ctx.chrome.until(`return [...document.querySelectorAll('.wa-tile')].some((el) => el.textContent.includes('Orchard')) || null`, 8000, 'the app in Workspace › Apps')
+        await ctx.chrome.until(`return [...document.querySelectorAll('.al-tile')].some((el) => el.textContent.includes('Orchard')) || null`, 8000, 'the app in Workspace › Apps')
         await ctx.shot('workspace-web-apps')
-        ctx.tabs.close(reopened.id)
       } finally {
         await ctx.chrome.invoke('webApps', 'remove', saved.id).catch(() => undefined)
       }
@@ -363,7 +399,7 @@ export const checks: SmokeCheck[] = [
     },
   },
   {
-    name: 'AP-01: any app shows in the sidebar as just its icon or as a row, or not at all, as the person chooses; Workspace › Apps lists every kind',
+    name: 'AP-01, AP-03: any app shows in the sidebar as just its icon or as a row, or not at all, as the person chooses; Workspace › Apps lists every kind in one launcher',
     async run(ctx) {
       const before = ctx.settings.get().sidebar.apps
       const made: string[] = []
@@ -386,23 +422,22 @@ export const checks: SmokeCheck[] = [
         assert(order.join() === 'Open Mail,Open Figma', `the icons are in the wrong order: ${order.join()}`)
         await ctx.shot('sidebar-apps')
 
-        // An icon opens its app.
+        // An icon opens its app, in its own window (WA-02).
         await ctx.chrome.js(`[...document.querySelectorAll('.side-apps .side-app-icon')].find((el) => el.getAttribute('aria-label') === 'Open Figma').click(); return true`)
-        await waitFor(() => ctx.tabs.active()?.view.webContents.getURL() === `${ctx.server.http}/ap/figma`, 'Figma to open from its icon')
+        const appOpen = (): WindowContext | undefined => (core()?.windows.all() ?? []).find((w) => w.kind === 'app' && !w.window.isDestroyed() && w.tabs.active()?.view.webContents.getURL() === `${ctx.server.http}/ap/figma`)
+        await waitFor(() => appOpen() !== undefined, 'Figma to open in its own window from its icon')
+        appOpen()?.window.close()
 
         // Out of the sidebar again.
         ctx.settings.update({ sidebar: { apps: [{ ref: `web:${mail}`, show: 'icon' }, { ref: `web:${figma}`, show: 'hidden' }, { ref: `web:${notes}`, show: 'row' }] } })
         await ctx.chrome.until(`return !(${sidebarHas('button', 'Figma').slice(7)}) || null`, 5000, 'Figma to leave the sidebar')
 
-        // The library: every kind under its own heading, with a mark on what's in the sidebar.
+        // The library (AP-03): every app in one launcher, A to Z, whatever its kind.
         ctx.tabs.openInternal('atelier://workspace/apps')
-        await ctx.chrome.until(`return document.querySelector('.wa__title') && [...document.querySelectorAll('.wa__title')].map((el) => el.textContent).join('|')`, 8000, 'Workspace › Apps')
-        const headings = (await ctx.chrome.js<string>(`return [...document.querySelectorAll('.wa__title')].map((el) => el.textContent).join('|')`)).split('|')
-        // A group shows only when it holds something; those that show keep this order.
-        const groups = ['Websites', 'From packs', 'Made with your companions']
-        assert(headings[0] === 'Websites' && headings.every((h, i) => groups.includes(h) && (i === 0 || groups.indexOf(h) > groups.indexOf(headings[i - 1] as string))), `the library's groups are ${headings.join('|')}`)
-        const marks = await ctx.chrome.js<number>(`return document.querySelectorAll('.wa-tile .ap-mark').length`)
-        assert(marks === 2, `${marks} tiles are marked as in the sidebar, not 2`)
+        const names = await ctx.chrome.until<string[]>(`const n = [...document.querySelectorAll('.al-item[data-kind="web"] .al-name')].map((el) => el.textContent); return n.length >= 3 ? n : null`, 8000, 'Workspace › Apps')
+        const ours = names.filter((n) => n === 'Mail' || n === 'Figma' || n === 'Notes')
+        assert(ours.join() === 'Figma,Mail,Notes', `the launcher's websites are ${names.join()}`)
+        assert(!(await ctx.chrome.js<boolean>(`return Boolean(document.querySelector('.wa__title, .ap-mark'))`)), 'the launcher still splits its apps under headings')
         await ctx.shot('workspace-apps-library')
         const tab = ctx.tabs.active()
         if (tab) ctx.tabs.close(tab.id)
@@ -489,11 +524,10 @@ export const shots: ShotSpec[] = [
       await ctx.shot('apps-preview-card')
       await ctx.chrome.invoke('apps', 'saveDraft', built.appId, built.versionId)
       ctx.tabs.openInternal('atelier://workspace/apps')
-      await ctx.chrome.until(`return document.querySelector('.pl-tile')`, 8000, 'the apps grid')
+      await ctx.chrome.until(`return document.querySelector('.al-tile')`, 8000, 'the apps launcher')
       await ctx.shot('workspace-apps')
       const detail = await ctx.chrome.invoke<AppSummary & { versions: AppVersion[] }>('apps', 'get', built.appId)
       ctx.tabs.openInternal(`atelier://workspace/apps/${detail.id}`)
-      await ctx.chrome.js(`document.querySelector('.pl-tile')?.click(); return true`)
       await ctx.chrome.until(`return document.querySelector('.pl-versions')`, 8000, 'the app detail')
       await ctx.shot('workspace-app-detail')
       await ctx.chrome.invoke('apps', 'remove', built.appId).catch(() => undefined)

@@ -4,11 +4,11 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Session, WebContents } from 'electron'
+import { nativeImage, type NativeImage, type Session, type WebContents } from 'electron'
 import { z } from 'zod'
-import { WEB_APP_LIMITS, nameFromTitle, pageOfApp, webAppKey, type WebApp } from '@shared/webApps'
+import { WEB_APP_LIMITS, nameFromTitle, pageOfApp, webAppKey, type WebApp, type WebAppOpens } from '@shared/webApps'
 import { log } from './log'
 import { writeAtomic } from './settings'
 
@@ -30,6 +30,9 @@ const appSchema = z.object({
   icon: z.string().max(WEB_APP_LIMITS.icon * 2).nullable(),
   addedAt: z.number().finite(),
   lastOpenedAt: z.number().finite().nullable(),
+  // WA-02: apps saved before app windows open in their own window too.
+  opens: z.enum(['window', 'tab']).default('window'),
+  bounds: z.object({ x: z.number().finite(), y: z.number().finite(), width: z.number().finite().min(1), height: z.number().finite().min(1) }).nullable().default(null),
 })
 const fileSchema = z.object({ version: z.literal(1), apps: z.array(appSchema).max(WEB_APP_LIMITS.apps) })
 
@@ -66,7 +69,7 @@ export class WebAppStore {
     return key ? this.#apps.find((a) => webAppKey(a.url) === key) : undefined
   }
 
-  add(input: { name: string; url: string; icon: string | null }): WebApp {
+  add(input: { name: string; url: string; icon: string | null; opens?: WebAppOpens }): WebApp {
     const key = webAppKey(input.url)
     if (!key) throw new Error('Only websites can be saved as apps.')
     const known = this.byUrl(key)
@@ -79,6 +82,8 @@ export class WebAppStore {
       icon: input.icon && input.icon.length <= WEB_APP_LIMITS.icon * 2 ? input.icon : null,
       addedAt: this.#now(),
       lastOpenedAt: null,
+      opens: input.opens ?? 'window',
+      bounds: null,
     }
     this.#set([...this.#apps, app])
     return app
@@ -93,6 +98,22 @@ export class WebAppStore {
     return next
   }
 
+  /** WA-02: a window of its own, or a tab. */
+  setOpens(id: string, opens: WebAppOpens): WebApp {
+    const app = this.get(id)
+    if (!app) throw new Error('That app is gone.')
+    if (app.opens === opens) return app
+    const next = { ...app, opens }
+    this.#set(this.#apps.map((a) => (a.id === id ? next : a)))
+    return next
+  }
+
+  /** WA-02: where its window was when it closed. */
+  setBounds(id: string, bounds: WebApp['bounds']): void {
+    if (!this.get(id)) return
+    this.#set(this.#apps.map((a) => (a.id === id ? { ...a, bounds } : a)), { quiet: true })
+  }
+
   remove(id: string): void {
     if (this.get(id)) this.#set(this.#apps.filter((a) => a.id !== id))
   }
@@ -102,14 +123,15 @@ export class WebAppStore {
     this.#set(this.#apps.map((a) => (a.id === id ? { ...a, lastOpenedAt: now } : a)))
   }
 
-  #set(apps: WebApp[]): void {
+  /** `quiet`: saved without telling the windows (nothing they show changed). */
+  #set(apps: WebApp[], { quiet = false }: { quiet?: boolean } = {}): void {
     this.#apps = apps
     try {
       writeAtomic(this.#path, `${JSON.stringify({ version: 1, apps }, null, 2)}\n`)
     } catch (err) {
       log.error('web-apps', 'Your saved apps couldn’t be written', { error: err instanceof Error ? err.message : String(err) })
     }
-    this.#onChange(this.list())
+    if (!quiet) this.#onChange(this.list())
   }
 }
 
@@ -212,6 +234,86 @@ export function openWebApp(win: import('./features/types').WindowContext | null,
   if (!opener) return false
   opener(win, id)
   return true
+}
+
+// ── WA-02: an app window's icon and taskbar button ──
+
+/** Where each app's taskbar icon (.ico) is kept, so a pinned taskbar button keeps it. */
+export const WEB_APP_ICONS_DIR = 'web-app-icons'
+
+/** One PNG as a Windows .ico (Vista and later read PNG entries as they are). Pure. */
+export function pngToIco(png: Buffer, width: number, height: number): Buffer {
+  const head = Buffer.alloc(22)
+  head.writeUInt16LE(0, 0) // reserved
+  head.writeUInt16LE(1, 2) // an icon
+  head.writeUInt16LE(1, 4) // one image
+  head.writeUInt8(width >= 256 ? 0 : width, 6) // 0 means 256
+  head.writeUInt8(height >= 256 ? 0 : height, 7)
+  head.writeUInt8(0, 8) // no palette
+  head.writeUInt8(0, 9)
+  head.writeUInt16LE(1, 10) // colour planes
+  head.writeUInt16LE(32, 12) // bits per pixel
+  head.writeUInt32LE(png.length, 14)
+  head.writeUInt32LE(22, 18) // the image follows the one entry
+  return Buffer.concat([head, png])
+}
+
+/** The image type and bytes of a data URL, or null. */
+function dataUrlBytes(url: string): { type: string; bytes: Buffer } | null {
+  const m = /^data:([^;,]+);base64,(.*)$/s.exec(url)
+  return m ? { type: (m[1] ?? '').toLowerCase(), bytes: Buffer.from(m[2] ?? '', 'base64') } : null
+}
+
+/**
+ * The app's icon for its window, and on Windows an .ico on disk for its
+ * taskbar button. PNG and JPEG icons become both; an .ico is kept as it is;
+ * SVG (which Electron can't draw) leaves Atelier's own icon. Never throws.
+ */
+export function appWindowIcon(dataDir: string, app: Pick<WebApp, 'id' | 'icon'>, platform: NodeJS.Platform = process.platform): { image: NativeImage | null; icoPath: string | null } {
+  try {
+    const data = app.icon ? dataUrlBytes(app.icon) : null
+    if (!data || data.bytes.length === 0) return { image: null, icoPath: null }
+    const dir = join(dataDir, WEB_APP_ICONS_DIR)
+    const icoPath = join(dir, `${app.id}.ico`)
+    if (/^image\/(x-icon|vnd\.microsoft\.icon)$/.test(data.type)) {
+      if (platform !== 'win32') return { image: null, icoPath: null }
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(icoPath, data.bytes)
+      const image = nativeImage.createFromPath(icoPath)
+      return { image: image.isEmpty() ? null : image, icoPath }
+    }
+    if (data.type !== 'image/png' && data.type !== 'image/jpeg') return { image: null, icoPath: null }
+    let image = nativeImage.createFromBuffer(data.bytes)
+    if (image.isEmpty()) return { image: null, icoPath: null }
+    const size = image.getSize()
+    if (size.width > 256 || size.height > 256) image = image.resize({ width: 256, height: Math.max(1, Math.round((256 * size.height) / Math.max(1, size.width))), quality: 'best' })
+    if (platform !== 'win32') return { image, icoPath: null }
+    const { width, height } = image.getSize()
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(icoPath, pngToIco(image.toPNG(), width, height))
+    return { image, icoPath }
+  } catch (err) {
+    log.warn('web-apps', 'An app’s window icon couldn’t be made; it uses Atelier’s', { error: err instanceof Error ? err.message : String(err) })
+    return { image: null, icoPath: null }
+  }
+}
+
+/** Removes a removed app's taskbar icon. */
+export function removeAppWindowIcon(dataDir: string, id: string): void {
+  try {
+    rmSync(join(dataDir, WEB_APP_ICONS_DIR, `${id}.ico`), { force: true })
+  } catch {
+    // A file that won't go is harmless.
+  }
+}
+
+/**
+ * WA-02: the browser window an app window's links and Open in Atelier go
+ * to: the front window when it is a normal one on the same session, else the
+ * most recently used such window; null when there is none (a new one opens).
+ */
+export function browserWindowFor<W extends { kind: string; session: unknown }>(app: W, focusOrder: readonly W[]): W | null {
+  return focusOrder.find((w) => w !== app && w.kind === 'normal' && w.session === app.session) ?? null
 }
 
 // ── Which tab is an app's tab ──

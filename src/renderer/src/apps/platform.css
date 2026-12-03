@@ -22,16 +22,7 @@
 .pl-glyph--lg { width: 56px; height: 56px; border-radius: 15px; font-size: 22px; }
 .pl-glyph svg { width: 55%; height: 55%; }
 
-/* ── Apps: tile grid ── */
-.pl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 20px; }
-.pl-tile { display: flex; align-items: center; gap: 14px; min-width: 0; padding: 12px; border: 0; border-radius: var(--radius-md); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background var(--dur-fast) var(--ease-standard); }
-.pl-tile:hover { background: var(--bg-hover); }
-.pl-tile:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring-color); outline-offset: var(--focus-ring-offset); }
-.pl-tile__text { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.pl-tile__name { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: var(--text-lg); color: var(--text-primary); }
-.pl-tile__name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pl-tile__desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-size: var(--text-md); }
-.pl-tile__chev { flex: none; width: 16px; height: 16px; color: var(--text-tertiary); }
+/* A search above a list (Tables). */
 .pl-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
 .pl-toolbar > .ws-search { flex: 1; }
 
@@ -162,30 +153,47 @@
 @keyframes pl-rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .pl-suggest, .pl-tile, .pl-chip { animation: none; transition: none; }
+  .pl-suggest, .pl-chip { animation: none; transition: none; }
 }
-:root[data-motion='reduced'] .pl-suggest, :root[data-motion='reduced'] .pl-tile, :root[data-motion='reduced'] .pl-chip { animation: none; transition: none; }
+:root[data-motion='reduced'] .pl-suggest, :root[data-motion='reduced'] .pl-chip { animation: none; transition: none; }
 .pl-chip .pl-glyph--sm { width: 18px; height: 18px; border-radius: 5px; font-size: 9px; }
 
-/* ── WA-01: websites saved as apps (Workspace › Apps) ── */
-.wa { display: flex; flex-direction: column; gap: 10px; margin-bottom: 22px; }
-.wa__title { margin: 0; color: var(--text-secondary); font-size: var(--text-sm); font-weight: 600; letter-spacing: 0.02em; }
-.wa__sub { margin: 6px 0 0; color: var(--text-tertiary); font-size: var(--text-sm); font-weight: 500; }
-.wa__hint { margin: 0; color: var(--text-secondary); font-size: var(--text-md); }
-.wa__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 16px; }
-.wa-tile { width: 100%; padding: 10px; }
-.wa-icon { display: grid; flex: none; place-items: center; width: 36px; height: 36px; overflow: hidden; border-radius: 10px; background: var(--bg-raised); box-shadow: 0 0 0 1px var(--border-subtle); color: var(--text-primary); font-weight: 700; }
-.wa-icon img { width: 24px; height: 24px; object-fit: contain; }
-.wa__suggest { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 6px 16px; margin: 0; padding: 0; list-style: none; }
-.wa__suggestion { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 8px 10px; border-radius: var(--radius-md); background: var(--bg-subtle); }
-.wa__suggestion .wa-icon { width: 30px; height: 30px; border-radius: 8px; }
-.wa__suggestion .wa-icon img { width: 18px; height: 18px; }
-.wa__suggestion-text { display: grid; flex: 1; min-width: 0; }
-.wa__suggestion-text strong, .wa__suggestion-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wa__suggestion-text strong { color: var(--text-primary); font-weight: 600; }
-.wa__suggestion-text span { color: var(--text-secondary); font-size: var(--text-sm); }
+/* ── AP-03: Workspace › Apps as a launcher: an icon and a name per app, A to Z ── */
+.al-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 18px; }
+.al-tools > .ws-search { flex: 1 1 240px; min-width: 0; }
+.al-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 4px; margin: 0; padding: 0; list-style: none; }
+.al-item { position: relative; min-width: 0; }
+.al-tile { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 14px 6px 12px; border: 0; border-radius: var(--radius-md); background: transparent; color: inherit; font: inherit; text-align: center; cursor: pointer; transition: background var(--dur-fast) var(--ease-standard); }
+.al-tile:hover { background: var(--bg-hover); }
+.al-tile:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring-color); outline-offset: calc(var(--focus-ring-offset) * -1); }
+.al-tile--editing { cursor: default; }
+.al-tile--editing input { width: 100%; text-align: center; }
+/* Every kind of app wears the same tile, so a long list reads as one set. */
+.al-icon { display: grid; flex: none; place-items: center; width: 52px; height: 52px; overflow: hidden; border-radius: 14px; background: var(--bg-raised); box-shadow: inset 0 0 0 var(--hairline) var(--border-subtle), var(--shadow-xs); color: var(--text-secondary); }
+.al-icon img { width: 34px; height: 34px; object-fit: contain; }
+.al-icon > .pl-glyph { width: 100%; height: 100%; border-radius: 0; box-shadow: none; font-size: 19px; }
+.al-icon svg { width: 26px; height: 26px; }
+.al-icon .app-logo--initial, .al-initial { background: none; color: var(--text-secondary); font-weight: 650; font-size: 20px; line-height: 1; }
+.al-name { display: -webkit-box; max-width: 100%; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--text-primary); font-size: var(--text-sm); font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
+.al-note { margin-top: -4px; color: var(--status-warning); font-size: var(--text-xs); font-weight: 600; }
+/* The menu button shows on hover and focus; touch screens always show it. */
+.al-more { position: absolute; top: 4px; right: 4px; opacity: 0; transition: opacity var(--dur-fast) var(--ease-standard); }
+.al-item:hover .al-more, .al-item:focus-within .al-more, .al-more[data-menu-open] { opacity: 1; }
+@media (hover: none) { .al-more { opacity: 1; } }
 
-/* ── AP-01: every app in one place (Workspace › Apps) ── */
-.ap-mark { display: grid; flex: none; place-items: center; width: 22px; height: 22px; margin-left: auto; border-radius: 6px; color: var(--text-tertiary); }
-.ap-mark svg { width: 14px; height: 14px; }
-.wa-icon .app-logo--initial { background: none; }
+/* The sites you use a lot: a hint under the grid, each a click from being an app. */
+.al-suggest { display: grid; gap: 10px; margin-top: 28px; padding-top: 18px; border-top: var(--hairline) solid var(--border-subtle); }
+.al-suggest__title { margin: 0; color: var(--text-secondary); font-size: var(--text-sm); font-weight: 600; }
+.al-suggest__list { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.al-suggest__site { display: inline-flex; align-items: center; gap: 8px; height: 34px; max-width: 240px; padding: 0 12px 0 6px; border: var(--hairline) dashed var(--border-default); border-radius: var(--radius-pill); background: transparent; color: var(--text-primary); font: inherit; font-size: var(--text-sm); cursor: pointer; }
+.al-suggest__site:hover:not(:disabled) { border-style: solid; background: var(--bg-hover); }
+.al-suggest__site:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring-color); outline-offset: var(--focus-ring-offset); }
+.al-suggest__site:disabled { cursor: progress; }
+.al-suggest__icon { display: grid; flex: none; place-items: center; width: 22px; height: 22px; overflow: hidden; border-radius: 6px; background: var(--bg-raised); box-shadow: inset 0 0 0 var(--hairline) var(--border-subtle); }
+.al-suggest__icon img { width: 16px; height: 16px; object-fit: contain; }
+.al-suggest__icon .al-initial { font-size: 11px; }
+.al-suggest__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.al-suggest__plus { flex: none; width: 14px; height: 14px; color: var(--text-tertiary); }
+
+@media (prefers-reduced-motion: reduce) { .al-tile, .al-more { transition: none; } }
+:root[data-motion='reduced'] .al-tile, :root[data-motion='reduced'] .al-more { transition: none; }

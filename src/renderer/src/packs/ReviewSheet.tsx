@@ -3,10 +3,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// The install review (docs/packs.md): what a pack is, who signed it, what it
-// asks for in plain words (and, for an update, what is new), any reason it
-// can't be installed, and every code file to read. A pack that can do
-// something serious (danger lines) needs a tick before Install.
+// The install review (docs/packs.md), the first time you see a pack: what it
+// is, who made it and whether it is signed, what whoever shared it wrote, any
+// reason it can't be installed, and what it can do in plain words (for an
+// update, only what is new). A pack that can do something serious (danger
+// lines) needs a tick before Install. The rest, for whoever wants to read it,
+// is under Details: version, where it came from, the signing key, what it
+// adds, what it tells the assistant, every code file and every file.
 import { useEffect, useState, type ReactElement } from 'react'
 import { BadgeCheck, ShieldQuestion } from 'lucide-react'
 import type { PackReview, PackSummary } from '@shared/packs'
@@ -14,7 +17,8 @@ import { call, errorText } from '../api'
 import { useT } from '../i18n/useT'
 import { Notice } from '../settings/kit'
 import { Badge, Button, CheckRow, Sheet, useToast } from '../ui'
-import { countParts, formatBytes, needsConfirm, sourceKey } from './logic'
+import { KindIcon } from './KindIcon'
+import { countParts, formatBytes, needsConfirm, packKind, sourceKey } from './logic'
 import { PermissionList } from './PermissionList'
 import { PromptDetails } from './PromptDetails'
 
@@ -60,6 +64,9 @@ export function ReviewSheet({ review, onClose, onInstalled }: { review: PackRevi
     }
   }
   const parts = countParts(review.counts)
+  // The review has counts, not the items: the kind from what it adds (a game shows as an app here).
+  const kind = packKind({ apps: [], worlds: [], panels: [], counts: review.counts })
+  const by = review.author ? t('packs.browse.by', { author: review.author }) : review.builtBy ? t('packs.drafts.builtBy', { name: review.builtBy }) : null
 
   return (
     <Sheet
@@ -67,7 +74,6 @@ export function ReviewSheet({ review, onClose, onInstalled }: { review: PackRevi
       onClose={close}
       size="lg"
       title={review.replaces ? t('packs.review.titleUpdate') : t('packs.review.title')}
-      description={t('packs.review.description')}
       footer={
         <>
           <Button variant="ghost" onClick={close}>
@@ -81,47 +87,24 @@ export function ReviewSheet({ review, onClose, onInstalled }: { review: PackRevi
     >
       <div className="pk-review">
         <div className="pk-review__head">
-          <h3 className="pk-review__name">
-            {review.name} <span className="pk-muted pk-small">{review.version}</span>
-          </h3>
-          {review.description && <p className="pk-muted">{review.description}</p>}
-          <dl className="pk-meta">
-            {review.author && (
-              <>
-                <dt>{t('packs.meta.author')}</dt>
-                <dd>{review.author}</dd>
-              </>
-            )}
-            {review.builtBy && (
-              <>
-                <dt>{t('packs.meta.builtBy')}</dt>
-                <dd>{review.builtBy}</dd>
-              </>
-            )}
-            <dt>{t('packs.meta.source')}</dt>
-            <dd>
-              {t(sourceKey(review.source))}
-              {review.source.url ? ` · ${review.source.url}` : ''}
-            </dd>
-            <dt>{t('packs.meta.signature')}</dt>
-            <dd>
+          <KindIcon kind={kind} size="lg" />
+          <div className="pk-review__titles">
+            <h3 className="pk-review__name">{review.name}</h3>
+            <p className="pk-review__by">
+              {by && <span>{by}</span>}
               {review.signature === 'signed' ? (
-                <Badge tone="success">
-                  <BadgeCheck size={12} aria-hidden="true" /> {review.organisationKey ? t('packs.signature.organisation') : t('packs.signature.signed', { key: review.keyId ?? '' })}
-                </Badge>
-              ) : (
+                <span className="pk-review__signed">
+                  <BadgeCheck aria-hidden="true" />
+                  {review.organisationKey ? t('packs.signature.organisation') : t('packs.review.signed')}
+                </span>
+              ) : review.signature === 'unsigned' ? (
                 <Badge tone="warning">
                   <ShieldQuestion size={12} aria-hidden="true" /> {t('packs.signature.unsigned')}
                 </Badge>
-              )}
-            </dd>
-            {parts.length > 0 && (
-              <>
-                <dt>{t('packs.meta.adds')}</dt>
-                <dd>{parts.map((p) => t(p.key, { count: p.count })).join(' · ')}</dd>
-              </>
-            )}
-          </dl>
+              ) : null}
+            </p>
+            {review.description && <p className="pk-muted">{review.description}</p>}
+          </div>
         </div>
 
         {(review.shared.image || review.shared.note) && (
@@ -146,64 +129,117 @@ export function ReviewSheet({ review, onClose, onInstalled }: { review: PackRevi
             </ul>
           </Notice>
         )}
-        {review.signature === 'unsigned' && !blocked && <Notice tone="warning">{t('packs.review.unsignedWarning')}</Notice>}
+        {review.signature === 'unsigned' && !blocked && <Notice tone="warning">{t('packs.review.unsignedNote')}</Notice>}
 
-        {review.replaces && (
+        {review.replaces ? (
+          // An update: only what it asks for that the installed version doesn't. One that needs the tick
+          // shows everything it can do, with what's new marked, so the tick is about what you see.
           <section className="pk-block" aria-labelledby="pk-review-new">
             <h4 className="pk-block__title" id="pk-review-new">
               {t('packs.review.replaces', { from: review.replaces.version, to: review.version })}
             </h4>
-            {review.replaces.added.length > 0 ? <PermissionList lines={review.replaces.added} label={t('packs.review.newLines')} /> : <p className="pk-muted pk-small">{t('packs.review.nothingNew')}</p>}
+            {confirmNeeded ? (
+              <PermissionList lines={review.permissions} added={review.replaces.added} label={t('packs.review.permissions')} />
+            ) : review.replaces.added.length > 0 ? (
+              <PermissionList lines={review.replaces.added} label={t('packs.review.newLines')} />
+            ) : (
+              <p className="pk-muted pk-small">{t('packs.review.nothingNew')}</p>
+            )}
+          </section>
+        ) : (
+          <section className="pk-block" aria-labelledby="pk-review-perms">
+            <h4 className="pk-block__title" id="pk-review-perms">
+              {t('packs.review.permissions')}
+            </h4>
+            <PermissionList lines={review.permissions} label={t('packs.review.permissions')} />
           </section>
         )}
-
-        <section className="pk-block" aria-labelledby="pk-review-perms">
-          <h4 className="pk-block__title" id="pk-review-perms">
-            {t('packs.review.permissions')}
-          </h4>
-          <PermissionList lines={review.permissions} added={review.replaces?.added} label={t('packs.review.permissions')} />
-        </section>
 
         {confirmNeeded && !blocked && <CheckRow label={t('packs.review.understand')} checked={understood} onChange={setUnderstood} />}
 
-        {review.prompts.length > 0 && (
-          <section className="pk-block" aria-labelledby="pk-review-prompts">
-            <h4 className="pk-block__title" id="pk-review-prompts">
-              {t('packs.review.prompts')}
-            </h4>
-            <p className="pk-muted pk-small">{t('packs.review.promptsHint')}</p>
-            <PromptDetails items={review.prompts.map((p, i) => ({ key: `${p.kind}:${p.name}:${i}`, summary: `${p.name} · ${t(PROMPT_KIND[p.kind])}`, text: p.text }))} />
-          </section>
-        )}
+        <details className="pk-more">
+          <summary>{t('packs.review.details')}</summary>
+          <div className="pk-more__body">
+            <dl className="pk-meta">
+              <dt>{t('packs.meta.version')}</dt>
+              <dd>{review.version}</dd>
+              {review.author && (
+                <>
+                  <dt>{t('packs.meta.author')}</dt>
+                  <dd>{review.author}</dd>
+                </>
+              )}
+              {review.builtBy && (
+                <>
+                  <dt>{t('packs.meta.builtBy')}</dt>
+                  <dd>{review.builtBy}</dd>
+                </>
+              )}
+              <dt>{t('packs.meta.source')}</dt>
+              <dd>
+                {t(sourceKey(review.source))}
+                {review.source.url ? ` · ${review.source.url}` : ''}
+              </dd>
+              <dt>{t('packs.meta.signature')}</dt>
+              <dd>{review.signature === 'signed' ? (review.organisationKey ? t('packs.signature.organisation') : t('packs.signature.signed', { key: review.keyId ?? '' })) : t('packs.signature.unsigned')}</dd>
+              {parts.length > 0 && (
+                <>
+                  <dt>{t('packs.meta.adds')}</dt>
+                  <dd>{parts.map((p) => t(p.key, { count: p.count })).join(' · ')}</dd>
+                </>
+              )}
+            </dl>
 
-        {review.code.length > 0 && (
-          <section className="pk-block" aria-labelledby="pk-review-code">
-            <h4 className="pk-block__title" id="pk-review-code">
-              {t('packs.review.code')}
-            </h4>
-            <p className="pk-muted pk-small">{t('packs.review.codeHint')}</p>
-            <div className="pk-code">
-              {review.code.map((file) => (
-                <details key={file.path}>
-                  <summary>{file.path}</summary>
-                  <pre tabIndex={0}>{file.text}</pre>
-                </details>
-              ))}
-            </div>
-          </section>
-        )}
+            {/* An update shows only what's new above (unless it needs the tick); everything it can do is here. */}
+            {review.replaces && !confirmNeeded && (
+              <section className="pk-block" aria-labelledby="pk-review-perms">
+                <h4 className="pk-block__title" id="pk-review-perms">
+                  {t('packs.review.permissions')}
+                </h4>
+                <PermissionList lines={review.permissions} added={review.replaces.added} label={t('packs.review.permissions')} />
+              </section>
+            )}
 
-        <details className="pk-code">
-          <summary>{t('packs.review.files', { count: review.files.length })}</summary>
-          <ul className="pk-log">
-            {review.files.map((f) => (
-              <li key={f.path}>
-                <span>{formatBytes(f.size)}</span>
-                <span />
-                <span>{f.path}</span>
-              </li>
-            ))}
-          </ul>
+            {review.prompts.length > 0 && (
+              <section className="pk-block" aria-labelledby="pk-review-prompts">
+                <h4 className="pk-block__title" id="pk-review-prompts">
+                  {t('packs.review.prompts')}
+                </h4>
+                <p className="pk-muted pk-small">{t('packs.review.promptsHint')}</p>
+                <PromptDetails items={review.prompts.map((p, i) => ({ key: `${p.kind}:${p.name}:${i}`, summary: `${p.name} · ${t(PROMPT_KIND[p.kind])}`, text: p.text }))} />
+              </section>
+            )}
+
+            {review.code.length > 0 && (
+              <section className="pk-block" aria-labelledby="pk-review-code">
+                <h4 className="pk-block__title" id="pk-review-code">
+                  {t('packs.review.code')}
+                </h4>
+                <p className="pk-muted pk-small">{t('packs.review.codeHint')}</p>
+                <div className="pk-code">
+                  {review.code.map((file) => (
+                    <details key={file.path}>
+                      <summary>{file.path}</summary>
+                      <pre tabIndex={0}>{file.text}</pre>
+                    </details>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            <details className="pk-code">
+              <summary>{t('packs.review.files', { count: review.files.length })}</summary>
+              <ul className="pk-log">
+                {review.files.map((f) => (
+                  <li key={f.path}>
+                    <span>{formatBytes(f.size)}</span>
+                    <span />
+                    <span>{f.path}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          </div>
         </details>
 
         {error && (

@@ -3,32 +3,38 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// The Apps section of atelier://workspace,
-// lazily imported by sections.ts: websites saved as apps, apps from
-// packs, and every app your companions built, as tiles in groups that show
-// only when they hold something; a detail view with the still, versions and
-// restore; open in a sandboxed tab, export the HTML, delete to Recently
-// Deleted; New app, and Get more apps (Packs › Discover).
+// The Apps section of atelier://workspace, lazily imported by sections.ts
+// (AP-01, AP-03): every app you have (websites saved as apps, apps from
+// packs, apps your companions built) as one launcher: an icon and a name, A
+// to Z. A click opens the app; its menu (⋯ or right-click) has the rest. Search
+// and the filter by where apps come from show once there are enough to need
+// them; the sites you use a lot follow as a short row. A built app opens a
+// detail view with the still, versions and restore. New app, and Get more
+// apps (Packs › Discover).
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
-import { AppWindow, ArrowLeft, ChevronRight, Download, Plus, RotateCcw, Store, Trash2 } from 'lucide-react'
+import { AppWindow, ArrowLeft, Download, MoreHorizontal, Plus, RotateCcw, Store, Trash2 } from 'lucide-react'
 import { SHARED_OWNER } from '@shared/chats'
 import type { AppSummary, AppVersion } from '@shared/apps'
+import { packsPageUrl } from '@shared/packs'
+import { parseAppRef, showOf, type AppItem } from '@shared/sidebarApps'
+import type { WebApp } from '@shared/webApps'
 import { call, errorText, formatBytes } from '../../../api'
 import { AppGlyph } from '../../../apps/AppGlyph'
 import { AppStill } from '../../../apps/AppPreviewCard'
 import { NewAppSheet } from '../../../apps/NewAppSheet'
+import { AppLogo } from '../../../apps/SidebarApps'
+import { filterLauncher, launcherCounts, launcherKind, showLauncherTools, sortLauncher, type LauncherFilter } from '../../../apps/launcherLogic'
 import { t } from '../../../i18n/useT'
 import { useCompanions, useEvent, useLiveResource, useResource } from '../../../settings/data'
-import { Badge, Button, EmptyState, ErrorState, IconButton, RelativeTime, SkeletonRows, showContextMenu, useConfirm, useToast } from '../../../ui'
+import { Badge, Button, EmptyState, ErrorState, IconButton, InlineRename, RelativeTime, SegmentedControl, SkeletonRows, cx, showContextMenu, showMenu, useConfirm, useToast, type MenuItemSpec } from '../../../ui'
 import { SearchBox, SectionHead } from '../../../workspace/kit'
 import { goWorkspace } from '../../../workspace/open'
 import '../../../workspace/workspace.css'
 import '../../../apps/platform.css'
 import { shareAsPack } from '../../../packs/share'
-import { WebAppsBlock } from './WebApps'
-import { PackAppsBlock, SidebarMark, browsePacks } from './PackApps'
-import { builtAppRef, showOf } from '@shared/sidebarApps'
-import { chosenShow, setAppShow, sidebarMenuItems } from '../../../apps/library'
+import { SuggestedSites, useSuggestedSites, useWebApps } from './WebApps'
+import { WebAppIcon } from '../../../apps/WebAppIcon'
+import { chosenShow, openAppItem, setAppShow, sidebarMenuItems, useAppLibrary } from '../../../apps/library'
 import { useSettingsView } from '../../../companion-card/useLoaded'
 
 export interface AppsSectionProps {
@@ -43,32 +49,45 @@ export function companionLabel(id: string, companions: ReadonlyArray<{ id: strin
   return companions?.find((c) => c.id === id)?.name ?? t('platform.common.aCompanion')
 }
 
+/** Get more apps: Discover on the Packs page. */
+export function browsePacks(): void {
+  void call('pages', 'open', packsPageUrl({ tab: 'browse' }))
+}
+
+const FILTER_LABEL = { all: 'platform.library.filter.all', web: 'platform.library.filter.web', pack: 'platform.library.filter.pack', built: 'platform.library.filter.built' } as const
+
 export default function AppsSection({ itemId = null }: AppsSectionProps): ReactElement {
-  const apps = useLiveResource(() => call('apps', 'list'), 'apps', (e) => e.items)
+  const items = useAppLibrary()
+  const built = useLiveResource(() => call('apps', 'list'), 'apps', (e) => e.items)
+  const webApps = useWebApps()
+  const suggested = useSuggestedSites()
   const companions = useCompanions()
   const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<LauncherFilter>('all')
   const [selected, setSelected] = useState<string | null>(itemId)
   const [creating, setCreating] = useState(false)
-  const [webCount, setWebCount] = useState(0)
-  const [packCount, setPackCount] = useState(0)
-  // Whether the websites and packs groups have nothing to show (null until they know).
-  const [webEmpty, setWebEmpty] = useState<boolean | null>(null)
-  const [packEmpty, setPackEmpty] = useState<boolean | null>(null)
+  const [renaming, setRenaming] = useState<string | null>(null)
   const pins = useSettingsView()?.sidebar.apps ?? []
   const confirm = useConfirm()
   const toast = useToast()
 
   useEffect(() => setSelected(itemId), [itemId])
 
-  const shown = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return (apps.data ?? []).filter((a) => !q || a.name.toLowerCase().includes(q) || a.description.toLowerCase().includes(q))
-  }, [apps.data, query])
+  const all = useMemo(() => sortLauncher(items ?? []), [items])
+  const counts = launcherCounts(all)
+  const tools = showLauncherTools(all.length)
+  // A filter whose last app went away (or that no longer shows) shows everything again.
+  const activeFilter: LauncherFilter = tools && filter !== 'all' && counts.some((c) => c.kind === filter) ? filter : 'all'
+  const searching = tools ? query : ''
+  const shown = filterLauncher(all, activeFilter, searching)
+  const webOf = (id: string): WebApp | undefined => webApps?.find((a) => a.id === id)
+  const builtOf = (id: string): AppSummary | undefined => built.data?.find((a) => a.id === id)
+  const runnable = (app: AppSummary | undefined): boolean => Boolean(app && (app.currentVersionId ?? app.draftVersionId))
 
   const failed = (err: unknown): void => {
     toast.show({ tone: 'error', message: errorText(err) })
   }
-  const open = (app: AppSummary, versionId?: string): void => {
+  const openBuilt = (app: AppSummary, versionId?: string): void => {
     Promise.resolve(call('apps', 'open', app.id, versionId)).catch(failed)
   }
   const exportHtml = async (app: AppSummary): Promise<void> => {
@@ -79,7 +98,7 @@ export default function AppsSection({ itemId = null }: AppsSectionProps): ReactE
       failed(err)
     }
   }
-  const remove = async (app: AppSummary): Promise<void> => {
+  const removeBuilt = async (app: AppSummary): Promise<void> => {
     const ok = await confirm({ title: t('platform.apps.delete.title', { name: app.name }), message: t('platform.apps.delete.message'), confirmLabel: t('platform.apps.delete.confirm'), destructive: true })
     if (!ok) return
     try {
@@ -90,41 +109,97 @@ export default function AppsSection({ itemId = null }: AppsSectionProps): ReactE
       failed(err)
     }
   }
-  const menu = (app: AppSummary) => (e: { clientX: number; clientY: number; currentTarget: EventTarget | null; preventDefault(): void }) =>
-    void showContextMenu(e, [
-      { id: 'open', label: t('platform.apps.open'), enabled: Boolean(app.currentVersionId ?? app.draftVersionId) },
-      { id: 'sep-sidebar', label: '', type: 'separator' },
-      ...sidebarMenuItems(showOf({ ref: builtAppRef(app.id), defaultShow: 'hidden' }, pins)),
-      { id: 'sep-more', label: '', type: 'separator' },
-      { id: 'details', label: t('platform.apps.details') },
-      { id: 'export', label: t('platform.apps.export'), enabled: Boolean(app.currentVersionId ?? app.draftVersionId) },
-      { id: 'share-pack', label: t('packs.share.action'), enabled: Boolean(app.currentVersionId ?? app.draftVersionId) },
-      { id: 'delete', label: t('platform.apps.delete.menu'), danger: true },
-    ]).then((id) => {
-      const show = chosenShow(id)
-      if (show) setAppShow(pins, builtAppRef(app.id), show)
-      else if (id === 'open') open(app)
-      else if (id === 'details') setSelected(app.id)
-      else if (id === 'export') void exportHtml(app)
-      else if (id === 'share-pack') void shareAsPack('app', app.id)
-      else if (id === 'delete') void remove(app)
-    })
 
-  const newButton = (
-    <Button variant="primary" icon={<Plus />} onClick={() => setCreating(true)}>
-      {t('platform.apps.new.button')}
-    </Button>
-  )
+  /** A click: the app itself; a built app that was never saved has nothing to run yet, so its details. */
+  const launch = (item: AppItem): void => {
+    const ref = parseAppRef(item.ref)
+    if (ref?.kind === 'built' && !runnable(builtOf(ref.id))) setSelected(ref.id)
+    else openAppItem(item)
+  }
+
+  /** What an app's menu offers: opening it, where it shows, and what fits its kind. */
+  const menuOf = (item: AppItem): { items: MenuItemSpec[]; run(id: string | null): void } => {
+    const ref = parseAppRef(item.ref)
+    const sidebar: MenuItemSpec[] = [{ id: 'sep-sidebar', label: '', type: 'separator' }, ...sidebarMenuItems(showOf(item, pins))]
+    const show = (id: string | null): boolean => {
+      const choice = chosenShow(id)
+      if (choice) setAppShow(pins, item.ref, choice)
+      return choice !== null
+    }
+    if (ref?.kind === 'web') {
+      const app = webOf(ref.id)
+      return {
+        items: [
+          { id: 'open', label: t('platform.webApps.open') },
+          { id: 'window', label: t('platform.webApps.ownWindow'), type: 'checkbox', checked: (app?.opens ?? 'window') === 'window' },
+          ...sidebar,
+          { id: 'sep-edit', label: '', type: 'separator' },
+          { id: 'rename', label: t('platform.webApps.rename') },
+          { id: 'remove', label: t('platform.webApps.remove'), danger: true },
+        ],
+        run: (id) => {
+          if (show(id)) return
+          if (id === 'open') openAppItem(item)
+          else if (id === 'window') void Promise.resolve(call('webApps', 'setOpens', ref.id, app?.opens === 'tab' ? 'window' : 'tab')).catch(failed)
+          else if (id === 'rename') setRenaming(item.ref)
+          else if (id === 'remove')
+            void Promise.resolve(call('webApps', 'remove', ref.id)).then(() => toast.show({ message: t('platform.webApps.removed', { name: item.name }) }), failed)
+        },
+      }
+    }
+    if (ref?.kind === 'built') {
+      const app = builtOf(ref.id)
+      const canRun = runnable(app)
+      return {
+        items: [
+          { id: 'open', label: t('platform.apps.open'), enabled: canRun },
+          ...sidebar,
+          { id: 'sep-more', label: '', type: 'separator' },
+          { id: 'details', label: t('platform.apps.details') },
+          { id: 'export', label: t('platform.apps.export'), enabled: canRun },
+          { id: 'share-pack', label: t('packs.share.action'), enabled: canRun },
+          { id: 'delete', label: t('platform.apps.delete.menu'), danger: true },
+        ],
+        run: (id) => {
+          if (show(id) || !app) return
+          if (id === 'open') openBuilt(app)
+          else if (id === 'details') setSelected(app.id)
+          else if (id === 'export') void exportHtml(app)
+          else if (id === 'share-pack') void shareAsPack('app', app.id)
+          else if (id === 'delete') void removeBuilt(app)
+        },
+      }
+    }
+    return {
+      items: [
+        { id: 'open', label: t('platform.library.open') },
+        ...(item.kind === 'pack-panel' ? [{ id: 'open-tab', label: t('platform.library.openInTab') }] : []),
+        ...sidebar,
+        { id: 'sep-pack', label: '', type: 'separator' },
+        { id: 'pack', label: t('platform.library.aboutPack', { pack: item.source }) },
+      ],
+      run: (id) => {
+        if (show(id)) return
+        if (id === 'open') openAppItem(item)
+        else if (id === 'open-tab') openAppItem(item, { inTab: true })
+        else if (id === 'pack' && ref && 'packId' in ref) void call('pages', 'open', packsPageUrl({ pack: ref.packId }))
+      },
+    }
+  }
+
   const actions = (
     <>
       <Button variant="ghost" icon={<Store />} onClick={browsePacks}>
         {t('platform.library.getMore')}
       </Button>
-      {newButton}
+      <Button variant="primary" icon={<Plus />} onClick={() => setCreating(true)}>
+        {t('platform.apps.new.button')}
+      </Button>
     </>
   )
-  const total = apps.data?.length ?? 0
-  const allEmpty = apps.data !== null && total === 0 && webEmpty === true && packEmpty === true
+  const empty = items !== null && all.length === 0 && suggested.length === 0
+  // The sites to save are a hint for the whole list, not for a search or another kind.
+  const showSuggestions = searching.trim() === '' && (activeFilter === 'all' || activeFilter === 'web')
 
   return (
     <section className="ws-card" aria-label={t('platform.apps.title')}>
@@ -133,49 +208,70 @@ export default function AppsSection({ itemId = null }: AppsSectionProps): ReactE
           appId={selected}
           companions={companions.items}
           onBack={() => setSelected(null)}
-          onOpen={open}
+          onOpen={openBuilt}
           onExport={(app) => void exportHtml(app)}
-          onDelete={(app) => void remove(app)}
+          onDelete={(app) => void removeBuilt(app)}
         />
       ) : (
         <>
-          <SectionHead title={t('platform.apps.title')} subtitle={allEmpty ? undefined : apps.data ? t('platform.apps.count', { count: total + webCount + packCount }) : t('platform.apps.subtitle')} actions={actions} />
+          <SectionHead title={t('platform.apps.title')} subtitle={items && all.length > 0 ? t('platform.apps.count', { count: all.length }) : undefined} actions={actions} />
           <div className="ws-card__body">
-            {/* AP-01: every app in one place: websites saved as apps, apps from packs, then the apps your companions made. */}
-            {allEmpty && <EmptyState compact icon={<AppWindow />} title={t('platform.apps.count', { count: 0 })} description={t('platform.library.emptyAll')} />}
-            <WebAppsBlock pins={pins} onCount={setWebCount} onEmpty={setWebEmpty} />
-            <PackAppsBlock pins={pins} onCount={setPackCount} onEmpty={setPackEmpty} />
-            {total > 0 && <h3 className="wa__title">{t('platform.webApps.built')}</h3>}
-            {total > 5 && (
-              <div className="pl-toolbar">
-                <SearchBox value={query} onChange={setQuery} placeholder={t('platform.apps.search')} />
-              </div>
-            )}
-            {apps.error && !apps.data ? (
-              <ErrorState title={t('platform.apps.loadError')} message={apps.error} onRetry={apps.reload} />
-            ) : !apps.data ? (
-              <SkeletonRows rows={4} avatar label={t('platform.apps.loading')} />
-            ) : total === 0 ? null : shown.length === 0 ? (
-              <EmptyState compact title={t('platform.common.noMatch', { query })} action={<Button onClick={() => setQuery('')}>{t('platform.common.clearSearch')}</Button>} />
+            {items === null ? (
+              <SkeletonRows rows={3} avatar label={t('platform.apps.loading')} />
+            ) : empty ? (
+              <EmptyState compact icon={<AppWindow />} title={t('platform.apps.count', { count: 0 })} description={t('platform.library.emptyAll')} />
             ) : (
-              <div className="pl-grid" role="list" aria-label={t('platform.apps.title')}>
-                {shown.map((app) => (
-                  <div role="listitem" key={app.id}>
-                    <button type="button" className="pl-tile" onClick={() => setSelected(app.id)} onContextMenu={menu(app)} aria-label={t('platform.apps.tileLabel', { name: app.name })}>
-                      <AppGlyph id={app.id} name={app.name} />
-                      <span className="pl-tile__text">
-                        <span className="pl-tile__name">
-                          <span>{app.name}</span>
-                          {!app.currentVersionId && <Badge tone="warning">{t('platform.apps.label.draft')}</Badge>}
-                        </span>
-                        <span className="pl-tile__desc">{app.description || t('platform.apps.madeBy', { companion: companionLabel(app.createdBy, companions.items) })}</span>
-                      </span>
-                      <SidebarMark show={showOf({ ref: builtAppRef(app.id), defaultShow: 'hidden' }, pins)} />
-                      <ChevronRight className="pl-tile__chev" aria-hidden />
-                    </button>
+              <>
+                {tools && (
+                  <div className="al-tools">
+                    <SearchBox value={query} onChange={setQuery} placeholder={t('platform.apps.search')} />
+                    {counts.length > 1 && (
+                      <SegmentedControl<LauncherFilter>
+                        size="sm"
+                        label={t('platform.library.filter.label')}
+                        value={activeFilter}
+                        onChange={setFilter}
+                        options={[{ value: 'all', label: t(FILTER_LABEL.all) }, ...counts.map((c) => ({ value: c.kind, label: t(FILTER_LABEL[c.kind]) }))]}
+                      />
+                    )}
                   </div>
-                ))}
-              </div>
+                )}
+                {all.length > 0 && shown.length === 0 ? (
+                  <EmptyState
+                    compact
+                    title={t('platform.common.noMatch', { query: searching })}
+                    action={
+                      <Button
+                        onClick={() => {
+                          setQuery('')
+                          setFilter('all')
+                        }}
+                      >
+                        {t('platform.common.clearSearch')}
+                      </Button>
+                    }
+                  />
+                ) : (
+                  <ul className="al-grid" aria-label={t('platform.apps.title')}>
+                    {shown.map((item) => {
+                      const ref = parseAppRef(item.ref)
+                      const draft = ref?.kind === 'built' && !builtOf(ref.id)?.currentVersionId
+                      return (
+                        <LauncherTile
+                          key={item.ref}
+                          item={item}
+                          draft={draft}
+                          renaming={renaming === item.ref}
+                          onLaunch={() => launch(item)}
+                          menu={() => menuOf(item)}
+                          onRenamed={() => setRenaming(null)}
+                        />
+                      )
+                    })}
+                  </ul>
+                )}
+                {showSuggestions && <SuggestedSites suggested={suggested} />}
+              </>
             )}
           </div>
         </>
@@ -188,6 +284,49 @@ export default function AppsSection({ itemId = null }: AppsSectionProps): ReactE
         }}
       />
     </section>
+  )
+}
+
+/** One app in the launcher: its icon and name (a draft says so). A click opens it; ⋯ or a right-click opens its menu. */
+function LauncherTile({ item, draft, renaming, onLaunch, menu, onRenamed }: { item: AppItem; draft: boolean; renaming: boolean; onLaunch(): void; menu(): { items: MenuItemSpec[]; run(id: string | null): void }; onRenamed(): void }): ReactElement {
+  const kind = launcherKind(item)
+  const ref = parseAppRef(item.ref)
+  const icon = (
+    <span className={cx('al-icon', `al-icon--${kind}`)} aria-hidden="true">
+      {ref?.kind === 'built' ? <AppGlyph id={ref.id} name={item.name} size="lg" /> : kind === 'web' ? <WebAppIcon name={item.name} icon={item.icon} /> : <AppLogo item={item} size={30} />}
+    </span>
+  )
+  if (renaming && ref?.kind === 'web') {
+    return (
+      <li className="al-item">
+        <span className="al-tile al-tile--editing">
+          {icon}
+          <InlineRename
+            value={item.name}
+            label={t('platform.webApps.rename')}
+            editing
+            activation="none"
+            maxLength={60}
+            onEditingChange={(on) => !on && onRenamed()}
+            onCommit={(name) => call('webApps', 'rename', ref.id, name).then(onRenamed)}
+          />
+        </span>
+      </li>
+    )
+  }
+  const openMenu = (anchor: Parameters<typeof showMenu>[1] | { clientX: number; clientY: number; currentTarget: EventTarget | null; preventDefault(): void }): void => {
+    const { items, run } = menu()
+    void ('clientX' in anchor ? showContextMenu(anchor, items) : showMenu(items, anchor)).then(run)
+  }
+  return (
+    <li className="al-item" data-kind={kind}>
+      <button type="button" className="al-tile" onClick={onLaunch} onContextMenu={(e) => openMenu(e)} title={item.source} aria-label={t('platform.library.openLabel', { name: item.name })}>
+        {icon}
+        <span className="al-name">{item.name}</span>
+        {draft && <span className="al-note">{t('platform.apps.label.draft')}</span>}
+      </button>
+      <IconButton className="al-more" size="sm" label={t('platform.library.more', { name: item.name })} icon={<MoreHorizontal />} aria-haspopup="menu" onClick={(e) => openMenu(e.currentTarget)} />
+    </li>
   )
 }
 

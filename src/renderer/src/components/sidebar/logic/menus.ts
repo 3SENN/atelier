@@ -158,8 +158,8 @@ export function tabMenu({ tab, tabs, split, closedCount, bookmarked, splitCandid
             },
           ]
         : [{ id: 'bookmark', label: t('tabs.sidebarMenus.bookmarkPage'), enabled: web }]),
-    // WA-01: a site you use a lot, kept as an app (Workspace › Apps).
-    { id: 'save-app', label: t('platform.webApps.saveTab'), enabled: web },
+    // WA-01, WA-02: a site you use a lot, kept as an app in its own window (Workspace › Apps).
+    { id: 'save-app', label: t('platform.webApps.openAsApp'), enabled: web },
     sep(3),
     { id: 'close', label: t('tabs.sidebarMenus.closeTab'), accelerator: 'CmdOrCtrl+W' },
     { id: 'close-others', label: unpinnedOthers > 1 ? t('tabs.sidebarMenus.closeOtherTabs', { unpinnedOthers }) : t('tabs.sidebarMenus.closeOtherTabs2'), enabled: unpinnedOthers > 0 },

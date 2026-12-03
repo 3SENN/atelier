@@ -41,6 +41,8 @@ import { registerPageMenuSection } from './pageMenu'
 import { gestures } from './popupBlocker'
 import { consultPopupPolicies } from './popupPolicy'
 import { createPopupWindow, popups, type PopupDeps } from './popups'
+import { profileOfWindowId } from './profiles/windowProfiles'
+import { browserWindowFor } from './webApps'
 import { KeepAwake } from './powerSave'
 import { SESSION_FILE, SessionWriter, keepingLastWindows, readSessionFile, sessionRestore } from './sessionRestore'
 import { setServiceRouter } from './services'
@@ -365,8 +367,8 @@ export function startCore(deps: CoreDeps): CoreHandle {
           void toasts.show(win, { kind: 'info', text: mainT('core.agent.takeOverFirst', { name: deps.agentName(tab) }), tabId: id }).catch(() => undefined)
           return
         }
-        // A chat window's last tab is the window itself.
-        if (win.kind === 'chat' && win.tabs.all().length === 1) return win.window.close()
+        // A chat window's last tab is the window itself; an app window's one page is the app (WA-02).
+        if ((win.kind === 'chat' || win.kind === 'app') && win.tabs.all().length === 1) return win.window.close()
         // The last tab leaves a fresh new tab (keepOne); focus returns to the most recent tab.
         win.tabs.close(id)
         return
@@ -555,26 +557,34 @@ export function startCore(deps: CoreDeps): CoreHandle {
       }
       return { action: 'allow', overrideBrowserWindowOptions: POPUP_OPTIONS, createWindow: (options) => createPopupWindow(options, contents, popupDeps) }
     }
+    // WA-02: an app window keeps its one page; what it opens as a tab opens in the browser (a new window when none is open).
+    const home = win.kind === 'app' ? browserWindowFor(win, windows.byRecent()) : win
+    if (!home) {
+      if (web) windows.open('normal', { url, profileId: profileOfWindowId(win.id) })
+      return { action: 'deny' }
+    }
+    // The browser comes forward with the tab it gets.
+    if (home !== win && web && activate) home.window.focus()
     // A page's own window.open without popup features (and its target=_blank links) opens a tab
     // around the page Chromium made, as Chrome does: window.opener, the returned window and a
     // form's POST body survive (sign-in compatibility). Links keep their implicit noopener.
     // Tabs an agent opens from its out-of-sight tab open out of sight too.
     if (web && tab && !tab.sandbox && (disposition === 'foreground-tab' || disposition === 'background-tab')) {
-      const placement = { activate: activate && !agentOutOfSight(win, tab), afterId: tab.id }
+      const placement = { activate: activate && !agentOutOfSight(win, tab), afterId: home === win ? tab.id : undefined }
       return {
         action: 'allow',
         // Created as a tab's page is: the page preload, isolation and Atelier's dialogs.
-        overrideBrowserWindowOptions: { webPreferences: win.tabs.pageWebPreferences() },
+        overrideBrowserWindowOptions: { webPreferences: home.tabs.pageWebPreferences() },
         // A tab stays when the tab that opened it closes.
         outlivesOpener: true,
         createWindow: (options) => {
           const guest = (options as { webContents?: WebContents }).webContents
-          if (!guest) return win.tabs.create('about:blank', placement).view.webContents
-          return win.tabs.create(url, { ...placement, guest: { webContents: guest, webPreferences: options.webPreferences } }).view.webContents
+          if (!guest) return home.tabs.create('about:blank', placement).view.webContents
+          return home.tabs.create(url, { ...placement, guest: { webContents: guest, webPreferences: options.webPreferences } }).view.webContents
         },
       }
     }
-    if (web) win.tabs.create(url, { activate: activate && !(tab && agentOutOfSight(win, tab)), afterId: tab?.id })
+    if (web) home.tabs.create(url, { activate: activate && !(tab && agentOutOfSight(win, tab)), afterId: home === win ? tab?.id : undefined })
     return { action: 'deny' }
   }
 

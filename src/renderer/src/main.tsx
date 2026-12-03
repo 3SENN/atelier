@@ -16,6 +16,7 @@ import './connectors/register'
 import { OverlayApp } from './overlay/OverlayApp'
 import { PopupStrip } from './popup-strip/PopupStrip'
 import { GhostApp } from './ghost/GhostApp'
+import { WebAppWindow } from './webapp/WebAppWindow'
 
 // Theme and accent go on <html> before React renders, so neither the default
 // mode nor the default accent flashes; main sends every later change.
@@ -39,6 +40,8 @@ function Root(): ReactElement | null {
   if (role === 'popup-strip') return <PopupStrip />
   // Drag ghosts draw their own content; nothing of the chrome belongs there.
   if (role === 'ghost') return <GhostApp />
+  // WA-02: a website saved as an app draws only its app bar.
+  if (window.atelier.initial?.window?.kind === 'app') return <WebAppWindow />
   return <App />
 }
 

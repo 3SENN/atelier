@@ -17,7 +17,6 @@ import { folderList } from '@shared/bookmarks'
 import { ADD_TO_GROUP, BOOKMARK_IN, SPLIT_PAGE, SPLIT_WITH, groupMenu, splitRowMenu, tabMenu, type TabMenuContext } from './logic/menus'
 import { openTabsSurface } from '../../overlay/surfaces/tabs/open'
 import { copyText } from './util'
-import { goWorkspace } from '../../workspace/open'
 import { SPACE_MOVE_PREFIX, handleSpaceMenu, spaceSubmenu } from '../../workspace/spaceActions'
 
 // The tab context menu, shared by sidebar rows, pinned tiles and the strip;
@@ -207,10 +206,8 @@ export async function runTabMenu(id: string, options: TabMenuOptions, targets: r
       void call('bookmarks', 'toggle', tab.url, tab.title)
       break
     case 'save-app':
-      void call('webApps', 'saveTab', tab.id).then(
-        (app) => toast.show({ message: t('platform.webApps.saved', { name: app.name }), tone: 'success', action: { label: t('platform.webApps.showApps'), onAction: () => goWorkspace('apps') } }),
-        fail(t('platform.webApps.saveTab')),
-      )
+      // WA-02: the page moves into the app's own window, as it is.
+      void Promise.resolve(call('webApps', 'openTabAsApp', tab.id)).catch(fail(t('platform.webApps.openAsApp')))
       break
     case 'bookmark-many': {
       const marked = new Set(options.bookmarks.map((b) => b.url))

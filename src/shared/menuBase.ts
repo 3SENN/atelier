@@ -210,6 +210,7 @@ export function baseNativeMenus(state: MenuState, data: MenuData): Record<MenuTa
     cmd('save-page', t('menus.file.savePage')),
     cmd('save-as-pdf', t('menus.file.savePdf')),
     ...(mac ? [cmd('share', t('menus.file.share'))] : []),
+    cmd('open-as-app', t('menus.file.openAsApp')),
     sep('file-4'),
     cmd('print', t('menus.file.print')),
     ...(mac
@@ -576,6 +577,7 @@ export function mainMenuItems(state: MenuState, data: MenuData, owners?: Map<str
           cmd('save-as-pdf', t('menus.main.savePdf'), { enabled: data.active?.web ?? false }),
           cmd('save-page', t('menus.main.savePage'), { enabled: data.active?.web ?? false }),
           ...(mac ? [cmd('share', t('menus.main.share'), { enabled: data.active?.web ?? false })] : []),
+          cmd('open-as-app', t('menus.main.openAsApp'), { enabled: data.active?.web ?? false }),
         ],
       },
       {

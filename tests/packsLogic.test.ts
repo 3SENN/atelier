@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { describePackPermissions, emptyCounts, NO_PACK_PERMISSIONS, type PackSummary } from '@shared/packs'
-import { cardOpens, cardStatus, countParts, filterPacks, formatBytes, isAdded, kindCounts, needsConfirm, packBadges, packKind, sortPacks, sourceKey } from '../src/renderer/src/packs/logic'
+import { cardOpens, cardStatus, countParts, filterPacks, formatBytes, isAdded, kindCounts, needsConfirm, packBadges, packKind, packsWithUpdates, rowStatus, showKindFilter, sortPacks, sourceKey } from '../src/renderer/src/packs/logic'
 
 const summary = (over: Partial<PackSummary> = {}): PackSummary => ({
   id: 'p',
@@ -113,6 +113,23 @@ describe('the Packs page helpers', () => {
     expect(cardStatus(summary({ enabled: false, problems: ['x'] }))?.key).toBe('packs.tile.attention')
     expect(cardStatus(summary({ enabled: false, update: { version: '2.0.0', url: 'https://x', added: [] } }))?.key).toBe('packs.tile.update')
     expect(cardStatus(summary({ waiting: ['Mail'] }))?.key).toBe('packs.badge.waiting')
+  })
+
+  it('says what’s wrong on a row before what it does, and leaves updates to their own section', () => {
+    const update = { version: '2.0.0', url: 'https://x', added: [] }
+    expect(rowStatus(summary())).toBeNull()
+    expect(rowStatus(summary({ update }))).toBeNull()
+    expect(rowStatus(summary({ enabled: false, update }))).toEqual({ key: 'packs.badge.off', tone: 'neutral' })
+    expect(rowStatus(summary({ enabled: false, problems: ['x'] }))?.tone).toBe('danger')
+    expect(rowStatus(summary({ waiting: ['Mail'], withdrawn: { index: 'i', reason: null } }))?.key).toBe('packs.badge.waiting')
+    expect(rowStatus(summary({ withdrawn: { index: 'i', reason: null } }))?.key).toBe('packs.badge.withdrawn')
+    expect(packsWithUpdates([summary({ id: 'a' }), summary({ id: 'b', update })]).map((p) => p.id)).toEqual(['b'])
+  })
+
+  it('shows the type filter only once there are many packs of more than one type', () => {
+    expect(showKindFilter(3, 3)).toBe(false)
+    expect(showKindFilter(7, 1)).toBe(false)
+    expect(showKindFilter(7, 2)).toBe(true)
   })
 
   it('opens a pack’s one world or one app from its card, and nothing when it has several', () => {

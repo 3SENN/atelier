@@ -63,6 +63,8 @@ export interface WindowCreateOptions {
   saved?: SavedWindow
   /** The profile the window opens in (the default profile when omitted). */
   profileId?: string
+  /** A tab released from another window of the same session, shown here instead of a new first tab (WA-02: a page opened as an app). */
+  adopt?: Tab
 }
 
 export interface CreatedWindow {
@@ -188,6 +190,8 @@ export function createWindowContext(deps: WindowFactoryDeps, opts: WindowCreateO
   window.once('ready-to-show', () => window.show())
 
   const parts = deps.addWindow(win)
+  // The page lives on; its view joins this window now, before the chrome loads.
+  if (opts.adopt) tabs.adopt(opts.adopt)
   const services = mergeServices(deps.appServices(), windowParts(win, chromeWindow, theme), parts)
   const initialState = (): InitialState => ({ theme: theme.state(), settings: settings.viewFor(profileId), window: chromeWindow.state(), tabs: tabs.snapshot() })
 
@@ -195,7 +199,7 @@ export function createWindowContext(deps: WindowFactoryDeps, opts: WindowCreateO
   void loaded.then(() => {
     if (window.isDestroyed()) return
     if (opts.saved) restoreSaved(tabs, opts.saved, window.id)
-    else tabs.create(opts.url ?? 'about:blank')
+    else if (!opts.adopt) tabs.create(opts.url ?? 'about:blank')
     if (opts.saved?.displayMode === 'maximized') window.maximize()
     else if (opts.saved?.displayMode === 'fullscreen') window.setFullScreen(true)
   })

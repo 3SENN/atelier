@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { WEB_APP_LIMITS, type WebAppsServices } from '@shared/webApps'
 import type { SchemaMap } from './schemas/types'
 
-// WA-01: the webApps service's argument schemas.
+// WA-01, WA-02: the webApps service's argument schemas.
 
 const id = z.string().min(1).max(64)
 
@@ -18,7 +18,11 @@ export const WEB_APPS_SCHEMAS: SchemaMap<WebAppsServices> = {
     saveUrl: z.tuple([z.string().url().max(WEB_APP_LIMITS.url).refine((u) => /^https?:/i.test(u), 'Only websites'), z.string().trim().min(1).max(WEB_APP_LIMITS.name)]),
     rename: z.tuple([id, z.string().trim().min(1).max(WEB_APP_LIMITS.name)]),
     remove: z.tuple([id]),
+    setOpens: z.tuple([id, z.enum(['window', 'tab'])]),
     open: z.tuple([id]),
+    openTabAsApp: z.tuple([z.string().min(1).max(64)]),
+    openInBrowser: z.tuple([]),
+    current: z.tuple([]),
     suggestions: z.tuple([]),
   },
 }

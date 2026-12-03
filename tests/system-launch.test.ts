@@ -28,6 +28,11 @@ describe('parseLaunchArgs', () => {
     expect(parseLaunchArgs(['atelier', '--background'], posix)).toEqual({ urls: [], companionFiles: [], background: true })
   })
 
+  it('takes the app a pinned app window relaunches (WA-02), once, and refuses anything that isn’t an app id', () => {
+    const out = parseLaunchArgs(['Atelier.exe', '--atelier-web-app=3f2a9c1e-77b0-4c55-9d1a-0c6f1b2e4d10', '--atelier-web-app=3f2a9c1e-77b0-4c55-9d1a-0c6f1b2e4d10', '--atelier-web-app=../../x', '--atelier-web-app='], windows)
+    expect(out).toEqual({ urls: [], companionFiles: [], background: false, webApps: ['3f2a9c1e-77b0-4c55-9d1a-0c6f1b2e4d10'] })
+  })
+
   it('opens web files as file URLs and sends .ateliercompanion files to the import review', () => {
     const out = parseLaunchArgs(['atelier', 'page.html', '/tmp/Pip.ATELIERCOMPANION', 'notes.txt', 'Downloads/pic.svg'], posix)
     expect(out.urls).toEqual(['file:///home/me/page.html', 'file:///home/me/Downloads/pic.svg'])
@@ -73,6 +78,10 @@ describe('where opened links go', () => {
     expect(linkWindow(priv, [priv, normal, other])).toBe(normal)
     expect(linkWindow(chat, [chat, other])).toBe(other)
     expect(linkWindow(null, [priv, other])).toBe(other)
+  })
+
+  it('never uses an app’s own window (WA-02)', () => {
+    expect(linkWindow({ id: 5, kind: 'app' }, [{ id: 5, kind: 'app' }, other])).toBe(other)
   })
 
   it('has none when only private or chat windows are open', () => {

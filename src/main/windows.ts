@@ -63,7 +63,8 @@ export interface WindowExtras {
 }
 
 /** ProfileId is the profile the window opens in (SH-61). */
-export type WindowFactory = (opts: { kind: Exclude<WindowKind, 'popup'>; url?: string; bounds?: Bounds; saved?: SavedWindow; profileId: string }) => { win: WindowContext } & WindowExtras
+/** `adopt`: a tab released from another window that becomes the new window's first tab (WA-02). */
+export type WindowFactory = (opts: { kind: Exclude<WindowKind, 'popup'>; url?: string; bounds?: Bounds; saved?: SavedWindow; profileId: string; adopt?: Tab }) => { win: WindowContext } & WindowExtras
 
 /** Offsets a window's bounds by 24 px, kept on the display it is on. */
 export function offsetBounds(from: Bounds, area: Bounds, offset = WINDOW_OFFSET_PX): Bounds {
@@ -110,7 +111,7 @@ export class WindowManager {
     win.tabs.on('created', remember)
     // Closed tabs go on the reopen stack with their history (private windows add nothing).
     win.tabs.on('closed', (tab: Tab, info?: { moved?: boolean }) => {
-      if (info?.moved || win.kind === 'private' || this.#closingWindows.has(win.id)) return
+      if (info?.moved || win.kind === 'private' || win.kind === 'app' || this.#closingWindows.has(win.id)) return
       const record = closedTabRecord(win, tab, positions.get(tab.id) ?? 0)
       if (record && this.#keeps(record.kind === 'chat' ? chatUrl(record.chatId) : record.kind === 'tab' ? record.url : '')) this.closed.push(record)
     })
@@ -121,7 +122,8 @@ export class WindowManager {
         return
       }
       this.#closingWindows.add(win.id)
-      if (this.#quitting || win.kind === 'private' || win.window.isDestroyed()) return
+      // WA-02: an app window that closes is the app closing, not a window to reopen.
+      if (this.#quitting || win.kind === 'private' || win.kind === 'app' || win.window.isDestroyed()) return
       const saved = this.serializeWindow(win)
       if (win.kind === 'chat') {
         const chatId = chatIdOfWindow(win)
@@ -198,6 +200,12 @@ export class WindowManager {
     return [...this.#windows.values()]
   }
 
+  /** Every window, the most recently used first (WA-02: the browser window an app window's links go to). */
+  byRecent(): WindowContext[] {
+    const recent = this.#order.map((id) => this.#windows.get(id)).filter((w): w is WindowContext => w !== undefined)
+    return [...recent, ...this.all().filter((w) => !recent.includes(w))]
+  }
+
   extras(id: number): WindowExtras | undefined {
     return this.#extras.get(id)
   }
@@ -253,7 +261,7 @@ export class WindowManager {
    * its id. It opens in the given profile, or the focused window's
    * (⌘N keeps the profile you're in, SH-61).
    */
-  open(kind: Exclude<WindowKind, 'popup' | 'chat'>, options: { url?: string; saved?: SavedWindow; bounds?: Bounds; profileId?: string } = {}): number {
+  open(kind: Exclude<WindowKind, 'popup' | 'chat'>, options: { url?: string; saved?: SavedWindow; bounds?: Bounds; profileId?: string; adopt?: Tab } = {}): number {
     return this.#create({ kind, ...options })
   }
 
@@ -269,7 +277,7 @@ export class WindowManager {
     return id
   }
 
-  #create(opts: { kind: Exclude<WindowKind, 'popup'>; url?: string; saved?: SavedWindow; bounds?: Bounds; profileId?: string }): number {
+  #create(opts: { kind: Exclude<WindowKind, 'popup'>; url?: string; saved?: SavedWindow; bounds?: Bounds; profileId?: string; adopt?: Tab }): number {
     if (!this.#factory) throw new Error(NOT_AVAILABLE)
     const bounds = opts.bounds ?? opts.saved?.bounds ?? this.#nextBounds()
     const profileId = opts.profileId ?? opts.saved?.profileId ?? profileOfWindowId(this.focused()?.id)

@@ -105,6 +105,14 @@
           visibility: visible;
         }
       }
+      /* WA-02: an app's own window has no sidebar, only its page. */
+      html[data-window-kind='app'] .boot-shell {
+        grid-template-columns: 1fr;
+        padding-top: 40px;
+      }
+      html[data-window-kind='app'] .boot-shell__side {
+        display: none;
+      }
       /* The overlay tiers, popup strips and drag ghosts load this page too; they draw nothing until React runs. */
       html[data-ui-role^='overlay'] .boot-shell,
       html[data-ui-role='ghost'] .boot-shell {

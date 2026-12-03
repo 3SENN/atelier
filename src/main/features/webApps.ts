@@ -3,38 +3,129 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { session as electronSession } from 'electron'
+import { app as electronApp, session as electronSession } from 'electron'
 import { OMNIBOX_GROUPS, type OmniboxRow } from '@shared/omnibox'
-import { suggestWebApps, type WebAppsServices } from '@shared/webApps'
+import { APP_USER_MODEL_ID } from '@shared/system'
+import { suggestWebApps, webAppLaunchArg, webAppOfLaunchArg, type WebApp, type WebAppsServices } from '@shared/webApps'
 import { mainT } from '../i18n/mainT'
+import { log } from '../log'
 import { omnibox } from '../omnibox'
-import { WebAppStore, findAppTab, iconData, openWebApp, setWebAppOpener, siteAsApp } from '../webApps'
+import { profileOfWindowId } from '../profiles/windowProfiles'
+import type { Tab } from '../tabs'
+import { WebAppStore, appWindowIcon, browserWindowFor, findAppTab, iconData, openWebApp, removeAppWindowIcon, setWebAppOpener, siteAsApp } from '../webApps'
 import type { AppContext, Feature, WindowContext } from './types'
 
-// Websites saved as apps (WA-01): the webApps service, the command bar's
-// app rows, and opening an app back in its own tab. Workspace › Apps lists
-// them; a tab's menu saves one.
+// Websites saved as apps (WA-01, WA-02): the webApps service, the command
+// bar's app rows, and opening an app. An app opens in a window of its own
+// (kind 'app': one page, its icon and name on the window and its own
+// taskbar button); anything else that window would open as a tab goes to the
+// browser. An app set to open in a tab goes back to its tab, else opens one.
+// Workspace › Apps lists them; a tab's menu opens a site as an app.
 
 /** Search engines aren't apps you'd save, however often they're visited. */
 const NOT_APPS = ['www.google.com', 'google.com', 'www.bing.com', 'bing.com', 'duckduckgo.com', 'search.brave.com', 'www.ecosia.org', 'search.yahoo.com', 'kagi.com']
 
 export function createWebAppsFeature(): Feature {
   let store: WebAppStore | null = null
-  /** The tab each app last opened or went back to. */
+  let appCtx: AppContext | null = null
+  /** The tab each app last opened or went back to (apps that open in a tab). */
   const lastTab = new Map<string, string>()
+  /** WA-02: the app each app window shows, by window id. */
+  const appOfWindow = new Map<number, string>()
   let offs: Array<() => void> = []
 
   const need = (): WebAppStore => {
     if (!store) throw new Error(mainT('platform.webApps.error.notReady'))
     return store
   }
+  const live = (w: WindowContext | null | undefined): w is WindowContext => Boolean(w && !w.window.isDestroyed())
 
-  /** Opens an app from `asking`: back to its tab (in any window), else a new tab there. */
+
+  const windowOfApp = (ctx: AppContext, id: string): WindowContext | null => ctx.windows.all().find((w) => live(w) && w.kind === 'app' && appOfWindow.get(w.id) === id) ?? null
+
+  /** WA-02: a tab leaves an app window for the browser: the window browserWindowFor picks, else a new one. */
+  const moveToBrowser = (ctx: AppContext, from: WindowContext, tabId: string): void => {
+    const into = browserWindowFor(from, ctx.windows.byRecent().filter(live))
+    const tab = from.tabs.release(tabId)
+    if (into) {
+      into.tabs.adopt(tab)
+      if (into.window.isMinimized()) into.window.restore()
+      into.window.focus()
+      return
+    }
+    try {
+      ctx.windows.open('normal', { adopt: tab, profileId: profileOfWindowId(from.id) })
+    } catch (err) {
+      // No new window: the page stays where it was rather than being lost.
+      from.tabs.adopt(tab)
+      throw err
+    }
+  }
+
+  /** The app's icon on its window, and on Windows its own taskbar button (pinned, it opens the app again). */
+  const dress = (ctx: AppContext, win: WindowContext, app: WebApp): void => {
+    const { image, icoPath } = appWindowIcon(ctx.dataDir, app)
+    if (image) win.window.setIcon(image)
+    if (process.platform !== 'win32') return
+    try {
+      win.window.setAppDetails({
+        appId: `${APP_USER_MODEL_ID}.app.${app.id}`,
+        ...(icoPath ? { appIconPath: icoPath, appIconIndex: 0 } : {}),
+        // Only a packaged Atelier can be started again by its path alone.
+        ...(electronApp.isPackaged ? { relaunchCommand: `"${process.execPath}" ${webAppLaunchArg(app.id)}`, relaunchDisplayName: app.name } : {}),
+      })
+    } catch (err) {
+      log.warn('web-apps', 'An app window couldn’t get its own taskbar button', { error: err instanceof Error ? err.message : String(err) })
+    }
+  }
+
+  /**
+   * WA-02: the app in its own window: the open one comes forward, else a new
+   * one opens where it last was, at its start page, or (`from`) with a tab's
+   * page moved in as it is.
+   */
+  const openWindow = (ctx: AppContext, app: WebApp, from?: { win: WindowContext; tab: Tab }): void => {
+    // Closed windows leave their entry (ids aren't reused); it goes here, without one more listener on every window.
+    for (const id of [...appOfWindow.keys()]) if (!live(ctx.windows.get(id))) appOfWindow.delete(id)
+    const open = windowOfApp(ctx, app.id)
+    if (open) {
+      if (open.window.isMinimized()) open.window.restore()
+      open.window.focus()
+      return
+    }
+    const bounds = app.bounds ?? undefined
+    let id: number
+    if (from) {
+      const adopt = from.win.tabs.release(from.tab.id)
+      try {
+        id = ctx.windows.open('app', { adopt, profileId: profileOfWindowId(from.win.id), ...(bounds ? { bounds } : {}) })
+      } catch (err) {
+        // No app window: the page stays in its tab rather than being lost.
+        from.win.tabs.adopt(adopt)
+        throw err
+      }
+    } else id = ctx.windows.open('app', { url: app.url, ...(bounds ? { bounds } : {}) })
+    const win = ctx.windows.get(id)
+    if (!win) return
+    appOfWindow.set(id, app.id)
+    dress(ctx, win, app)
+    // It opens where it was, at the size it was.
+    win.window.on('close', () => {
+      if (!win.window.isDestroyed() && !win.window.isFullScreen() && !win.window.isMaximized()) store?.setBounds(app.id, win.window.getNormalBounds())
+    })
+  }
+
+  /** Opens an app from `asking`: its own window, or (set to open in a tab) back to its tab in any window, else a new tab there. */
   const open = (ctx: AppContext, asking: WindowContext | null, id: string): void => {
     const s = need()
     const app = s.get(id)
     if (!app) throw new Error(mainT('platform.webApps.error.gone'))
-    const usable = (w: WindowContext | null | undefined): w is WindowContext => Boolean(w && !w.window.isDestroyed() && (w.kind === 'normal' || w.kind === 'private'))
+    if (app.opens === 'window') {
+      openWindow(ctx, app)
+      s.touch(id)
+      return
+    }
+    const usable = (w: WindowContext | null | undefined): w is WindowContext => Boolean(live(w) && (w.kind === 'normal' || w.kind === 'private'))
     const here = usable(asking) ? asking : (ctx.windows.all().find((w) => usable(w) && w.kind === 'normal') ?? null)
     // An app's tab is looked for in normal windows: a private window's tabs aren't yours to reuse.
     const wins = [here, ...ctx.windows.all().filter((w) => w !== here)].filter((w): w is WindowContext => usable(w) && w.kind === 'normal')
@@ -50,9 +141,67 @@ export function createWebAppsFeature(): Feature {
     s.touch(id)
   }
 
+  /** A tab and its window, by tab id. */
+  const findTab = (ctx: AppContext, tabId: string): { win: WindowContext; tab: Tab } => {
+    for (const win of ctx.windows.all()) {
+      const tab = win.tabs.find(tabId)
+      if (tab) return { win, tab }
+    }
+    throw new Error(mainT('platform.webApps.error.tabGone'))
+  }
+
+  /** Saves the site a tab shows as an app, or finds the one saved for it. */
+  const saveTab = async (win: WindowContext, tab: Tab): Promise<WebApp> => {
+    const wc = tab.view.webContents
+    if (wc.isDestroyed() || !/^https?:/i.test(wc.getURL())) throw new Error(mainT('platform.webApps.error.notWeb'))
+    return need().byUrl(wc.getURL()) ?? need().add(await siteAsApp(wc, tab.favicon))
+  }
+
+  /** WA-02: an app window holds its one page. Any other tab it gets (a link, ⌘T, a reopened tab) goes to the browser, and the window closes with its page. */
+  const keepOnePage = (win: WindowContext): void => {
+    win.tabs.on('created', (tab: Tab, info?: { moved?: boolean }) => {
+      if (info?.moved || win.tabs.all().length <= 1) return
+      setImmediate(() => {
+        if (appCtx && live(win) && win.tabs.find(tab.id) && win.tabs.all().length > 1) moveToBrowser(appCtx, win, tab.id)
+      })
+    })
+    win.tabs.on('closed', () => {
+      if (win.tabs.all().length > 0) return
+      setImmediate(() => {
+        if (live(win)) win.window.close()
+      })
+    })
+  }
+
+  /** Windows: a pinned app's taskbar button started Atelier; its window opens once windows can. */
+  const openFromLaunch = (ctx: AppContext): void => {
+    if (!electronApp.isPackaged) return
+    const id = process.argv.map(webAppOfLaunchArg).find((a): a is string => a !== null)
+    if (!id) return
+    let done = false
+    const tryOpen = (): void => {
+      if (done || !ctx.windows.all().some((w) => live(w) && w.kind === 'normal')) return
+      // Opening a window is itself a change: this must not run again meanwhile.
+      done = true
+      try {
+        open(ctx, null, id)
+        off()
+      } catch (err) {
+        // The app is gone, or the windows can't open yet (the next change tries again).
+        if (store && !store.get(id)) {
+          off()
+          log.warn('web-apps', 'Atelier was opened for an app that is gone', { error: err instanceof Error ? err.message : String(err) })
+        } else done = false
+      }
+    }
+    const off = ctx.windows.onChange(tryOpen)
+    offs.push(off)
+  }
+
   return {
     name: 'web-apps',
     app(ctx) {
+      appCtx = ctx
       store = new WebAppStore(ctx.dataDir, (items) => ctx.broadcast({ type: 'web-apps', items }))
       setWebAppOpener((win, id) => open(ctx, win, id))
       offs = [
@@ -74,20 +223,15 @@ export function createWebAppsFeature(): Feature {
         }),
         () => setWebAppOpener(null),
       ]
+      openFromLaunch(ctx)
       const services: WebAppsServices['webApps'] = {
         list: () => need().list(),
         async saveTab(tabId) {
-          for (const win of ctx.windows.all()) {
-            const tab = win.tabs.find(tabId)
-            if (!tab) continue
-            const wc = tab.view.webContents
-            if (wc.isDestroyed() || !/^https?:/i.test(wc.getURL())) throw new Error(mainT('platform.webApps.error.notWeb'))
-            const app = need().byUrl(wc.getURL()) ?? need().add(await siteAsApp(wc, tab.favicon))
-            // The tab it was saved from is its tab: opening it goes back there, not to another page on the site.
-            lastTab.set(app.id, tabId)
-            return app
-          }
-          throw new Error(mainT('platform.webApps.error.tabGone'))
+          const { win, tab } = findTab(ctx, tabId)
+          const app = await saveTab(win, tab)
+          // The tab it was saved from is its tab: opening it goes back there, not to another page on the site.
+          lastTab.set(app.id, tabId)
+          return app
         },
         async saveUrl(url, name) {
           const known = need().byUrl(url)
@@ -96,22 +240,75 @@ export function createWebAppsFeature(): Feature {
           const icon = await iconData(electronSession.defaultSession, `${origin}/favicon.ico`)
           return need().add({ name, url, icon })
         },
-        rename: (id, name) => need().rename(id, name),
+        rename: (id, name) => {
+          const app = need().rename(id, name)
+          const win = windowOfApp(ctx, id)
+          if (win) dress(ctx, win, app)
+          return app
+        },
         remove: (id) => {
           need().remove(id)
           lastTab.delete(id)
+          removeAppWindowIcon(ctx.dataDir, id)
         },
+        setOpens: (id, opens) => need().setOpens(id, opens),
         open: (id) => open(ctx, ctx.windows.focused(), id),
+        async openTabAsApp(tabId) {
+          const { win, tab } = findTab(ctx, tabId)
+          let app = await saveTab(win, tab)
+          app = need().setOpens(app.id, 'window')
+          if (win.kind === 'app') return app
+          // A private page stays private, and an agent's page stays with its agent: the app opens at its start page instead.
+          const movable = win.kind === 'normal' && !tab.agentControlled && live(win) && win.tabs.find(tab.id) !== undefined
+          openWindow(ctx, app, movable ? { win, tab } : undefined)
+          need().touch(app.id)
+          return app
+        },
+        openInBrowser: () => {
+          throw new Error(mainT('platform.webApps.error.noWindow'))
+        },
+        current: () => null,
         suggestions: () => suggestWebApps(ctx.workspaceStores?.history.search('', 5000) ?? [], need().list(), Date.now(), NOT_APPS),
+      }
+      // The menus' Open as app: the front page's site, in its own window.
+      if (typeof ctx.commands?.register === 'function') {
+        const webPage = (win: WindowContext | null): Tab | null => {
+          const tab = win && (win.kind === 'normal' || win.kind === 'private') ? win.tabs.active() : null
+          return tab && !tab.view.webContents.isDestroyed() && /^https?:/i.test(tab.view.webContents.getURL()) ? tab : null
+        }
+        offs.push(
+          ctx.commands.register(
+            'open-as-app',
+            async (win) => {
+              const tab = webPage(win)
+              if (tab) await services.openTabAsApp(tab.id)
+            },
+            { enabled: (win) => webPage(win) !== null },
+          ),
+        )
       }
       return { webApps: services }
     },
-    // The asking window opens the app (or goes back to its tab).
-    window: (win) => ({ webApps: { open: (id: string) => void openWebApp(win, id) } }),
+    // The asking window opens the app; an app window also knows its app and hands its page to the browser.
+    window: (win) => {
+      if (win.kind === 'app') keepOnePage(win)
+      return {
+        webApps: {
+          open: (id: string) => void openWebApp(win, id),
+          current: () => (win.kind === 'app' ? (store?.get(appOfWindow.get(win.id) ?? '') ?? null) : null),
+          openInBrowser: () => {
+            const tabId = win.tabs.activeId()
+            if (win.kind !== 'app' || !tabId || !appCtx) return
+            moveToBrowser(appCtx, win, tabId)
+          },
+        },
+      }
+    },
     dispose() {
       for (const off of offs) off()
       offs = []
       store = null
+      appCtx = null
     },
   }
 }

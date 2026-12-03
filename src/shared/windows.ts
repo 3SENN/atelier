@@ -9,7 +9,8 @@
 import type { Bounds } from './ipc'
 import type { GroupColor } from './tabs'
 
-export type WindowKind = 'normal' | 'private' | 'popup' | 'chat'
+/** An 'app' window shows one website saved as an app, with only its app bar (WA-02). */
+export type WindowKind = 'normal' | 'private' | 'popup' | 'chat' | 'app'
 
 export interface WindowSummary {
   id: number

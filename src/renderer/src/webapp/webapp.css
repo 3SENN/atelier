@@ -1,0 +1,59 @@
+/* Copyright (c) 2026 The Atelier Authors. All rights reserved.
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
+ * You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* WA-02: a website saved as an app, in its own window: one slim bar over the
+   page. The bar wears what the Windows controls are painted on (the sheet in
+   the sidebar layout, the ground in the horizontal one), so the controls sit
+   in it seamlessly. Tokens only: light, dark and the profile hue follow. */
+
+.webapp { display: flex; flex-direction: column; height: 100%; background: var(--bg-sheet); }
+.webapp--horizontal { background: var(--bg-window); }
+
+.webapp-bar {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--bar-height);
+  padding: 0 var(--space-2);
+  border-bottom: var(--hairline) solid var(--sheet-rule);
+  --focus-ring-color: var(--focus-ring-chrome);
+  -webkit-app-region: drag;
+}
+:root[data-window-controls='overlay'] .webapp-bar { padding-right: calc(var(--space-2) + var(--window-controls-width)); }
+/* The macOS traffic lights sit at the bar's start (x 14, 12 down). */
+.webapp--mac .webapp-bar { padding-left: 80px; }
+
+.webapp-bar__nav, .webapp-bar__end { display: flex; flex: none; align-items: center; gap: 2px; -webkit-app-region: no-drag; }
+
+/* The app: its icon and name, and the site when the page left it. The rest of the bar moves the window. */
+.webapp-bar__app { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; padding-left: 4px; }
+.webapp-bar__icon { display: grid; flex: none; place-items: center; width: 20px; height: 20px; overflow: hidden; border-radius: 5px; }
+.webapp-bar__icon img { width: 18px; height: 18px; object-fit: contain; }
+.webapp-bar__icon .al-initial { color: var(--text-secondary); font-size: 12px; font-weight: 700; }
+.webapp-bar__name { overflow: hidden; color: var(--chrome-strong, var(--text-primary)); font-size: var(--text-md); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.webapp-bar__host { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 4px; min-width: 0; height: 22px; padding: 0 8px; border-radius: var(--radius-pill); background: var(--bg-muted); color: var(--text-secondary); font-size: var(--text-sm); }
+.webapp-bar__host > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.webapp-bar__host svg { flex: none; width: 12px; height: 12px; }
+
+/* Loading: a thin line along the bar's edge. */
+.webapp-bar[data-loading]::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  width: 30%;
+  height: 2px;
+  background: var(--accent);
+  animation: webapp-loading 1.1s var(--ease-standard) infinite;
+}
+@keyframes webapp-loading { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+@media (prefers-reduced-motion: reduce) { .webapp-bar[data-loading]::after { width: 100%; opacity: 0.5; animation: none; } }
+:root[data-motion='reduced'] .webapp-bar[data-loading]::after { width: 100%; opacity: 0.5; animation: none; }
+
+/* The page fills the rest; main lays its view over the slot. */
+.webapp-page { position: relative; flex: 1; min-height: 0; background: var(--bg-sheet); }
+.webapp-page__slot { position: absolute; inset: 0; }

@@ -2981,3 +2981,14 @@
   color: var(--text-secondary);
   font-size: 12.5px;
 }
+
+/* The import review's small facts (the model new chats start with, shared memory notes), only when there are some. */
+.co-review__facts {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}

@@ -417,40 +417,38 @@ function ImportReviewSheet({ preview, onClose, onCreated }: { preview: Companion
             <blockquote>{preview.note}</blockquote>
           </figure>
         )}
-        <section className="co-review__section">
-          <h4>{t('coCard.sheets.standingInstructions')}</h4>
-          {preview.instructions ? <p className="co-review__text">{preview.instructions}</p> : <p className="co-hint">{t('coCard.sheets.none')}</p>}
-        </section>
-        <section className="co-review__section">
-          <h4>{t('coCard.sheets.newChats')}</h4>
-          <p className="co-hint">
-            {preview.model || preview.effort
-              ? t('coCard.sheets.startWithModel', { model: preview.model ? modelLabel(preview.model) : t('coCard.sheets.yourDefaultModelLower'), effort: preview.effort ? t('coCard.sheets.atEffortLevel', { effort: effortLabel(preview.effort).toLowerCase() }) : '' })
-              : t('coCard.sheets.useYourDefaultModel')}
-          </p>
-        </section>
-        <section className="co-review__section">
-          <h4>{t('coCard.sheets.skills', { length: preview.skills.length })}</h4>
-          {preview.skills.length === 0 ? <p className="co-hint">{t('coCard.sheets.noSkillsIncluded')}</p> : (
-            <>
-              <p className="co-hint">{t('coCard.sheets.skillsHint')}</p>
-              <PromptDetails items={skillItems(preview.skills)} />
-            </>
-          )}
-        </section>
-        <section className="co-review__section">
-          <h4>{t('coCard.sheets.routines', { length: preview.routines.length })}</h4>
-          {preview.routines.length === 0 ? <p className="co-hint">{t('coCard.sheets.noRoutinesIncluded')}</p> : (
-            <>
-              <PromptDetails items={preview.routines.map((r, i) => ({ key: `${r.name}-${i}`, summary: `${r.name} · ${describeSchedule(r.schedule)}`, text: r.prompt }))} />
-              <p className="co-hint">{t('coCard.sheets.theyReAddedPaused')}</p>
-            </>
-          )}
-        </section>
-        <section className="co-review__section">
-          <h4>{t('coCard.sheets.memory')}</h4>
-          <p className="co-hint">{preview.memoryFiles === 0 ? t('coCard.sheets.noMemoryNotesIncluded') : t('coCard.sheets.memoryNotesShared', { count: preview.memoryFiles })}</p>
-        </section>
+        {/* Only what the file brings: an empty part says nothing. */}
+        {preview.instructions && (
+          <section className="co-review__section">
+            <h4>{t('coCard.sheets.standingInstructions')}</h4>
+            <p className="co-review__text">{preview.instructions}</p>
+          </section>
+        )}
+        {preview.skills.length > 0 && (
+          <section className="co-review__section">
+            <h4>{t('coCard.sheets.skills', { length: preview.skills.length })}</h4>
+            <p className="co-hint">{t('coCard.sheets.skillsHint')}</p>
+            <PromptDetails items={skillItems(preview.skills)} />
+          </section>
+        )}
+        {preview.routines.length > 0 && (
+          <section className="co-review__section">
+            <h4>{t('coCard.sheets.routines', { length: preview.routines.length })}</h4>
+            <PromptDetails items={preview.routines.map((r, i) => ({ key: `${r.name}-${i}`, summary: `${r.name} · ${describeSchedule(r.schedule)}`, text: r.prompt }))} />
+            <p className="co-hint">{t('coCard.sheets.theyReAddedPaused')}</p>
+          </section>
+        )}
+        {(preview.model || preview.effort || preview.memoryFiles > 0) && (
+          <ul className="co-review__facts">
+            {(preview.model || preview.effort) && (
+              <li>{t('coCard.sheets.startWithModel', { model: preview.model ? modelLabel(preview.model) : t('coCard.sheets.yourDefaultModelLower'), effort: preview.effort ? t('coCard.sheets.atEffortLevel', { effort: effortLabel(preview.effort).toLowerCase() }) : '' })}</li>
+            )}
+            {preview.memoryFiles > 0 && <li>{t('coCard.sheets.memoryNotesShared', { count: preview.memoryFiles })}</li>}
+          </ul>
+        )}
+        {!preview.instructions && preview.skills.length === 0 && preview.routines.length === 0 && !preview.model && !preview.effort && preview.memoryFiles === 0 && (
+          <p className="co-hint">{t('coCard.sheets.justTheCompanion', { name: preview.name })}</p>
+        )}
         {error && <p className="co-field__error" role="alert">{error}</p>}
       </div>
     </Sheet>

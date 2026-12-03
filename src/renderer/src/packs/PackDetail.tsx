@@ -3,15 +3,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// One installed pack, in its sheet on atelier://packs (docs/packs.md): Open and
-// on or off first, then what needs you (an update, a problem, a service it
-// waits for), what's inside (with Open, Add routine, Add companion, Add
-// connector and Use accent), its keys and sign-ins, and what it can do. Where
-// it came from, who signed it, its services, commands, files and log are
-// under About this pack. Share or Export, Remix, Check for updates and Remove
-// close it.
+// One installed pack, in its sheet on atelier://packs (docs/packs.md): Open,
+// on or off and its version (with Check for updates) first, then what needs
+// you (an update, a problem, a service it waits for), what's inside (with
+// Open, Add routine, Add companion, Add connector and Use accent), its keys
+// and sign-ins, and what it can do. Where it came from, who signed it, its
+// services, commands, files and log are under About this pack. Share and
+// Remove close it; Export, Remix and Reload from folder are under More.
 import { useState, type ReactElement } from 'react'
-import { Columns2, Download, Palette, Plus, Share2, Trash2, Wand2, ExternalLink, RefreshCw } from 'lucide-react'
+import { Columns2, MoreHorizontal, Palette, Plus, Share2, Trash2, ExternalLink } from 'lucide-react'
 import { packAccentChoice } from '@shared/theme'
 import type { PackDetail as PackDetailData, PackReview, PackSummary } from '@shared/packs'
 import { packAppRef, packPanelRef, showOf, type SidebarAppShow } from '@shared/sidebarApps'
@@ -21,7 +21,7 @@ import { useSettingsView } from '../companion-card/useLoaded'
 import { useT } from '../i18n/useT'
 import { Notice } from '../settings/kit'
 import { useEvent, useResource } from '../settings/data'
-import { Button, RelativeTime, Select, SkeletonRows, Switch, cx, useConfirm, useToast } from '../ui'
+import { Button, IconButton, RelativeTime, Select, SkeletonRows, Switch, cx, showMenu, useConfirm, useToast } from '../ui'
 import { KindIcon } from './KindIcon'
 import { cardOpens, formatBytes, packKind, sourceKey } from './logic'
 import { PackKeys } from './PackKeys'
@@ -79,11 +79,43 @@ export function PackDetail({ pack, onReview, focusKey, audited = false }: { pack
 
   const inside = pack.worlds.length + pack.apps.length + pack.panels.length + pack.routines.length + pack.companions.length + pack.connectors.length + pack.themes.length + pack.cards.length > 0
 
+  // Check for updates sits by the version, for a pack that has an update address and no update waiting (its notice says so then).
+  const checkable = pack.update === null && !firstParty && Boolean(detail.data?.manifest.updateUrl)
+  const checkUpdate = (): Promise<void> =>
+    run('check', async () => {
+      const after = (await call('packs', 'checkUpdates')).find((p) => p.id === pack.id)
+      toast.show({ message: after?.update ? t('packs.detail.updateFound', { version: after.update.version }) : t('packs.detail.upToDate') })
+    })
+
+  // What the sheet's foot keeps out of sight: Export (a pack without apps; apps have Share), Remix and, for a folder, Reload.
+  const moreItems = [
+    ...(!firstParty && pack.apps.length === 0 ? [{ id: 'export', label: t('packs.detail.export') }] : []),
+    ...(pack.id !== 'atelier-builtin-skills' ? [{ id: 'remix', label: t('packs.detail.remix'), enabled: pack.problems.length === 0 }] : []),
+    ...(pack.source.kind === 'dev' ? [{ id: 'reload', label: t('packs.detail.reloadFolder') }] : []),
+  ]
+  const more = async (anchor: HTMLElement): Promise<void> => {
+    const choice = await showMenu(moreItems, anchor)
+    if (choice === 'export') await run('export', async () => (await call('packs', 'exportPack', pack.id, 'installed')) && toast.show({ message: t('packs.exported') }))
+    else if (choice === 'remix') await run('remix', () => call('packs', 'remix', pack.id))
+    else if (choice === 'reload') await run('reload', () => call('packs', 'reloadFolder', pack.id), t('packs.detail.reloaded'))
+  }
+
   return (
     <div className="pk-detail">
       <div className="pk-hero">
         <KindIcon kind={packKind(pack)} size="lg" />
         <p className="pk-hero__desc">{pack.description}</p>
+        <p className="pk-hero__meta">
+          <span>{t('packs.detail.version', { version: pack.version })}</span>
+          {checkable && (
+            <>
+              <span aria-hidden="true">·</span>
+              <button type="button" className="pk-link" disabled={busy === 'check'} aria-busy={busy === 'check' || undefined} onClick={() => void checkUpdate()}>
+                {busy === 'check' ? t('packs.detail.checking') : t('packs.detail.checkUpdate')}
+              </button>
+            </>
+          )}
+        </p>
         <div className="pk-hero__actions">
           {opens && (
             <Button
@@ -342,8 +374,6 @@ export function PackDetail({ pack, onReview, focusKey, audited = false }: { pack
         <summary>{t('packs.detail.about')}</summary>
         <div className="pk-more__body">
           <dl className="pk-meta">
-            <dt>{t('packs.meta.version')}</dt>
-            <dd>{pack.version}</dd>
             {pack.author && (
               <>
                 <dt>{t('packs.meta.author')}</dt>
@@ -521,36 +551,15 @@ export function PackDetail({ pack, onReview, focusKey, audited = false }: { pack
               {t('packs.detail.share')}
             </Button>
           )}
-          {!firstParty && pack.apps.length === 0 && (
-            <Button size="sm" variant="ghost" icon={<Download />} loading={busy === 'export'} onClick={() => void run('export', async () => (await call('packs', 'exportPack', pack.id, 'installed')) && toast.show({ message: t('packs.exported') }))}>
-              {t('packs.detail.export')}
-            </Button>
-          )}
-          {pack.id !== 'atelier-builtin-skills' && (
-            <Button size="sm" variant="ghost" icon={<Wand2 />} loading={busy === 'remix'} disabled={pack.problems.length > 0} onClick={() => void run('remix', () => call('packs', 'remix', pack.id))}>
-              {t('packs.detail.remix')}
-            </Button>
-          )}
-          {pack.source.kind === 'dev' && (
-            <Button size="sm" variant="ghost" icon={<RefreshCw />} loading={busy === 'reload'} onClick={() => void run('reload', () => call('packs', 'reloadFolder', pack.id), t('packs.detail.reloaded'))}>
-              {t('packs.detail.reloadFolder')}
-            </Button>
-          )}
-          {pack.update === null && !firstParty && detail.data?.manifest.updateUrl && (
-            <Button
+          {moreItems.length > 0 && (
+            <IconButton
               size="sm"
-              variant="ghost"
-              icon={<RefreshCw />}
-              loading={busy === 'check'}
-              onClick={() =>
-                void run('check', async () => {
-                  const after = (await call('packs', 'checkUpdates')).find((p) => p.id === pack.id)
-                  toast.show({ message: after?.update ? t('packs.detail.updateFound', { version: after.update.version }) : t('packs.detail.upToDate') })
-                })
-              }
-            >
-              {t('packs.detail.checkUpdate')}
-            </Button>
+              label={t('packs.detail.more')}
+              icon={<MoreHorizontal />}
+              aria-haspopup="menu"
+              disabled={busy === 'export' || busy === 'remix' || busy === 'reload'}
+              onClick={(e) => void more(e.currentTarget)}
+            />
           )}
         </div>
         {!firstParty && !pack.managed && (
