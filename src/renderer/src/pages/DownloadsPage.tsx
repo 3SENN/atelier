@@ -68,15 +68,22 @@ export function DownloadsPage(): ReactElement {
 
   const openSettings = (): void => void call('pages', 'open', 'atelier://settings/downloads')
 
-  const rowMenu = (d: DownloadInfo, e: MouseEvent): void => {
+  const rowMenu = async (d: DownloadInfo, e: MouseEvent): Promise<void> => {
+    // The event is kept for its position: asking main where the file can open takes a moment.
+    e.preventDefault()
+    const at = { clientX: e.clientX, clientY: e.clientY, currentTarget: e.currentTarget, preventDefault: () => undefined }
     const actions = downloadActions(downloadPhase(d))
-    void showContextMenu(e, [
+    // PT-04: the browser's own viewer and every pack app that takes this kind of file.
+    const targets = actions.includes('open') ? await call('openWith', 'targets', { kind: 'download', id: d.id }).catch(() => []) : []
+    void showContextMenu(at, [
       { id: 'open', label: t('downloads.action.open', { name: d.filename }), enabled: actions.includes('open') },
+      ...targets.map((target) => ({ id: `with:${target.id}`, label: t('pageTools.openWith.item', { app: target.title }) })),
       { id: 'reveal', label: t('downloads.action.reveal'), enabled: actions.includes('reveal') },
       { id: 'retry', label: t('downloads.action.retry'), enabled: actions.includes('retry') },
       { id: 'remove', label: t('downloads.action.remove'), enabled: actions.includes('remove') },
     ]).then((id) => {
-      if (id === 'open') void run(d, () => call('downloads', 'open', d.id))
+      if (id?.startsWith('with:')) void run(d, () => call('openWith', 'open', { kind: 'download', id: d.id }, id.slice(5)))
+      else if (id === 'open') void run(d, () => call('downloads', 'open', d.id))
       else if (id === 'reveal') void run(d, () => call('downloads', 'showInFolder', d.id))
       else if (id === 'retry') void run(d, () => call('downloads', 'retry', d.id))
       else if (id === 'remove') void run(d, () => call('downloads', 'remove', d.id), t('downloads.toast.removed', { name: d.filename }))
@@ -156,7 +163,7 @@ function DownloadItemRow({ d, busy, run, onMenu }: { d: DownloadInfo; busy: bool
       className={cx('sp-item', 'dl-page__item', (phase === 'failed' || phase === 'cancelled') && 'sp-item--muted')}
       draggable={canDrag || undefined}
       onDragStart={canDrag ? onDragStart : undefined}
-      onContextMenu={(e) => onMenu(d, e)}
+      onContextMenu={(e) => void onMenu(d, e)}
     >
       <FileKindIcon kind={fileKind(d.filename, d.mime)} />
       <div className="dl-page__body">

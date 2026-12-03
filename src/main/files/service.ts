@@ -182,6 +182,7 @@ export function setupFiles(deps: FilesDeps): Files {
     viewer: {
       onDelete: (fn) => viewer.onDelete(fn),
       grantLocal: (path) => viewer.grantLocal(path),
+      served: (token) => viewer.served(token),
     },
     store,
     documents: viewer,

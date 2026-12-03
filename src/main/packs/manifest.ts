@@ -148,7 +148,21 @@ const schema = z
         cards: listOf(z.object({ id: itemId, title: text(60), module: path, open: z.string().max(80).optional() }).strict()),
         worlds: z.array(path).max(WORLD_LIMITS.perPack),
         commands: listOf(z.object({ id: itemId, title: text(80), run: z.string().max(80) }).strict()),
-        menus: listOf(z.object({ id: itemId, title: text(80), context: z.enum(PACK_MENU_CONTEXTS as ['page', 'selection', 'link']), run: z.string().max(80) }).strict()),
+        menus: listOf(z.object({ id: itemId, title: text(80), context: z.enum(PACK_MENU_CONTEXTS as ['page', 'selection', 'link', 'image']), run: z.string().max(80) }).strict()),
+        // PK-19: file types an app opens. A media type ('image/png'), a family ('image/*') or an extension ('.csv'); never everything.
+        openWith: listOf(
+          z
+            .object({
+              id: itemId,
+              app: itemId,
+              accept: z
+                .array(z.string().regex(/^(\.[a-z0-9][a-z0-9+_-]{0,15}|[a-z0-9][a-z0-9.+-]{0,40}\/([a-z0-9][a-z0-9.+-]{0,80}|\*))$/i, { error: 'use a media type such as image/png, a family such as image/*, or an extension such as .csv' }))
+                .min(1)
+                .max(40),
+              title: text(60).optional(),
+            })
+            .strict(),
+        ),
         tools: listOf(
           z
             .object({
@@ -447,6 +461,8 @@ export function validatePack(files: PackFiles): PackCheck {
   const m = parsed.data
   const c = m.contributes
   if ((c.apps?.length ?? 0) > 0 && m.manifestVersion < 2) problems.push('contributes.apps: apps need "manifestVersion": 2.')
+  if ((c.openWith?.length ?? 0) > 0 && m.manifestVersion < 2) problems.push('contributes.openWith: Open with needs "manifestVersion": 2.')
+  for (const o of c.openWith ?? []) if (!(c.apps ?? []).some((a) => a.id === o.app)) problems.push(`contributes.openWith.${o.id}: there is no app "${o.app}" in contributes.apps.`)
   if ((m.provides || m.uses || m.events || m.requires || m.optionalPermissions) && m.manifestVersion < 2) problems.push('provides, uses, events, requires and optionalPermissions need "manifestVersion": 2.')
   if ((m.secrets || m.env || m.auth) && m.manifestVersion < 2) problems.push('secrets, env and auth need "manifestVersion": 2.')
   const permissions = { ...NO_PACK_PERMISSIONS, ...m.permissions }

@@ -31,7 +31,7 @@ import { createReadStream } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { session as electronSession, type Session, type WebContents, type WebPreferences } from 'electron'
-import { PACK_KIT_DIR, PACK_OWN_DIR, PACK_PARTITION_PREFIX, PACK_SCHEME, PACK_TOOL_HOST_PATH, PACK_TOOL_HOST_SCRIPT, isLocalHost, packDirectAllowed, parseAssetPath, parsePackUrl, packUrl, type PackApp } from '@shared/packs'
+import { PACK_KIT_DIR, PACK_OPENED_DIR, PACK_OWN_DIR, PACK_PARTITION_PREFIX, PACK_SCHEME, PACK_TOOL_HOST_PATH, PACK_TOOL_HOST_SCRIPT, isLocalHost, packDirectAllowed, parseAssetPath, parsePackUrl, packUrl, type PackApp } from '@shared/packs'
 import { log } from '../log'
 import { permissionPolicy } from '../permissionPolicy'
 import type { SessionInfo } from '../features/types'
@@ -237,6 +237,8 @@ export interface PackFileSource {
   kitImportMap?(major: number): string | null
   /** One of the person's own files a pack keeps (atelier.files.own), on disk; null when it has none at that path. */
   own?(packId: string, path: string, mode: PackMode): string | null
+  /** A file the person sent an app (Open with, PK-19) by its token: on disk or in memory; null when it isn't this pack's. */
+  opened?(packId: string, token: string): { path?: string; bytes?: Uint8Array; type: string; size: number } | null
   /** One of a slot's files (docs/apps.md › Asset slots): from the chosen asset pack, else the app's own layout; null when neither has it. */
   asset?(packId: string, slot: string, path: string, mode: PackMode): { data: Buffer | null; disk: string | null } | null
   /** The tool host page and script for a running pack, or null when it has no tools. */
@@ -362,6 +364,19 @@ export async function servePack(source: PackFileSource, packId: string, url: str
     const file = source.own?.(packId, target.path.slice(PACK_OWN_DIR.length + 1), mode) ?? null
     if (!file) return notFound()
     return (await serveDisk(file, { ...packResponseHeaders(target.path), 'content-security-policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox" }, rangeHeader)) || notFound()
+  }
+  // Files the person sent the app (PK-19): read-only data with their own type, never a page that runs.
+  if (target.path.startsWith(`${PACK_OPENED_DIR}/`)) {
+    const token = target.path.slice(PACK_OPENED_DIR.length + 1).split('/')[0] ?? ''
+    const found = mode === 'installed' && /^[0-9a-f]{32}$/.test(token) ? (source.opened?.(packId, token) ?? null) : null
+    if (!found) return notFound()
+    const headers = {
+      ...packResponseHeaders(target.path),
+      'content-type': /^[\w.+-]+\/[\w.+-]+$/.test(found.type) ? found.type : 'application/octet-stream',
+      'content-security-policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox",
+    }
+    if (found.bytes) return new Response(found.bytes as Uint8Array<ArrayBuffer>, { headers: { ...headers, 'content-length': String(found.bytes.length) } })
+    return found.path ? (await serveDisk(found.path, headers, rangeHeader)) || notFound() : notFound()
   }
   // A slot's files: art from an asset pack runs nothing, even opened as a page (SVG, say).
   const asset = parseAssetPath(target.path)

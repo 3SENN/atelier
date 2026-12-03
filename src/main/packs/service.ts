@@ -40,6 +40,8 @@ import {
   permissionDiff,
   packsPageUrl,
   promptsChangedLine,
+  FEATURED_PACKS,
+  acceptLabel,
   type PackDetail,
   type PackDraftSummary,
   type PackIndexEntry,
@@ -68,6 +70,13 @@ import type { PacksRuntime } from './runtime'
 import { downloadImage, fetchIndex, downloadPack, PackDownloadError, type PackIndexFile } from './sharing'
 import { fingerprintOf, verifyPackSignature, type AuthorKey, type TrustedKeys } from './signing'
 import type { LoadedPack, PackStore } from './store'
+import type { MessageKey } from '@shared/i18n/en'
+
+/** The featured packs' names and descriptions in the catalogues (PK-20). */
+const FEATURED_TEXT: Record<string, { name: MessageKey; description: MessageKey }> = {
+  'image-tools': { name: 'packs.featured.imageTools.name', description: 'packs.featured.imageTools.description' },
+  'data-tools': { name: 'packs.featured.dataTools.name', description: 'packs.featured.dataTools.description' },
+}
 import { SecretsUnavailable } from './secrets'
 import { INDEX_SIGNINS, indexAuth, type EffectiveAuth } from './signIns'
 import { checkWorldFile } from './worlds'
@@ -199,6 +208,12 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
         ? mainT('packs.wait.pack', { id: r.id, version: r.version ?? '' })
         : mainT('packs.wait.version', { name: nameOf(r.id), want: r.want, have: r.have })
 
+  /** A featured pack's name and description in the person's language (PK-20); the manifest's for one without strings. */
+  const featuredText = (id: string, field: 'name' | 'description', fallback: string): string => {
+    const keys = FEATURED_TEXT[id]
+    return keys ? mainT(keys[field]) : fallback
+  }
+
   const summary = (pack: LoadedPack): PackSummary => {
     const m = pack.manifest
     const c = m.contributes
@@ -239,6 +254,7 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
       }),
       withdrawn: pack.entry.withdrawn ?? null,
       managed: store.isForced(m.id),
+      featured: store.isFeatured(m.id),
       waitingFor: runtime.waitingPacks(m.id),
       secrets: (m.secrets ?? []).map((k) => ({ id: k.id, name: k.name, description: k.description ?? null, hosts: k.hosts, state: runtime.secretState(m.id, k.id) })),
       signIns: runtime.signInSummary(m.id),
@@ -937,6 +953,32 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
     },
     browse,
     browseImage,
+    // PK-20: the packs that come with the browser, named in the person's language.
+    featured() {
+      return FEATURED_PACKS.flatMap((info) => {
+        const found = store.featured().find((f) => f.id === info.id)
+        const m = found?.manifest
+        if (!found || !m) return []
+        const loaded = store.get(info.id)
+        return [
+          {
+            id: info.id,
+            name: featuredText(info.id, 'name', m.name),
+            description: featuredText(info.id, 'description', m.description),
+            color: info.color,
+            category: info.category,
+            added: found.added,
+            enabled: loaded?.entry.enabled ?? false,
+            opens: [...new Set((m.contributes?.openWith ?? []).flatMap((o) => o.accept.map(acceptLabel)))],
+            apps: (m.contributes?.apps ?? []).map((a) => ({ id: a.id, name: a.name })),
+          },
+        ]
+      })
+    },
+    addFeatured(id) {
+      const pack = store.addFeatured(id)
+      return summary(pack)
+    },
     async signInIndex(url) {
       const auth = need(privateIndex(url), mainT('packs.error.signInGone'))
       try {

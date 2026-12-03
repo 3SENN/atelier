@@ -93,6 +93,9 @@ import { packWorldRef, parseWorldRef, type WorldContext, type WorldDoc, type Wor
 import type { LoadedPack, PackStore } from './store'
 import { jsonPayload, resolvePlugins, ServiceRouter, type PluginState, type WaitReason } from './services'
 import { PackToolHost, type ToolOutcome } from './toolHost'
+import { OpenedFiles } from './opened'
+import { packTheme, watchPackTheme } from './theme'
+import { registerOpenWith, type OpenWithFile } from '../openWith'
 import { decider } from '../decisions/service' // DC-07: atelier.ai.decide
 
 export interface PacksRuntimeDeps {
@@ -207,6 +210,12 @@ export class PacksRuntime {
   /** Apps' status, by `<packId>:<appId>`, with the page that set it. */
   readonly #status = new Map<string, { status: PackAppStatus; contents: number }>()
   readonly #statusRate = new Map<string, number>()
+  /** Files the person sent apps (Open with, PK-19): read where they are, served in each app's own origin. */
+  readonly opened = new OpenedFiles()
+  /** Each running pack's Open with entries, taken down with its scope. */
+  readonly #openWithOffs = new Map<string, Array<() => void>>()
+  /** App pages whose navigations are watched, so a new document starts with no listener. */
+  readonly #watchedPages = new Set<number>()
 
   constructor(deps: PacksRuntimeDeps) {
     this.#deps = deps
@@ -224,6 +233,7 @@ export class PacksRuntime {
           return this.#hasFile(packId, path, mode) ? null : (apps[0] ?? null)
         },
         asset: (packId, slot, path, mode) => this.#assetFile(packId, slot, path, mode),
+        opened: (packId, token) => (this.isRunning(packId) ? this.opened.resolve(packId, token) : null),
         kit: (path) => {
           const rel = safeRelativePath(path)
           if (!rel) return null
@@ -312,6 +322,7 @@ export class PacksRuntime {
         }),
       copy: (text) => clipboard.writeText(text),
       env: (ctx) => this.envOf(ctx.packId, ctx.mode),
+      theme: packTheme,
       audit: (ctx, op, detail) => {
         if (ctx.mode === 'installed' && this.#store.policy.audit) this.#store.log(ctx.packId, { level: 'info', source: 'audit', message: detail ? `${op} ${detail}` : op })
       },
@@ -378,6 +389,7 @@ export class PacksRuntime {
         },
         assets: (_sender, ctx, slot) => this.assetChoice(ctx.packId, slot, ctx.mode),
         files: (sender, ctx, op, args) => this.#files(sender, ctx, op, args),
+        opened: (sender, ctx) => this.#takeOpened(sender, ctx),
         cast: (sender, ctx, op, args) => this.#cast(sender, ctx, op, args),
         server: (sender, ctx, op, args) => this.#server(sender, ctx, op, args),
         worlds: (sender, ctx, op, args) => this.#worlds(sender, ctx, op, args),
@@ -410,6 +422,8 @@ export class PacksRuntime {
         },
       },
     })
+    // PK-21: every pack page follows the browser's accent and mode, live.
+    this.#stops.push(watchPackTheme())
     const onTheme = (): void => void this.router.emit('atelier.theme', { dark: nativeTheme.shouldUseDarkColors })
     nativeTheme.on('updated', onTheme)
     this.#stops.push(() => nativeTheme.off('updated', onTheme), () => this.router.dispose())
@@ -1678,6 +1692,7 @@ Say it in ${languageName(language)}.`
       this.#disposeScope(id)
       this.#scopes.set(id, key)
       if (key !== 'off') for (const tool of pack.manifest.contributes.tools ?? []) this.#registerTool(pack, tool.name, tool.description, tool.inputSchema)
+      if (key !== 'off') this.#registerOpenWith(pack)
     }
     for (const id of [...this.#scopes.keys()]) {
       if (present.has(id)) continue
@@ -1697,6 +1712,82 @@ Say it in ${languageName(language)}.`
     this.tools.reset(packId, 'installed')
     for (const key of [...this.#cardCache.keys()]) if (key.startsWith(`${packId}:`)) this.#cardCache.delete(key)
     for (const key of [...this.#validators.keys()]) if (key.startsWith(`${packId}\u0000`)) this.#validators.delete(key)
+    for (const off of this.#openWithOffs.get(packId) ?? []) off()
+    this.#openWithOffs.delete(packId)
+    this.opened.forgetPack(packId)
+  }
+
+  /** PK-19: a pack's Open with entries, in the one registry downloads, the file viewer and the image menu read. */
+  #registerOpenWith(pack: LoadedPack): void {
+    const packId = pack.manifest.id
+    const offs: Array<() => void> = []
+    for (const entry of pack.manifest.contributes.openWith ?? []) {
+      const app = (pack.manifest.contributes.apps ?? []).find((a) => a.id === entry.app)
+      if (!app) continue
+      const icon = app.icon ? this.#iconDataUrl(pack, app.icon) : null
+      offs.push(
+        registerOpenWith({
+          id: `pack:${packId}/${entry.id}`,
+          title: entry.title ?? app.name,
+          owner: pack.manifest.name,
+          icon,
+          accept: entry.accept,
+          open: (files, win) => this.sendFiles(packId, app.id, files, win),
+        }),
+      )
+    }
+    if (offs.length > 0) this.#openWithOffs.set(packId, offs)
+  }
+
+  /** An app's icon as a data URL for menus (SVG, PNG or JPEG from the pack's files), or null. */
+  #iconDataUrl(pack: LoadedPack, path: string): string | null {
+    const data = pack.files.get(path)
+    if (!data || data.length > 256 * 1024) return null
+    const type = /\.svg$/i.test(path) ? 'image/svg+xml' : /\.png$/i.test(path) ? 'image/png' : /\.jpe?g$/i.test(path) ? 'image/jpeg' : null
+    return type ? `data:${type};base64,${data.toString('base64')}` : null
+  }
+
+  /**
+   * Sends files to one of a pack's apps (PK-19): each gets a read-only grant in
+   * the app's origin; a page already listening (atelier.files.onOpen) gets them
+   * at once and comes to the front, else they wait for the page the app opens in.
+   */
+  sendFiles(packId: string, appId: string, files: OpenWithFile[], win: WindowContext | null): void {
+    const pack = this.#store.get(packId)
+    if (!pack || !this.isRunning(packId)) throw new Error(mainT('packs.error.off'))
+    const app = (pack.manifest.contributes.apps ?? []).find((a) => a.id === appId)
+    if (!app) throw new Error(mainT('packs.error.noApp'))
+    const batch = this.opened.grant(packId, appId, files)
+    const url = packUrl(packId, packAppEntryPath(app))
+    for (const w of win ? [win, ...this.#app.windows.all().filter((x) => x !== win)] : this.#app.windows.all()) {
+      const tab = w.tabs.all().find((t) => t.sandbox && (t.requestedUrl === url || t.requestedUrl.startsWith(`${url}#`)))
+      const wc = tab?.view.webContents
+      if (!tab || !wc || wc.isDestroyed() || !this.opened.listens(wc.id, packId, appId)) continue
+      wc.send(PACK_IPC.opened, batch)
+      w.tabs.activate(tab.id)
+      if (w.window.isMinimized()) w.window.restore()
+      w.window.focus()
+      return
+    }
+    this.opened.queue(packId, appId, batch)
+    this.openApp(packId, appId, win)
+  }
+
+  /** atelier.files.onOpen from an app's page: what waits for that app; the page listens from now on. */
+  #takeOpened(sender: WebContents, ctx: PackContext): unknown {
+    const app = this.sandbox.appOf(sender.getURL())
+    if (!app || app.packId !== ctx.packId) return []
+    if (!this.#watchedPages.has(sender.id)) {
+      // A new document in the tab (a reload, another page) listens afresh once it asks; a closed tab is forgotten.
+      const id = sender.id
+      this.#watchedPages.add(id)
+      sender.on('did-navigate', () => this.opened.forgetPage(id))
+      sender.once('destroyed', () => {
+        this.opened.forgetPage(id)
+        this.#watchedPages.delete(id)
+      })
+    }
+    return this.opened.take(ctx.packId, app.appId, sender.id)
   }
 
   #registerTool(pack: LoadedPack, tool: string, description: string, inputSchema: Record<string, unknown>): void {
@@ -1900,7 +1991,14 @@ Say it in ${languageName(language)}.`
       const sites = pack.manifest.permissions.sites
       if (sites.length > 0 && !packCoversHost(sites, host)) continue
       for (const item of pack.manifest.contributes.menus ?? []) {
-        const fits = item.context === 'selection' ? Boolean(params.selectionText?.trim()) : item.context === 'link' ? Boolean(params.linkURL) : !params.selectionText?.trim() && !params.linkURL
+        const fits =
+          item.context === 'selection'
+            ? Boolean(params.selectionText?.trim())
+            : item.context === 'link'
+              ? Boolean(params.linkURL)
+              : item.context === 'image'
+                ? params.mediaType === 'image' && /^(https?|data):/i.test(params.srcURL)
+                : !params.selectionText?.trim() && !params.linkURL
         if (fits) items.push({ pack, item })
       }
     }
@@ -1910,7 +2008,9 @@ Say it in ${languageName(language)}.`
         ? mainT('packs.context.selection', { url: pageUrl, text: params.selectionText.slice(0, 20_000) })
         : item.context === 'link'
           ? mainT('packs.context.link', { link: params.linkURL, url: pageUrl })
-          : mainT('packs.context.page', { title: tab.view.webContents.getTitle() || pageUrl, url: pageUrl })
+          : item.context === 'image'
+            ? mainT('packs.context.image', { src: params.srcURL.startsWith('data:') ? params.srcURL.slice(0, 64) : params.srcURL, url: pageUrl })
+            : mainT('packs.context.page', { title: tab.view.webContents.getTitle() || pageUrl, url: pageUrl })
     const entries: MenuItemConstructorOptions[] = items.map(({ pack, item }) => ({
       label: item.title,
       click: () => {

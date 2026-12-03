@@ -30,6 +30,7 @@ import { SPLIT_SCHEMA_ADDITIONS, TAB_SCHEMAS, TABS_SCHEMA_ADDITIONS } from './sc
 import { DIAGNOSTICS_SCHEMAS } from './diagnostics/schemas'
 import { MIGRATIONS_SCHEMAS } from './migrations/schemas'
 import { NATIVE_SCHEMAS } from './native/schemas'
+import { OPEN_WITH_SCHEMAS } from './pageTools/schemas'
 import { SYSTEM_SCHEMAS } from './system/schemas'
 import { UPDATES_SCHEMAS } from './updates/schemas'
 import { CHATS_COMPACTION_SCHEMAS, editAndResendArgs } from './agent/richChatSchemas'
@@ -339,6 +340,7 @@ export const SERVICE_SCHEMAS: { [S in ServiceName]: { [M in keyof Services[S]]: 
   ...MIGRATIONS_SCHEMAS,
   ...SYSTEM_SCHEMAS,
   ...NATIVE_SCHEMAS,
+  ...OPEN_WITH_SCHEMAS,
   ...INTAKE_SCHEMAS,
   ...FILES_SCHEMAS,
   ...EXTENSIONS_SCHEMAS,

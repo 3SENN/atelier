@@ -18,6 +18,14 @@ interface ThemeSource {
 export const packAccentEvents = new EventEmitter<{ changed: [] }>()
 
 /**
+ * The theme as it is now, for pages outside the chrome that follow it (every pack
+ * page gets the accent and mode live, PK-21). Null until the controller starts.
+ */
+export const themeEvents = new EventEmitter<{ changed: [ThemeState] }>()
+let latest: ThemeState | null = null
+export const currentTheme = (): ThemeState | null => latest
+
+/**
  * Owns nativeTheme.themeSource. Setting it flips prefers-color-scheme in the
  * chrome, popups, the peek view and websites at once; this class turns the
  * result into one ThemeState and emits 'changed' whenever any part of it moves.
@@ -30,7 +38,8 @@ export class ThemeController extends EventEmitter<{ changed: [ThemeState] }> {
     super()
     this.#source = source
     nativeTheme.themeSource = source.preference()
-    this.#last = JSON.stringify(this.state())
+    latest = this.state()
+    this.#last = JSON.stringify(latest)
     nativeTheme.on('updated', () => this.#publish())
     packAccentEvents.on('changed', () => this.#publish())
   }
@@ -58,6 +67,8 @@ export class ThemeController extends EventEmitter<{ changed: [ThemeState] }> {
     const key = JSON.stringify(state)
     if (key === this.#last) return
     this.#last = key
+    latest = state
     this.emit('changed', state)
+    themeEvents.emit('changed', state)
   }
 }

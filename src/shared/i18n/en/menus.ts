@@ -147,6 +147,8 @@ export const menus = {
   'menus.main.saveShare': 'Save and Share',
   'menus.main.copyMarkdown': 'Copy Page as Markdown',
   'menus.main.screenshot': 'Copy Screenshot of Tab',
+  'menus.main.takeScreenshot': 'Take Screenshot…',
+  'menus.main.pickColor': 'Pick Colour from Page',
   'menus.main.savePdf': 'Save as PDF…',
   'menus.main.savePage': 'Save Page As…',
   'menus.main.share': 'Share…',

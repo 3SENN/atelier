@@ -231,6 +231,9 @@ export const MENU_ONLY_COMMANDS = [
   'close-other-tabs',
   // DC-18: Group tabs, from the command bar and the tab menus.
   'group-tabs',
+  // PT-02, PT-03: the page tools, from the main menu and the command bar.
+  'take-screenshot',
+  'pick-color',
   'actual-size',
   'help',
   'open-passwords',

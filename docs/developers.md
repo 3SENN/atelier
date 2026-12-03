@@ -43,6 +43,16 @@ it and build on it.
 - **Safe to share.** Packs are signed, reviewed before every install and sandboxed.
 - **Open by default.** The code is [MPL-2.0](../LICENSE), and Atelier builds on open standards.
 
+## Make it feel like part of Atelier
+
+A pack runs sandboxed, but it doesn't have to feel like a visitor. Every pack page follows the person's accent and
+light or dark mode by itself; link the kit's `ui.css` and it looks like the browser. Declare `openWith` and your app
+appears as Open with on downloads, in the file viewer and on pictures in a page, and gets the files through
+`atelier.files.onOpen`. Offer a service to the companion and the person can ask for your tool in words. The kit
+carries the heavy libraries (three.js, ZIP, PDF), so your pack stays small. The checklist is in
+[packs.md](packs.md#feel-native), and the featured packs that come with Atelier
+([`src/firstParty/featured/`](../src/firstParty/featured/)) are working examples to read and remix.
+
 ## Start building
 
 1. **Make something today:** ask your companion to build a skill, a routine or a small app with you, then share it as a

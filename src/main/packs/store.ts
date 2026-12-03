@@ -50,6 +50,17 @@ export interface FirstPartyPack {
   enabledByDefault: boolean
 }
 
+/**
+ * A featured pack (PK-20): one that comes with the browser in a folder of its
+ * own (out/featured/<id>/, inside the app), listed under Featured in Browse and
+ * added with one click. Until then nothing of it is read but its manifest; once
+ * added it loads like an installed pack, its app's files served from that folder.
+ */
+export interface FeaturedPackSource {
+  id: string
+  dir: string
+}
+
 interface IndexEntry {
   id: string
   enabled: boolean
@@ -167,6 +178,8 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
   readonly #logs: string
   readonly #now: () => number
   readonly #firstParty: Map<string, FirstPartyPack>
+  /** Featured packs by id: the folder each comes in (PK-20). */
+  readonly #featured: Map<string, string>
   #index: IndexFile = { version: 1, packs: [], indexes: [], lastUpdateCheck: null, seeded: false }
   readonly #loaded = new Map<string, LoadedPack>()
 
@@ -174,7 +187,7 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
   readonly #toVerify = new Set<string>()
   readonly #verifyDelayMs: number
 
-  constructor(dataDir: string, options: { firstParty?: FirstPartyPack[]; now?: () => number; defaultIndexes?: ReadonlyArray<{ url: string; name: string }>; verifyDelayMs?: number; cipher?: SecretCipher } = {}) {
+  constructor(dataDir: string, options: { firstParty?: FirstPartyPack[]; featured?: FeaturedPackSource[]; now?: () => number; defaultIndexes?: ReadonlyArray<{ url: string; name: string }>; verifyDelayMs?: number; cipher?: SecretCipher } = {}) {
     super()
     this.root = join(dataDir, 'packs')
     this.secrets = new PackSecrets(join(this.root, PACK_SECRETS_FILE), options.cipher ?? NO_CIPHER)
@@ -186,6 +199,7 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
     this.#logs = join(this.root, 'logs')
     this.#now = options.now ?? Date.now
     this.#firstParty = new Map()
+    this.#featured = new Map((options.featured ?? []).filter((f) => PACK_ID_PATTERN.test(f.id)).map((f) => [f.id, f.dir]))
     for (const fp of options.firstParty ?? []) {
       const check = validatePack(fp.files)
       if (!check.ok) {
@@ -249,6 +263,11 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
         console.warn(`Pack ${entry.id} could not be read:`, err instanceof Error ? err.message : err)
         continue
       }
+      // A featured pack comes inside the app, checked with it: it loads as the browser's own.
+      if (this.#isFeatured(entry)) {
+        this.#load(entry, withBrand(files), true, sizes.size > 0 ? sizes : undefined)
+        continue
+      }
       this.#load(entry, files, false, sizes.size > 0 ? sizes : undefined)
     }
     // Entries whose folder is gone are dropped.
@@ -285,7 +304,7 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
       // An app's and an asset set's files stay on disk; an app's icon stays in memory, since the sidebar draws it as a data URL.
       const apps = check.pack.manifest.contributes.apps ?? []
       const sets = check.pack.manifest.contributes.assets ?? []
-      if (!firstParty && (apps.length > 0 || sets.length > 0)) {
+      if ((!firstParty || this.#isFeatured(entry)) && (apps.length > 0 || sets.length > 0)) {
         for (const [p, data] of files) {
           const app = packAppAt(apps, p)
           const inSet = sets.some((s) => p.startsWith(`${s.root}/`))
@@ -387,7 +406,7 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
     const check = validatePack(files)
     if (!check.ok) throw new PackFileError(check.problems.join('\n'))
     const id = check.pack.manifest.id
-    if (this.#firstParty.has(id)) throw new PackFileError(`This id belongs to a pack that comes with ${BRAND_NAME}.`)
+    if (this.#firstParty.has(id) || this.#featured.has(id)) throw new PackFileError(`This id belongs to a pack that comes with ${BRAND_NAME}.`)
     const linked = info.source.kind === 'dev'
     if (linked && (!info.source.url || !isAbsolute(info.source.url))) throw new PackFileError('A linked folder needs its full path.')
     // A linked folder stays where it is; everything else is copied in.
@@ -434,6 +453,7 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
   /** Where an entry's files are: its linked folder, or its copy under installed/. */
   #dirOf(entry: IndexEntry | undefined): string {
     if (!entry) throw new PackFileError('This pack isn’t installed.')
+    if (this.#isFeatured(entry)) return this.#featured.get(entry.id) as string
     return entry.source.kind === 'dev' && entry.source.url ? entry.source.url : join(this.#installed, entry.id)
   }
 
@@ -569,6 +589,62 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
   noteUpdateCheck(at = this.#now()): void {
     this.#index.lastUpdateCheck = at
     this.#writeIndex()
+  }
+
+  // ---- featured packs (PK-20) ----
+
+  #isFeatured(entry: IndexEntry): boolean {
+    return entry.source.kind === 'first-party' && this.#featured.has(entry.id)
+  }
+
+  /** The featured packs: each one's manifest (read from its folder, nothing else) and whether it was added. */
+  featured(): Array<{ id: string; manifest: PackManifest | null; added: boolean }> {
+    return [...this.#featured].map(([id, dir]) => {
+      let manifest: PackManifest | null = this.#loaded.get(id)?.manifest ?? null
+      if (!manifest) {
+        const raw = folderManifest(dir) as PackManifest | null
+        manifest = raw && typeof raw === 'object' && raw.id === id ? raw : null
+      }
+      return { id, manifest, added: this.#loaded.has(id) }
+    })
+  }
+
+  isFeatured(id: string): boolean {
+    const entry = this.#entry(id)
+    return entry ? this.#isFeatured(entry) : false
+  }
+
+  /** Adds a featured pack, switched on; an added one is switched on again. */
+  addFeatured(id: string): LoadedPack {
+    const dir = this.#featured.get(id)
+    if (!dir) throw new PackFileError('There is no featured pack with that id.')
+    const existing = this.#loaded.get(id)
+    if (existing) return existing.entry.enabled ? existing : this.setEnabled(id, true)
+    const raw = folderManifest(dir)
+    const roots = [...manifestAppRoots(raw), ...manifestAssetRoots(raw)]
+    const icons = new Set(roots.length > 0 ? appIcons(raw) : [])
+    const sizes = new Map<string, number>()
+    let files: PackFiles
+    try {
+      files = withBrand(readPackFolder(dir, undefined, roots.length > 0 ? { stub: (p) => !icons.has(p) && roots.some((r) => p.startsWith(`${r}/`)), sizes } : {}))
+    } catch (err) {
+      throw new PackFileError(err instanceof Error ? err.message : String(err))
+    }
+    const now = this.#now()
+    const entry: IndexEntry = { id, enabled: true, source: { kind: 'first-party' }, installedAt: now, updatedAt: now, hash: packHash(files), signature: 'first-party', keyId: null, update: null, granted: null, assets: null, folder: null, schedules: [], cast: null }
+    this.#index.packs = [...this.#index.packs.filter((e) => e.id !== id), entry]
+    this.#writeIndex()
+    this.#load(entry, files, true, sizes.size > 0 ? sizes : undefined)
+    const loaded = this.require(id)
+    if (loaded.problems.length > 0) {
+      // A featured pack that doesn't load (a build without its files) is taken back rather than listed broken.
+      this.#index.packs = this.#index.packs.filter((e) => e.id !== id)
+      this.#loaded.delete(id)
+      this.#writeIndex()
+      throw new PackFileError(loaded.problems.join(' '))
+    }
+    this.emit('changed')
+    return loaded
   }
 
   remove(id: string): void {
@@ -799,4 +875,15 @@ function appIcons(raw: unknown): string[] {
   const apps = (raw as { contributes?: { apps?: unknown } } | null)?.contributes?.apps
   if (!Array.isArray(apps)) return []
   return apps.flatMap((a) => (a && typeof a === 'object' && typeof (a as { icon?: unknown }).icon === 'string' ? [(a as { icon: string }).icon] : []))
+}
+
+/** A featured pack's manifest names the browser as {brand} (one folder serves both brandings): the name goes in as it loads. */
+function withBrand(files: PackFiles): PackFiles {
+  const raw = files.get(PACK_MANIFEST_FILE)
+  if (!raw) return files
+  const text = raw.toString('utf8')
+  if (!text.includes('{brand}')) return files
+  const out = new Map(files)
+  out.set(PACK_MANIFEST_FILE, Buffer.from(text.replaceAll('{brand}', BRAND_NAME)))
+  return out
 }

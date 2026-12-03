@@ -553,7 +553,7 @@ export function PackDetail({ pack, onReview, focusKey, audited = false }: { pack
             </Button>
           )}
         </div>
-        {!firstParty && !pack.managed && (
+        {(!firstParty || pack.featured) && !pack.managed && (
           <Button size="sm" variant="ghost" icon={<Trash2 />} loading={busy === 'remove'} onClick={() => void remove()}>
             {t('packs.detail.remove')}
           </Button>

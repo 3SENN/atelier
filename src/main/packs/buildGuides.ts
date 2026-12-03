@@ -48,7 +48,9 @@ Import map names: "three" (0.186.1), "three/addons/…" (loaders/GLTFLoader.js, 
   const view = createWorldView(worldFile); scene.add(view.root, view.lights); scene.background = view.sky; view.ground is the mesh to raycast; view.rebuild(changed); view.dispose().
 - Not in kit 1 yet: Phaser, Preact, Rapier, walk/run/jump clips. Use plain canvas or DOM for 2D, or bundle a library yourself in a "bundled" app.
 - ${BRAND_NAME} UI, the browser's look for apps: /__atelier/kit/1/atelier-kit/ui.css (tokens, Inter, ax-* components; see guide "design").
-- Kit files are served at /__atelier/kit/1/ in the app's own origin; companion art is under /__atelier/kit/1/companion/.`,
+- Kit files are served at /__atelier/kit/1/ in the app's own origin; companion art is under /__atelier/kit/1/companion/.
+- Files: import { zipSync, unzipSync, strToU8 } from 'fflate' (ZIP and gzip). import * as pdfjs from 'pdfjs-dist', then pdfjs.GlobalWorkerOptions.workerSrc = '/__atelier/kit/1/pdfjs/pdf.worker.min.mjs' (read and draw PDFs). Don't bundle your own copies.
+- The look is automatic: every pack page gets the person's accent and light or dark mode on <html> (the variables ui.css reads, --atelier-accent, data-atelier-theme), live. Use the tokens; never hard-code colours.`,
 
   cast: `THE CAST (the person's companions as characters)
 On the app: cast: { min: 1, max: 2 }. Review line: "Uses your companions as characters (names and looks)".
@@ -115,7 +117,13 @@ For phones as controllers, a second screen, local multiplayer, a tool other devi
 - await atelier.files.save('story.md', textOrBytes)  // the person picks where; { saved, name }
 - await atelier.files.folder()  // asks once for a folder; then atelier.files.list('chapters'), atelier.files.read('chapters/one.md') (Uint8Array), atelier.files.write('chapters/one.md', text). Paths stay inside the folder; the person can take it back.
 - await atelier.files.own({ folder: true, note: 'Choose the data folder from your copy of the game' })  // copies the person's own files into the app's private space: { files: [paths] }; read them at atelier.files.ownUrl(path). They never leave this computer and are never part of the pack (for data the author can't ship).
-- Decode text with new TextDecoder().decode(data).`,
+- Decode text with new TextDecoder().decode(data).
+OPEN WITH (no files permission needed to receive; PK-19)
+- contributes.openWith: [{ id: "images", app: "main", accept: ["image/*", ".heic"] }]  // media types, families or extensions; manifestVersion 2
+  The app then shows as Open with <app> on downloads and in the file viewer, and as Open image with on pictures in a page.
+- atelier.files.onOpen((files) => { … })  // register once at start-up: [{ name, type, size, url }] now and each time more are sent
+  url is read-only, in the app's own origin: await (await fetch(url)).blob(), or <img src=url>. Nothing is copied; keep what you need.
+- Menus can act on pictures too: contributes.menus: [{ id, title, context: "image", run }].`,
 
   assets: `ASSET SLOTS AND ASSET PACKS
 On the app: assets: [{ id: "art", name: "Art", description: "Sprites and signs.", layout: "app/art" }] (slot ids unique in the pack; layout is the app's own folder for that slot).

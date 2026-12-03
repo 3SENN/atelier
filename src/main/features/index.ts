@@ -58,6 +58,7 @@ import { createDecisionsFeature } from '../decisions/feature' // quick decisions
 import { createPacksFeature } from '../packs/feature'
 // Settings › Privacy › Permissions
 import { createSystemPermissionsFeature } from '../systemPermissions'
+import { createPageToolsFeature } from '../pageTools/feature'
 
 // Main-process wiring as a list of feature modules. The seven core features
 // come first, in this order; the rest follow in dependency order.
@@ -117,6 +118,8 @@ export const FEATURES: Feature[] = [
   createPacksFeature(),
   // ── web apps feature ── (WA-01: websites saved as apps, listed in Workspace › Apps and the command bar)
   createWebAppsFeature(),
+  // ── page tools feature ── (PT-01 to PT-04: Save image as, screenshots, the colour picker, Open with; after packs, whose apps open files)
+  createPageToolsFeature(),
 ]
 
 /**

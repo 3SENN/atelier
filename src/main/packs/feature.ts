@@ -14,7 +14,7 @@ import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { app as electronApp, dialog, safeStorage, shell, type Session } from 'electron'
-import { APP_PACK_LIMITS, DEFAULT_PACK_INDEXES, PACK_APP_FILE_EXTENSION, PACK_ARCHIVE_EXTENSIONS, PACK_FILE_EXTENSION, PACK_MANIFEST_FILE, PACK_WORLD_FILE_EXTENSION, packsPageUrl, type PacksServices } from '@shared/packs'
+import { APP_PACK_LIMITS, DEFAULT_PACK_INDEXES, FEATURED_PACKS, PACK_APP_FILE_EXTENSION, PACK_ARCHIVE_EXTENSIONS, PACK_FILE_EXTENSION, PACK_MANIFEST_FILE, PACK_WORLD_FILE_EXTENSION, packsPageUrl, type PacksServices } from '@shared/packs'
 import { WORLDS_PACK_ID } from '@shared/worlds'
 import type { Services } from '@shared/services'
 import type { AppContext, Feature, ServiceParts, SessionInfo } from '../features/types'
@@ -36,6 +36,7 @@ import { AuthorKey, TrustedKeys, type KeyVault } from './signing'
 import type { SecretCipher } from './secrets'
 import { createServerIndicator } from './serverBar'
 import { PACK_SECRETS_FILE, PACK_SIGNINS_FILE, PackStore } from './store'
+import { appRoot } from '../resources'
 
 type Ns = PacksServices['packs']
 
@@ -115,7 +116,9 @@ export function createPacksFeature(): Feature {
     name: 'packs',
     app(app: AppContext): ServiceParts {
       // The community index comes with Atelier, but never into a smoke run, which reaches nothing outside the machine.
-      const store = new PackStore(app.dataDir, { firstParty: firstPartyPacks(), cipher: secretCipher(app.smoke), ...(app.smoke ? {} : { defaultIndexes: DEFAULT_PACK_INDEXES }) })
+      // PK-20: the featured packs come in out/featured/<id>/ (scripts/kit/build.mjs copies them there), inside the app.
+      const featured = FEATURED_PACKS.map((f) => ({ id: f.id, dir: join(appRoot(), 'out', 'featured', f.id) }))
+      const store = new PackStore(app.dataDir, { firstParty: firstPartyPacks(), featured, cipher: secretCipher(app.smoke), ...(app.smoke ? {} : { defaultIndexes: DEFAULT_PACK_INDEXES }) })
       const author = new AuthorKey(store.root, keyVault(app.smoke))
       const trusted = new TrustedKeys(store.root)
       const serverBar = createServerIndicator(app)

@@ -38,6 +38,7 @@ import {
   type PackLogLine,
   type PackManifest,
   type PackOptionalPermissions,
+  type PackPageTheme,
 } from '@shared/packs'
 
 /** Scripts that read a page for a pack run in their own world, out of the page's reach. */
@@ -70,6 +71,8 @@ export interface BridgeDeps {
   installedGrants(packId: string): { network: string[]; model: boolean } | null
   /** atelier.env: the pack's public values (docs/apps.md › Your own servers). */
   env?(ctx: PackContext): Record<string, string>
+  /** The browser's look for a pack page at boot (PK-21). */
+  theme?(): PackPageTheme
   /** Records a permission a pack just used (an organisation's audit log; a no-op without one). */
   audit?(ctx: PackContext, op: string, detail: string): void
   /** A request's headers with the pack's keys for its host, or null when nothing changes (atelier.fetch, hop by hop). */
@@ -121,6 +124,8 @@ export interface BridgeDeps {
     schedule(ctx: PackContext, op: 'notify.schedule' | 'notify.cancel' | 'notify.list', args: unknown[]): unknown
     /** atelier.files (docs/apps.md › Assets › Your own files): what the person picks, and nothing else on the disk. */
     files(sender: WebContents, ctx: PackContext, op: FilesOp, args: unknown[]): Promise<unknown>
+    /** atelier.files.onOpen: the files waiting for the sender's app (PK-19); the page listens from now on. */
+    opened(sender: WebContents, ctx: PackContext): unknown
     /** atelier.worlds (the world viewer) and atelier.world.context (an app opened from a world's place). */
     worlds?(sender: WebContents, ctx: PackContext, op: WorldsOp, args: unknown[]): Promise<unknown>
     /** atelier.server (docs/packs.md › A web server of its own): the app page's own web server, run by Atelier. */
@@ -215,6 +220,7 @@ const ARGS = {
   'files.read': z.tuple([relPath]),
   'files.write': z.tuple([relPath, fileData]),
   'files.own': z.tuple([z.object({ accept, multiple: z.boolean().optional(), folder: z.boolean().optional(), note: z.string().max(300).optional() }).strict()]),
+  'files.opened': z.tuple([]),
   'ai.ask': z.tuple([z.string().trim().min(1).max(50_000), aiOptions]),
   'ai.json': z.tuple([z.string().trim().min(1).max(50_000), aiOptions.extend({ schema: z.record(z.string(), z.unknown()) })]),
   'ai.stream': z.tuple([z.string().trim().min(1).max(50_000), aiOptions, aiId]),
@@ -559,6 +565,10 @@ export function createBridge(deps: BridgeDeps): Bridge {
         if (!p.files) return refuse(ctx, op, 'This pack has no files permission.')
         if (ctx.mode === 'test') return refuse(ctx, op, 'atelier.files isn’t used in test_pack: nobody is there to pick a file.')
         return deps.plugin.files(sender, ctx, op as FilesOp, args)
+      // PK-19: what the person sent the app. No permission: they chose to send it, and only an app's own page gets it.
+      case 'files.opened':
+        if (ctx.mode === 'test') return []
+        return deps.plugin.opened(sender, ctx)
       case 'assets.active':
         return deps.plugin.assets(sender, ctx, args[0] as string)
       case 'permissions.request':
@@ -651,7 +661,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
 
   const onInfo = (event: IpcMainEvent): void => {
     const ctx = checkSender(event, deps)
-    event.returnValue = ctx ? { id: ctx.packId, name: ctx.manifest.name, version: ctx.manifest.version, env: deps.env?.(ctx) ?? {} } : null
+    event.returnValue = ctx ? { id: ctx.packId, name: ctx.manifest.name, version: ctx.manifest.version, env: deps.env?.(ctx) ?? {}, ...(deps.theme ? { theme: deps.theme() } : {}) } : null
   }
 
   ipcMain.handle(PACK_IPC.bridge, onInvoke)

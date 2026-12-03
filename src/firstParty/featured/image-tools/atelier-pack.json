@@ -1,0 +1,39 @@
+{
+  "format": "atelier-pack",
+  "manifestVersion": 2,
+  "id": "image-tools",
+  "name": "Image tools",
+  "version": "1.0.0",
+  "description": "Convert, shrink, turn and flip images, one or many at once. Everything happens on this computer: nothing is uploaded.",
+  "author": { "name": "{brand}" },
+  "contributes": {
+    "apps": [
+      {
+        "id": "main",
+        "name": "Image tools",
+        "root": "app",
+        "entry": "index.html",
+        "build": "kit",
+        "kit": 1,
+        "kind": "tool",
+        "icon": "app/icon.svg"
+      }
+    ],
+    "openWith": [
+      {
+        "id": "images",
+        "app": "main",
+        "accept": ["image/png", "image/jpeg", "image/webp", "image/gif", "image/avif", "image/bmp", "image/svg+xml"]
+      }
+    ]
+  },
+  "permissions": {
+    "sites": [],
+    "network": [],
+    "pageScripts": false,
+    "notifications": false,
+    "model": false,
+    "clipboard": false,
+    "files": true
+  }
+}

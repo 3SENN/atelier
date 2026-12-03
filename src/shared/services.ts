@@ -26,6 +26,7 @@ import type { SiteEvent, SiteServices } from './services/sites'
 import type { SplitServiceAdditions, TabEvent, TabServices, TabsServiceAdditions } from './services/tabs'
 import type { DiagnosticsEvent, DiagnosticsServices } from './diagnostics'
 import type { HapticsServices } from './haptics'
+import type { OpenWithServices } from './openWith'
 import type { MigrationsEvent, MigrationsServices } from './migrations'
 import type { SystemEvent, SystemServices } from './system'
 import type { UpdatesEvent, UpdatesServices } from './updates'
@@ -249,7 +250,7 @@ export interface LayoutBounds {
   radius?: number
 }
 
-export interface Services extends CoreServices, AddressServices, TabServices, SiteServices, MenuServices, ChatServices, SettingsServices, UpdatesServices, DiagnosticsServices, MigrationsServices, SystemServices, HapticsServices {
+export interface Services extends CoreServices, AddressServices, TabServices, SiteServices, MenuServices, ChatServices, SettingsServices, UpdatesServices, DiagnosticsServices, MigrationsServices, SystemServices, HapticsServices, OpenWithServices {
   /** This month's spend on your own key and your budget (DS-18); Atelier sells nothing. */
   spend: {
     view(): SpendView

@@ -1,0 +1,247 @@
+/* Copyright (c) 2026 The Atelier Authors. All rights reserved.
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
+ * You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('electron', () => ({
+  app: { getPath: () => tmpdir(), isPackaged: false },
+  safeStorage: { isEncryptionAvailable: () => false },
+  session: { fromPartition: () => ({}) },
+}))
+
+import { BRAND_NAME } from '@shared/branding'
+import { PACK_MANIFEST_FILE, acceptLabel, acceptsFile, describePackPermissions, packAppAt, type PackApp, type PackManifest } from '@shared/packs'
+import { validatePack, type PackFiles } from '../src/main/packs/manifest'
+import { OpenedFiles } from '../src/main/packs/opened'
+import { servePack, type PackFileSource } from '../src/main/packs/sandbox'
+import { PackStore } from '../src/main/packs/store'
+import { openWithTargets, registerOpenWith } from '../src/main/openWith'
+
+// Open with (PK-19) and featured packs (PK-20): which files an app takes, how
+// they reach only that app's origin, and packs that come with the browser,
+// added with one click and loaded from their own folder.
+
+const dirs: string[] = []
+const tmp = (): string => {
+  const d = mkdtempSync(join(tmpdir(), 'atelier-open-with-test-'))
+  dirs.push(d)
+  return d
+}
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
+})
+
+const app = (over: Partial<PackApp> = {}): PackApp => ({ id: 'main', name: 'Image tools', root: 'app', entry: 'index.html', build: 'kit', kind: 'tool', kit: 1, ...over })
+
+const manifest = (over: Partial<PackManifest> = {}): PackManifest => ({
+  format: 'atelier-pack',
+  manifestVersion: 2,
+  id: 'image-tools',
+  name: 'Image tools',
+  version: '1.0.0',
+  description: 'Converts pictures.',
+  contributes: { apps: [app()], openWith: [{ id: 'images', app: 'main', accept: ['image/*', '.heic'] }] },
+  permissions: { sites: [], network: [], pageScripts: false, notifications: false, model: false, clipboard: false },
+  ...over,
+})
+
+const PAGE = '<!doctype html><html><head><title>x</title></head><body></body></html>'
+const files = (m: PackManifest): PackFiles =>
+  new Map([
+    [PACK_MANIFEST_FILE, Buffer.from(JSON.stringify(m))],
+    ['app/index.html', Buffer.from(PAGE)],
+  ])
+
+describe('which files an Open with entry takes (PK-19)', () => {
+  it('matches exact types, families and extensions', () => {
+    expect(acceptsFile(['image/*'], 'a.png', 'image/png')).toBe(true)
+    expect(acceptsFile(['image/png'], 'a.png', 'image/png; charset=binary')).toBe(true)
+    expect(acceptsFile(['image/png'], 'a.jpg', 'image/jpeg')).toBe(false)
+    expect(acceptsFile(['.csv'], 'Report.CSV', '')).toBe(true)
+    expect(acceptsFile(['text/csv'], 'report.csv', '')).toBe(false)
+    expect(acceptsFile(['image/*'], 'notes.txt', 'text/plain')).toBe(false)
+  })
+
+  it('words accept entries for the review', () => {
+    expect(acceptLabel('.csv')).toBe('CSV')
+    expect(acceptLabel('image/png')).toBe('PNG')
+    expect(acceptLabel('image/*')).toBe('image/*')
+    expect(acceptLabel('image/svg+xml')).toBe('SVG')
+    expect(acceptLabel('application/json')).toBe('JSON')
+  })
+
+  it('accepts openWith and image menus in a version 2 manifest, and names what it opens in the review', () => {
+    const m = manifest({ contributes: { apps: [app()], openWith: [{ id: 'images', app: 'main', accept: ['image/*', '.heic'] }], menus: [{ id: 'edit', title: 'Edit image', context: 'image', run: 'app:main' }] } })
+    const check = validatePack(files(m))
+    expect(check.ok).toBe(true)
+    const line = describePackPermissions(m).find((l) => l.kind === 'openWith')
+    expect(line?.level).toBe('info')
+    expect(String(line?.vars.types)).toMatch(/image\/\*/)
+    expect(String(line?.vars.types)).toMatch(/HEIC/)
+  })
+
+  it('refuses an openWith for an app it doesn’t have, a version 1 manifest, and accept entries that aren’t types', () => {
+    const noApp = validatePack(files(manifest({ contributes: { apps: [app()], openWith: [{ id: 'x', app: 'other', accept: ['image/*'] }] } })))
+    expect(noApp.ok).toBe(false)
+    expect(noApp.ok ? '' : noApp.problems.join(' ')).toMatch(/no app "other"/)
+    const v1 = validatePack(files(manifest({ manifestVersion: 1 })))
+    expect(v1.ok).toBe(false)
+    for (const bad of ['*', '*/*', 'image', '../x', 'image/png;x']) {
+      expect(validatePack(files(manifest({ contributes: { apps: [app()], openWith: [{ id: 'x', app: 'main', accept: [bad] }] } }))).ok, bad).toBe(false)
+    }
+  })
+})
+
+describe('the Open with registry', () => {
+  it('lists the browser’s own targets first, then by title, and only those taking every file', () => {
+    const offs = [
+      registerOpenWith({ id: 'pack:z/a', title: 'Zebra', owner: 'Z', icon: null, accept: ['image/*'], open: () => undefined }),
+      registerOpenWith({ id: 'pack:a/a', title: 'Alpaca', owner: 'A', icon: null, accept: ['image/png'], open: () => undefined }),
+      registerOpenWith({ id: 'files:viewer', title: 'Viewer', owner: null, icon: null, accept: ['image/*', 'text/*'], open: () => undefined }),
+    ]
+    try {
+      expect(openWithTargets([{ name: 'a.png', type: 'image/png' }]).map((t) => t.id)).toEqual(['files:viewer', 'pack:a/a', 'pack:z/a'])
+      expect(openWithTargets([{ name: 'a.png', type: 'image/png' }, { name: 'b.jpg', type: 'image/jpeg' }]).map((t) => t.id)).toEqual(['files:viewer', 'pack:z/a'])
+      expect(openWithTargets([])).toEqual([])
+    } finally {
+      for (const off of offs) off()
+    }
+    expect(openWithTargets([{ name: 'a.png', type: 'image/png' }])).toEqual([])
+  })
+})
+
+describe('files handed to an app', () => {
+  const file = (name = 'cat.png', over: Record<string, unknown> = {}) => ({ name, type: 'image/png', size: 3, bytes: new Uint8Array([1, 2, 3]), ...over })
+
+  it('grants unguessable, read-only addresses in the app’s own origin only', () => {
+    const opened = new OpenedFiles()
+    const [granted] = opened.grant('image-tools', 'main', [file()])
+    expect(granted?.url).toMatch(/^atelier-pack:\/\/image-tools\/__atelier\/opened\/[0-9a-f]{32}\/cat\.png$/)
+    const token = /opened\/([0-9a-f]{32})\//.exec(granted?.url ?? '')?.[1] as string
+    expect(opened.resolve('image-tools', token)?.bytes).toEqual(new Uint8Array([1, 2, 3]))
+    expect(opened.resolve('other-pack', token)).toBeNull()
+    opened.forgetPack('image-tools')
+    expect(opened.resolve('image-tools', token)).toBeNull()
+  })
+
+  it('keeps batches until the app’s page asks, and knows which pages listen', () => {
+    const opened = new OpenedFiles()
+    opened.queue('image-tools', 'main', opened.grant('image-tools', 'main', [file('a.png')]))
+    opened.queue('image-tools', 'main', opened.grant('image-tools', 'main', [file('b.png')]))
+    expect(opened.listens(7, 'image-tools', 'main')).toBe(false)
+    expect(opened.take('image-tools', 'main', 7).map((f) => f.name)).toEqual(['a.png', 'b.png'])
+    expect(opened.listens(7, 'image-tools', 'main')).toBe(true)
+    expect(opened.take('image-tools', 'main', 7)).toEqual([])
+    opened.forgetPage(7)
+    expect(opened.listens(7, 'image-tools', 'main')).toBe(false)
+  })
+
+  it('lets grants expire and refuses too many or too big', () => {
+    let now = 0
+    const opened = new OpenedFiles(() => now)
+    const [granted] = opened.grant('image-tools', 'main', [file()])
+    const token = /opened\/([0-9a-f]{32})\//.exec(granted?.url ?? '')?.[1] as string
+    now = 13 * 60 * 60 * 1000
+    expect(opened.resolve('image-tools', token)).toBeNull()
+    expect(() => opened.grant('image-tools', 'main', Array.from({ length: 51 }, (_, i) => file(`${i}.png`)))).toThrow()
+    expect(() => opened.grant('image-tools', 'main', [file('huge.png', { size: 600 * 1024 * 1024 })])).toThrow()
+  })
+
+  it('serves a granted file as data with its own type, never as a page that runs, and nothing else under opened/', async () => {
+    const opened = new OpenedFiles()
+    const dir = tmp()
+    const path = join(dir, 'report.csv')
+    writeFileSync(path, 'a,b\n1,2\n')
+    const [onDisk] = opened.grant('data-tools', 'main', [{ name: 'report.csv', type: 'text/csv', size: 8, path }])
+    const [inMemory] = opened.grant('data-tools', 'main', [file('cat.png')])
+    const apps = [app()]
+    const source: PackFileSource = { file: () => null, appAt: (_id, p) => packAppAt(apps, p), toolHost: () => null, opened: (packId, token) => opened.resolve(packId, token) }
+    const csv = await servePack(source, 'data-tools', onDisk?.url as string)
+    expect(csv.status).toBe(200)
+    expect(csv.headers.get('content-type')).toBe('text/csv')
+    expect(csv.headers.get('content-security-policy')).toMatch(/sandbox/)
+    expect(await csv.text()).toBe('a,b\n1,2\n')
+    const ranged = await servePack(source, 'data-tools', onDisk?.url as string, 'installed', 'bytes=0-2')
+    expect(ranged.status).toBe(206)
+    expect(await ranged.text()).toBe('a,b')
+    const png = await servePack(source, 'data-tools', inMemory?.url as string)
+    expect(new Uint8Array(await png.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
+    // Another pack's origin, a test run, or a made-up token: nothing.
+    expect((await servePack(source, 'image-tools', (onDisk?.url as string).replace('data-tools', 'image-tools'))).status).toBe(404)
+    expect((await servePack(source, 'data-tools', onDisk?.url as string, 'test')).status).toBe(404)
+    expect((await servePack(source, 'data-tools', `atelier-pack://data-tools/__atelier/opened/${'0'.repeat(32)}/x`)).status).toBe(404)
+  })
+})
+
+describe('featured packs (PK-20)', () => {
+  const featuredDir = (m: PackManifest = manifest({ author: { name: '{brand}' } })): string => {
+    const dir = join(tmp(), m.id)
+    mkdirSync(join(dir, 'app'), { recursive: true })
+    writeFileSync(join(dir, PACK_MANIFEST_FILE), JSON.stringify(m))
+    writeFileSync(join(dir, 'app', 'index.html'), PAGE)
+    return dir
+  }
+
+  it('reads nothing but the manifest until added, then loads with its app’s files on disk and the brand filled in', () => {
+    const dir = featuredDir()
+    const store = new PackStore(tmp(), { featured: [{ id: 'image-tools', dir }] })
+    expect(store.get('image-tools')).toBeUndefined()
+    expect(store.featured()).toEqual([expect.objectContaining({ id: 'image-tools', added: false })])
+    const added = store.addFeatured('image-tools')
+    expect(added.entry.enabled).toBe(true)
+    expect(added.firstParty).toBe(true)
+    expect(added.manifest.author?.name).toBe(BRAND_NAME)
+    expect(store.file('image-tools', 'app/index.html')).toBeNull()
+    expect(store.diskPath('image-tools', 'app/index.html')).toBe(join(dir, 'app', 'index.html'))
+    expect(store.isFeatured('image-tools')).toBe(true)
+    expect(store.featured()[0]?.added).toBe(true)
+  })
+
+  it('stays added across starts, goes back to Featured when removed, and keeps its id from other packs', () => {
+    const dataDir = tmp()
+    const dir = featuredDir()
+    new PackStore(dataDir, { featured: [{ id: 'image-tools', dir }] }).addFeatured('image-tools')
+    const again = new PackStore(dataDir, { featured: [{ id: 'image-tools', dir }] })
+    expect(again.get('image-tools')?.entry.enabled).toBe(true)
+    expect(again.get('image-tools')?.problems).toEqual([])
+    expect(() => again.install(files(manifest()), { source: { kind: 'file' }, signature: 'unsigned', keyId: null, enable: true })).toThrow(/comes with/)
+    again.remove('image-tools')
+    expect(again.get('image-tools')).toBeUndefined()
+    expect(again.featured()[0]?.added).toBe(false)
+  })
+
+  it('refuses to add one whose folder is missing, without leaving it listed', () => {
+    const store = new PackStore(tmp(), { featured: [{ id: 'image-tools', dir: join(tmp(), 'missing') }] })
+    expect(() => store.addFeatured('image-tools')).toThrow()
+    expect(store.get('image-tools')).toBeUndefined()
+    expect(() => store.addFeatured('not-featured')).toThrow()
+  })
+})
+
+describe('the featured packs that come with the browser', () => {
+  it('each folder is a valid pack named in FEATURED_PACKS, with readable code, an app and Open with', async () => {
+    const { readdirSync, existsSync } = await import('node:fs')
+    const { readPackFolder } = await import('../src/main/packs/files')
+    const { FEATURED_PACKS } = await import('@shared/packs')
+    const root = join(__dirname, '..', 'src', 'firstParty', 'featured')
+    const folders = readdirSync(root).filter((d) => existsSync(join(root, d, PACK_MANIFEST_FILE))).sort()
+    expect(folders).toEqual(FEATURED_PACKS.map((f) => f.id).sort())
+    for (const id of folders) {
+      const files = readPackFolder(join(root, id))
+      const check = validatePack(files)
+      expect(check.ok ? [] : check.problems, id).toEqual([])
+      if (!check.ok) continue
+      const m = check.pack.manifest
+      expect(m.id).toBe(id)
+      expect(m.author?.name).toBe('{brand}')
+      expect(m.contributes.apps?.every((a) => a.build === 'kit'), `${id} is a readable kit app`).toBe(true)
+      expect((m.contributes.openWith ?? []).length, `${id} opens files`).toBeGreaterThan(0)
+      expect(m.permissions.network, `${id} reaches no network`).toEqual([])
+    }
+  })
+})
