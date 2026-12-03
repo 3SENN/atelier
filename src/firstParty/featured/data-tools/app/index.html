@@ -1,0 +1,220 @@
+<!doctype html>
+<!-- Copyright (c) 2026 The Atelier Authors. All rights reserved.
+   - This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this file,
+   - You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Data tools</title>
+    <link rel="icon" href="./icon.svg" />
+    <link rel="stylesheet" href="/__atelier/kit/1/atelier-kit/ui.css" />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./main.js"></script>
+  </head>
+  <body>
+    <div class="shell">
+      <header class="bar">
+        <div class="bar__title">
+          <h1 id="title" class="bar__name" data-t>Data tools</h1>
+          <p id="meta" class="bar__meta" hidden></p>
+        </div>
+        <p id="notice" class="bar__notice" role="status" hidden></p>
+        <span class="ax-spacer"></span>
+        <div id="docs-wrap" class="bar__docs" hidden>
+          <label class="ax-sr-only" for="docs" data-t>Open files</label>
+          <select id="docs" class="ax-select"></select>
+        </div>
+        <button id="open" class="ax-btn" type="button">
+          <svg data-icon="open" class="ax-icon"></svg><span data-t>Open file…</span>
+        </button>
+        <button id="convert" class="ax-btn ax-btn--primary" type="button" disabled>
+          <svg data-icon="save" class="ax-icon"></svg><span data-t>Convert and save…</span>
+        </button>
+      </header>
+
+      <div id="tools" class="tools" hidden>
+        <div id="filter-wrap" class="search">
+          <svg data-icon="search" class="ax-icon search__icon"></svg>
+          <input id="filter" class="ax-input search__input" type="search" placeholder="Filter rows" aria-label="Filter rows" data-t-placeholder data-t-label autocomplete="off" spellcheck="false" />
+        </div>
+        <select id="filter-column" class="ax-select tools__column" aria-label="Look in" data-t-label></select>
+        <span id="count" class="tools__count ax-num"></span>
+        <span class="ax-spacer"></span>
+        <div id="modes" class="ax-segmented" role="radiogroup" aria-label="View" data-t-label hidden>
+          <button type="button" role="radio" aria-checked="true" data-value="table" data-t>Table</button>
+          <button type="button" role="radio" aria-checked="false" data-value="tree" tabindex="-1" data-t>Tree</button>
+        </div>
+        <label id="header-wrap" class="ax-check tools__header" hidden>
+          <input id="header" type="checkbox" />
+          <span data-t>First row has the column names</span>
+        </label>
+        <label id="read-as-wrap" class="tools__read-as" hidden>
+          <span class="ax-small" data-t>Read as</span>
+          <select id="read-as" class="ax-select">
+            <option value="auto" data-t>Automatic</option>
+            <option value="csv," data-t>CSV</option>
+            <option value="csv;" data-t>CSV with semicolons</option>
+            <option value="csv|" data-t>CSV with pipes</option>
+            <option value="tsv" data-t>TSV</option>
+            <option value="json" data-t>JSON</option>
+            <option value="jsonl" data-t>JSON Lines</option>
+          </select>
+        </label>
+        <button id="columns-toggle" class="ax-btn ax-btn--ghost" type="button" aria-controls="columns" aria-expanded="true">
+          <svg data-icon="columns" class="ax-icon"></svg><span data-t>Columns</span>
+        </button>
+      </div>
+
+      <main id="main" class="main">
+        <section id="start" class="start ax-empty" aria-labelledby="start-title">
+          <svg data-icon="data" class="ax-icon"></svg>
+          <h2 id="start-title" class="ax-empty__title" data-t>Open a data file</h2>
+          <p data-t>CSV, TSV, JSON and JSON Lines, up to 50 MB.</p>
+          <p class="start__how">
+            <span data-t>Drop a file here, or paste data with</span>
+            <kbd id="paste-key" class="ax-kbd">Ctrl+V</kbd>.
+          </p>
+          <button id="start-open" class="ax-btn ax-btn--primary ax-btn--lg" type="button" data-t>Open file…</button>
+          <p class="start__private ax-small">
+            <svg data-icon="lock" class="ax-icon"></svg>
+            <span data-t>Your data stays on this computer. Data tools reads it right here and sends nothing anywhere.</span>
+          </p>
+        </section>
+
+        <section id="loading" class="loading" hidden>
+          <p id="loading-text" class="loading__text"></p>
+          <progress id="progress" class="ax-progress loading__bar" max="1" aria-labelledby="loading-text"></progress>
+        </section>
+
+        <section id="problem" class="problem" hidden>
+          <div id="problem-box" class="ax-notice ax-notice--danger problem__box" role="alert">
+            <svg data-icon="alert" class="ax-icon problem__icon"></svg>
+            <div class="problem__body">
+              <p id="problem-title" class="problem__title"></p>
+              <p id="problem-text"></p>
+              <pre id="problem-excerpt" class="problem__excerpt" hidden></pre>
+              <details id="problem-details" class="problem__details" hidden>
+                <summary data-t>Details</summary>
+                <p id="problem-detail" class="ax-small"></p>
+              </details>
+            </div>
+          </div>
+          <div id="problem-formats-wrap" class="problem__row" hidden>
+            <span class="ax-small" data-t>Try reading it as</span>
+            <div id="problem-formats" class="ax-cluster"></div>
+          </div>
+          <div class="problem__row">
+            <button id="problem-retry" class="ax-btn" type="button" hidden data-t>Try again</button>
+            <button id="problem-open" class="ax-btn" type="button" data-t>Open another file…</button>
+          </div>
+        </section>
+
+        <div id="table-view" class="table-view" hidden>
+          <div class="table-view__main">
+            <p id="ragged" class="ax-notice ax-notice--warning table-view__ragged" hidden></p>
+            <div id="grid" class="grid" aria-readonly="true"></div>
+          </div>
+          <aside id="columns" class="columns" aria-labelledby="columns-title">
+            <h2 id="columns-title" class="columns__title" data-t>Columns</h2>
+            <p id="columns-hint" class="columns__hint"></p>
+            <ul id="column-list" class="columns__list"></ul>
+          </aside>
+        </div>
+
+        <div id="tree-view" class="tree-view" hidden>
+          <div class="tree-view__bar">
+            <div id="tree-tables" class="ax-cluster"></div>
+            <span class="ax-spacer"></span>
+            <button id="expand-all" class="ax-btn ax-btn--sm ax-btn--ghost" type="button" data-t>Expand all</button>
+            <button id="collapse-all" class="ax-btn ax-btn--sm ax-btn--ghost" type="button" data-t>Collapse all</button>
+          </div>
+          <div id="tree" class="tree"></div>
+        </div>
+      </main>
+
+      <footer id="cellbar" class="cellbar" hidden>
+        <span id="cell-where" class="cellbar__where"></span>
+        <span id="cell-value" class="cellbar__value"></span>
+      </footer>
+    </div>
+
+    <div id="drop" class="drop" hidden aria-hidden="true">
+      <p class="drop__text" data-t>Drop to open</p>
+    </div>
+    <p id="live" class="ax-sr-only" role="status" aria-live="polite"></p>
+    <input id="file-input" type="file" accept=".csv,.tsv,.tab,.json,.jsonl,.ndjson,.txt,text/csv,text/tab-separated-values,application/json" multiple hidden />
+
+    <dialog id="convert-dialog" class="ax-dialog convert" aria-labelledby="convert-title">
+      <form method="dialog" class="convert__form">
+        <h2 id="convert-title" data-t>Convert and save</h2>
+        <p id="convert-source" class="convert__source"></p>
+
+        <div class="ax-field">
+          <span id="target-label" class="ax-label" data-t>Format</span>
+          <div id="target" class="ax-segmented ax-segmented--full" role="radiogroup" aria-labelledby="target-label">
+            <button type="button" role="radio" aria-checked="true" data-value="csv">CSV</button>
+            <button type="button" role="radio" aria-checked="false" tabindex="-1" data-value="tsv">TSV</button>
+            <button type="button" role="radio" aria-checked="false" tabindex="-1" data-value="json">JSON</button>
+            <button type="button" role="radio" aria-checked="false" tabindex="-1" data-value="jsonl" data-t>JSON Lines</button>
+          </div>
+        </div>
+
+        <div id="opt-delimiter-field" class="ax-field">
+          <label class="ax-label" for="opt-delimiter" data-t>Separator</label>
+          <select id="opt-delimiter" class="ax-select">
+            <option value="," data-t>Comma</option>
+            <option value=";" data-t>Semicolon (Excel in Dutch and other languages)</option>
+          </select>
+        </div>
+
+        <div id="opt-text" class="convert__checks">
+          <div>
+            <label class="ax-check"><input id="opt-guard" type="checkbox" aria-describedby="opt-guard-hint" /> <span data-t>Protect against spreadsheet formulas</span></label>
+            <p id="opt-guard-hint" class="ax-hint convert__hint" data-t>Puts a ' before cells that start with =, +, - or @, so a spreadsheet shows them as text instead of running them. Plain numbers stay as they are.</p>
+          </div>
+          <div>
+            <label class="ax-check"><input id="opt-bom" type="checkbox" aria-describedby="opt-bom-hint" /> <span data-t>For Excel</span></label>
+            <p id="opt-bom-hint" class="ax-hint convert__hint" data-t>Adds an invisible mark at the start, so Excel shows accented letters correctly.</p>
+          </div>
+        </div>
+
+        <div id="opt-layout-field" class="ax-field">
+          <span id="layout-label" class="ax-label" data-t>Layout</span>
+          <div id="layout" class="ax-segmented" role="radiogroup" aria-labelledby="layout-label">
+            <button type="button" role="radio" aria-checked="true" data-value="pretty" data-t>Readable</button>
+            <button type="button" role="radio" aria-checked="false" tabindex="-1" data-value="compact" data-t>Compact</button>
+          </div>
+        </div>
+
+        <div id="opt-typed-field">
+          <label class="ax-check"><input id="opt-typed" type="checkbox" aria-describedby="opt-typed-hint" /> <span data-t>Numbers and true or false as values</span></label>
+          <p id="opt-typed-hint" class="ax-hint convert__hint" data-t>Off keeps every cell as text, exactly as it is in the file.</p>
+        </div>
+
+        <div id="opt-shown-field">
+          <label class="ax-check"><input id="opt-shown" type="checkbox" /> <span id="opt-shown-label"></span></label>
+        </div>
+
+        <div class="ax-field">
+          <span class="convert__preview-head">
+            <span id="preview-label" class="ax-label" data-t>Preview</span>
+            <span id="convert-preview-hint" class="ax-hint"></span>
+          </span>
+          <pre id="convert-preview" class="convert__preview" tabindex="0" aria-labelledby="preview-label"></pre>
+        </div>
+
+        <progress id="convert-progress" class="ax-progress" max="1" aria-label="Writing" data-t-label hidden></progress>
+        <p id="convert-note" class="convert__note ax-small" role="status"></p>
+
+        <div class="ax-dialog__actions">
+          <button class="ax-btn ax-btn--ghost" type="submit" value="close" data-t>Close</button>
+          <button id="convert-copy" class="ax-btn" type="button" data-t>Copy</button>
+          <button id="convert-save" class="ax-btn ax-btn--primary" type="button" data-t>Save…</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>
