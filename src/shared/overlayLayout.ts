@@ -104,24 +104,37 @@ export function placeSurface(anchor: Rect, size: { width: number; height: number
  * OV-01a: room around a surface in the interactive view for its shadow. The
  * view is a native child view only as big as what it shows, so a shadow
  * reaching past its edge was cut straight: the grey square behind rounded
- * menus, popovers, toasts and the working pill. Menus and popovers get room
- * for their shadow; a hint that stays over the page gets a little, since the
- * view swallows clicks there; full-size surfaces get none. overlay.css keeps
- * the surfaces' shadows inside these margins, and main and the renderer grow
- * each rect by the same amount, so their unions (the view and its origin)
- * stay equal.
+ * menus, popovers, toasts and the working pill. Menus, popovers and dialogs
+ * get room for their shadow. Whatever stays over a page that is still in use
+ * gets only the small room, since a page click in it lands on the view and is
+ * lost: hints, and surfaces that ignore outside clicks without blocking the
+ * page (the find bar, a permission prompt, the agent notice). Full-size
+ * surfaces get none. overlay.css keeps each room's shadows inside it (the
+ * frame's data-room), and main and the renderer grow each rect by the same
+ * amount, so their unions (the view and its origin) stay equal.
  */
-export const SHADOW_BLEED = { menu: 16, hint: 8 } as const
+export const SHADOW_BLEED = { menu: 16, hint: 6 } as const
 
-/** How far a surface's rect grows in the interactive view for its shadow. */
-export function shadowBleed(policy: Pick<SurfacePolicy, 'size' | 'layer'>): number {
-  if (policy.size !== 'fixed') return 0
-  return policy.layer === 'hint' ? SHADOW_BLEED.hint : SHADOW_BLEED.menu
+/** Which room a surface gets for its shadow (OV-01a). */
+export type ShadowRoom = keyof typeof SHADOW_BLEED | 'none'
+
+export function shadowRoom(policy: Pick<SurfacePolicy, 'size' | 'layer' | 'outsideClick' | 'blocksPage'>): ShadowRoom {
+  if (policy.size !== 'fixed') return 'none'
+  // The page stays in use around it, so its room is kept to what holds the least page clicks.
+  if (policy.layer === 'hint' || (policy.outsideClick === 'ignore' && !policy.blocksPage)) return 'hint'
+  return 'menu'
 }
 
-/** A rect grown by `by` on every side. */
+/** How far a surface's rect grows in the interactive view for its shadow. */
+export function shadowBleed(policy: Pick<SurfacePolicy, 'size' | 'layer' | 'outsideClick' | 'blocksPage'>): number {
+  const room = shadowRoom(policy)
+  return room === 'none' ? 0 : SHADOW_BLEED[room]
+}
+
+/** A rect grown by `by` on every side. An empty rect (nothing drawn yet, or hidden) stays empty. */
 export function growRect(rect: Rect, by: number): Rect {
-  return by > 0 ? { x: rect.x - by, y: rect.y - by, width: rect.width + 2 * by, height: rect.height + 2 * by } : rect
+  if (by <= 0 || rect.width <= 0 || rect.height <= 0) return rect
+  return { x: rect.x - by, y: rect.y - by, width: rect.width + 2 * by, height: rect.height + 2 * by }
 }
 
 /** The smallest rect holding every non-empty rect, or null when there are none. */

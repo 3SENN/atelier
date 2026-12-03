@@ -59,7 +59,17 @@ export const shots: ShotSpec[] = [
     name: 'settings-clear-data',
     async run(ctx) {
       await openSettings(ctx, 'privacy?clear=1')
-      await ctx.shot('settings-clear-data')
+      try {
+        await ctx.shot('settings-clear-data')
+      } finally {
+        // The dialog is the settings page's own (not an overlay surface the shot closes), so it is cancelled here,
+        // and the tab leaves ?clear=1, or it would show behind the shots after this one.
+        const dialog = `document.querySelector('.sp-clear')?.closest('[role="dialog"], [role="alertdialog"]')`
+        await ctx.chrome.click(/^Cancel$/, dialog, 3000).catch(() => ctx.chrome.escape())
+        await ctx.chrome.until(`return !document.querySelector('.sp-clear')`, 3000, 'the clear-data dialog to close')
+        ctx.tabs.openInternal('atelier://settings/privacy')
+        await waitFor(() => ctx.tabs.snapshot().tabs.some((t) => t.url.startsWith('atelier://settings/privacy') && !t.url.includes('clear=')), 5000, 'Settings › Privacy without ?clear=1')
+      }
     },
   },
 ]

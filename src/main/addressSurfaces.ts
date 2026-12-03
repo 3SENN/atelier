@@ -135,7 +135,12 @@ export class AddressSurfaces {
       this.#loading.add(tab.id)
       if (this.#bubble.tabId === tab.id) this.#bubble.hide()
     } else this.#loading.delete(tab.id)
-    if (this.#win.tabs.isChromeDrawn(tab)) return
+    // The chrome draws this page (about:blank, an Atelier or error page): no bar. One opened while the
+    // page was still a website (a load into about:blank, or one that failed into an error page) goes too.
+    if (this.#win.tabs.isChromeDrawn(tab)) {
+      this.#dropProgress(tab.id)
+      return
+    }
     let entry = this.#progress.get(tab.id)
     if (info.loadStage === 'idle') {
       if (entry) this.#dropProgress(tab.id)
