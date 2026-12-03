@@ -27,8 +27,9 @@ import {
 } from '@shared/packs'
 import { isFlagOn } from '@shared/flags'
 import { registerClientTool, type ClientTool, type ClientToolContext, type ToolSetup } from '../agent/tools/registry'
+import { defuseTag, untrusted } from '../agent/untrusted'
 import { COMPANION_FILE_REFS } from './companionFiles'
-import { packResultBlock } from './toolResult'
+import { PACK_RESULT_TEXT_MAX, packResultBlock } from './toolResult'
 import type { FileHandoff } from './runtime'
 import { GUIDE_TOPICS, buildGuide } from './buildGuides'
 import { BUILD_CONTEXT } from './service'
@@ -217,7 +218,11 @@ ${BUILD_CONTEXT}`,
     async run(args, ctx) {
       if (args.action === 'find') {
         const found = findAppMethods(deps, args.query ?? '')
-        return { content: found.length > 0 ? json(found) : 'No app the person installed offers a matching service to companions.' }
+        if (found.length === 0) return { content: 'No app the person installed offers a matching service to companions.' }
+        // CH-52: names, descriptions and schemas come from the packs' manifests. Defused and capped before
+        // they're wrapped, so the result cap never takes the block's closing tag.
+        const listed = defuseTag(json(found))
+        return { content: untrusted('the installed packs’ manifests', listed.length > PACK_RESULT_TEXT_MAX ? `${listed.slice(0, PACK_RESULT_TEXT_MAX)}\n… (cut: find with more words lists fewer)` : listed) }
       }
       if (!args.service || !args.method) return { content: 'Give service and method (from find) to call one.', isError: true }
       const providerId = deps.runtime.providerOf(args.service)
@@ -227,7 +232,8 @@ ${BUILD_CONTEXT}`,
         const value = await deps.runtime.callService('companion', args.service, args.method, args.input ?? {}, deps.handoff?.(ctx))
         return { content: packResultBlock(providerId, `${args.service}.${args.method}`, typeof value === 'string' ? value : json(value)) }
       } catch (err) {
-        return { content: `${args.service}.${args.method} failed: ${err instanceof Error ? err.message : String(err)}`, isError: true }
+        // CH-52: a failure can carry the pack's own words (its error, its schema), so they come as data.
+        return { content: `${args.service}.${args.method} failed.\n${untrusted(`the ${providerId} pack`, err instanceof Error ? err.message : String(err))}`, isError: true }
       }
     },
   } satisfies ClientTool<z.infer<typeof useInput>>)

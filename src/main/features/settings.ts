@@ -109,12 +109,16 @@ export function notifyRoutineResult(routine: { name: string }, run: { ok: boolea
   })
 }
 
-/** ST-62: once a month, when the budget first pauses a scheduled routine, naming it. */
-export function notifyBudgetPaused(routine: { name: string }): void {
+/**
+ * ST-62: the budget paused background work (AgentHost.budgetPaused calls this
+ * once a month): a scheduled routine, named, or the nightly tidy or an
+ * activity note. It asks you to decide about the budget, so it's Needs you.
+ */
+export function notifyBudgetPaused(name?: string): void {
   notifications.notify({
-    category: 'routine-results',
+    category: 'needs-you',
     title: mainT('settings.notify.budget.title'),
-    body: mainT('settings.notify.budget.body', { name: routine.name }),
+    body: name ? mainT('settings.notify.budget.body', { name }) : mainT('settings.notify.budget.bodyBackground'),
     target: { url: 'atelier://settings/you' },
   })
 }

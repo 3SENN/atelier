@@ -335,4 +335,49 @@ describe('files through services (PK-22)', () => {
     expect(outputName('..hidden')).toBe('hidden')
     expect(outputName('')).toBe('file')
   })
+
+  it('takes a file only in a field its schema marks x-atelier-file, and names any other', async () => {
+    const { unmarkedFileRef } = await import('../src/main/packs/fileRefs')
+    const schema = {
+      type: 'object',
+      properties: {
+        file: { type: 'object', 'x-atelier-file': true },
+        files: { type: 'array', items: { type: 'object', 'x-atelier-file': true } },
+        pair: { type: 'array', prefixItems: [{ $ref: '#/$defs/file' }, { type: 'string' }] },
+        either: { anyOf: [{ type: 'string' }, { type: 'object', 'x-atelier-file': true }] },
+        options: { type: 'object' },
+      },
+      $defs: { file: { type: 'object', 'x-atelier-file': true } },
+    }
+    expect(unmarkedFileRef({ file: { $file: 'a' }, files: [{ $file: 'b' }, { $file: 'c' }], pair: [{ $file: 'd' }, 'x'], either: { $file: 'e' }, options: { size: 2 } }, schema)).toBeNull()
+    expect(unmarkedFileRef({ options: { $file: 'x' } }, schema)).toBe('options')
+    expect(unmarkedFileRef({ pair: ['x', { $file: 'y' }] }, schema)).toBe('pair[1]')
+    expect(unmarkedFileRef({ extra: { inner: [{ $file: 'z' }] } }, schema)).toBe('extra.inner[0]')
+    expect(unmarkedFileRef({ $file: 'top' }, schema)).toBe('input')
+    expect(unmarkedFileRef({ file: { $file: 'a' } }, { type: 'object' })).toBe('file')
+    expect(unmarkedFileRef({ note: 'no files' }, { type: 'object' })).toBeNull()
+  })
+
+  it('lets every file field of the featured packs take files, as they mark them (PK-20)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { unmarkedFileRef } = await import('../src/main/packs/fileRefs')
+    type Field = { 'x-atelier-file'?: boolean; items?: { 'x-atelier-file'?: boolean } }
+    for (const id of ['pdf-tools', 'data-tools', 'image-tools']) {
+      const manifest = JSON.parse(readFileSync(join(__dirname, '..', 'src', 'firstParty', 'featured', id, 'atelier-pack.json'), 'utf8')) as PackManifest
+      let fields = 0
+      for (const svc of manifest.provides ?? []) {
+        for (const [method, spec] of Object.entries(svc.methods)) {
+          const input: Record<string, unknown> = {}
+          for (const [key, field] of Object.entries((spec.input.properties ?? {}) as Record<string, Field>)) {
+            if (field['x-atelier-file'] === true) input[key] = { $file: 'library:1' }
+            else if (field.items?.['x-atelier-file'] === true) input[key] = [{ $file: 'library:1' }, { $file: 'library:2' }]
+            else continue
+            fields++
+          }
+          expect(unmarkedFileRef(input, spec.input), `${id} ${svc.service}.${method}`).toBeNull()
+        }
+      }
+      expect(fields, id).toBeGreaterThan(0)
+    }
+  })
 })

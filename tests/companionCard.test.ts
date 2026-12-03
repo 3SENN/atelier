@@ -17,6 +17,7 @@ import { biasPalettes, hexToHsl, paletteScore, pickPalette } from '../src/render
 import { shareColors, shareLayout } from '../src/renderer/src/companion-card/logic/share'
 import { breadcrumbs, filterFiles, sortFiles } from '../src/renderer/src/companion-card/logic/files'
 import { SKILL_NAME, skillMatches, skillNameInput } from '../src/renderer/src/companion-card/logic/skills'
+import { importReviewParts } from '../src/renderer/src/companion-card/logic/importReview'
 
 const list = [
   { id: 'a', hidden: false },
@@ -308,5 +309,26 @@ describe('files and skills', () => {
     expect(SKILL_NAME.test('-bad')).toBe(false)
     expect(skillMatches({ name: 'weekly-report', description: 'Sums up my week' }, 'week sums')).toBe(true)
     expect(skillMatches({ name: 'weekly-report', description: '' }, 'month')).toBe(false)
+  })
+})
+
+describe('the companion file review (CO-14)', () => {
+  const none = { instructions: '', skills: [], routines: [], model: null, effort: null, memoryFiles: 0 }
+
+  it('shows only what the file brings, and a file that brings none of it says so', () => {
+    expect(importReviewParts(none)).toEqual([])
+    expect(importReviewParts({ ...none, instructions: '  ' })).toEqual([])
+    expect(importReviewParts({ ...none, routines: [{ name: 'Brief', prompt: 'Brief me', schedule: { kind: 'daily', time: '08:00', days: [] } }] })).toEqual(['routines'])
+    expect(importReviewParts({ ...none, effort: 'high' })).toEqual(['model'])
+    expect(
+      importReviewParts({
+        instructions: 'Be brief.',
+        skills: [{ name: 'recap', description: '', instructions: 'Recap.', steps: [], files: [] }],
+        routines: [{ name: 'Brief', prompt: 'Brief me', schedule: { kind: 'daily', time: '08:00', days: [] } }],
+        model: 'claude-opus-5-5',
+        effort: null,
+        memoryFiles: 2,
+      }),
+    ).toEqual(['instructions', 'skills', 'routines', 'model', 'memory'])
   })
 })

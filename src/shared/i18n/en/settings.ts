@@ -256,7 +256,7 @@ export const settings = {
   'settings.notifications.enabled': 'Allow notifications',
   'settings.notifications.enabled.description': 'Approvals and questions stay until you answer them. A chat’s notifications clear once you look at it.',
   'settings.notifications.categories': 'Notify me about',
-  'settings.notifications.category.needsYou.description': 'Approvals, questions and connectors that need reconnecting.',
+  'settings.notifications.category.needsYou.description': 'Approvals, questions, connectors that need reconnecting, and a monthly budget that’s reached.',
   'settings.notifications.category.chatUpdates.description': 'A chat finished its work, or couldn’t.',
   'settings.notifications.category.routineResults.description': 'A routine ran and its result is ready.',
   'settings.notifications.category.meetings.description': 'A meeting is starting, or its notes are ready.',
@@ -490,6 +490,8 @@ export const settings = {
   'settings.notify.routine.body': 'Click to open the result.',
   'settings.notify.budget.title': 'This month’s budget is reached',
   'settings.notify.budget.body': '{name} and other scheduled work will wait until next month. Chats you start still work. Click to change the budget.',
+  'settings.notify.budget.bodyBackground': 'Scheduled routines, the nightly memory tidy and activity notes wait until next month. Chats you start still work. Click to change the budget.',
+  'settings.budget.paused': 'This month’s budget is reached, so background work is paused until next month. Raise or clear the budget in Settings › You to go on.',
   'settings.tip.firstDone': 'Finished chats stay in your sidebar until you archive them. All chats keeps every one.',
   'settings.tip.firstNotification': '{brand} sends notifications when a chat needs you. Choose which in Settings › Notifications.',
   // Settings › Model and key › Abilities, true on both engines.

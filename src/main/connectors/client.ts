@@ -10,6 +10,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { JSONRPCMessageSchema, type JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js'
 import type { BetaToolResultBlockParam } from '@anthropic-ai/sdk/resources/beta/messages/messages'
+import { ownBlock } from '../agent/untrusted'
 
 // Atelier's own MCP client: streamable HTTP for localhost, private and
 // custom-header servers (and for listing any server's tools), and stdio for
@@ -234,7 +235,8 @@ export function toToolContent(content: unknown, structured?: unknown): BetaToolR
   }
   if (blocks.length === 0 && structured !== undefined) text(JSON.stringify(structured))
   if (blocks.length === 0) text('(no content)')
-  if (left > 0) blocks.push({ type: 'text', text: cutNote(left) })
+  // The browser's own words: CH-52's wrapping leaves this block outside the data.
+  if (left > 0) blocks.push(ownBlock({ type: 'text', text: cutNote(left) }))
   return blocks
 }
 

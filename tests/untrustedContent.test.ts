@@ -41,6 +41,25 @@ describe('outside content as data (CH-52)', () => {
     expect(asData('plain', 'the X connector')).toMatch(/<\/untrusted_data>$/)
   })
 
+  it('gives one result one block, keeps pictures in place, and leaves the cut note outside as the browser’s own (CH-52, CH-53)', () => {
+    const image = { type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/png' as const, data: 'AAAA' } }
+    const parts = toToolContent([{ type: 'text', text: 'Issue #4' }, { type: 'text', text: 'Issue #5' }, { type: 'text', text: 'x'.repeat(100_000) }, { type: 'text', text: 'more' }])
+    const wrapped = asData(parts, 'the Linear connector') as Array<{ type: string; text: string }>
+    expect(wrapped).toHaveLength(2)
+    expect(wrapped[0]?.text.match(/<untrusted_data /g)).toHaveLength(1)
+    expect(wrapped[0]?.text).toContain('Issue #4\n\nIssue #5')
+    expect(wrapped[0]?.text.endsWith('</untrusted_data>')).toBe(true)
+    expect(wrapped[1]?.text).toBe(cutNote(20))
+    // A server's own text that looks like the note is still the server's: it stays in the block.
+    const posing = asData([{ type: 'text', text: 'Issue #4' }, { type: 'text', text: cutNote(5) }], 'the X connector') as Array<{ type: string; text: string }>
+    expect(posing).toHaveLength(1)
+    expect(posing[0]?.text).toContain(`${cutNote(5)}\n</untrusted_data>`)
+    // A picture between text parts stays where it was.
+    const mixed = asData([{ type: 'text', text: 'before' }, image, { type: 'text', text: 'after' }], 'the X connector') as Array<{ type: string; text?: string }>
+    expect(mixed.map((b) => b.type)).toEqual(['text', 'image', 'text'])
+    expect(mixed[2]?.text).toMatch(/^<untrusted_data source="the X connector">[\s\S]*after\n<\/untrusted_data>$/)
+  })
+
   it('names a page by its host only', () => {
     expect(pageSource('https://mail.example.com/inbox?x=1')).toBe('the page at mail.example.com')
     expect(pageSource('atelier://history')).toBe('the page')

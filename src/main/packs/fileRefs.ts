@@ -36,6 +36,64 @@ export function findFileRefs(value: unknown, max = 200): string[] {
   return out
 }
 
+type SchemaNode = Record<string, unknown>
+const isNode = (v: unknown): v is SchemaNode => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/**
+ * Where a placeholder sits in a field its schema doesn't mark
+ * `"x-atelier-file": true` (PK-22), as a path such as "options" or
+ * "files[0]"; null when each one is in a file field. A field is followed
+ * through properties, additionalProperties, items, prefixItems, allOf, anyOf,
+ * oneOf and local $refs; a mark on any of them counts.
+ */
+export function unmarkedFileRef(value: unknown, schema: unknown): string | null {
+  const root = isNode(schema) ? schema : {}
+  const resolve = (node: SchemaNode, seen: Set<SchemaNode>): SchemaNode[] => {
+    if (seen.has(node)) return []
+    seen.add(node)
+    const out = [node]
+    const ref = node.$ref
+    if (typeof ref === 'string' && ref.startsWith('#')) {
+      let target: unknown = root
+      for (const part of ref.slice(1).split('/').filter(Boolean)) target = isNode(target) ? target[part.replace(/~1/g, '/').replace(/~0/g, '~')] : undefined
+      if (isNode(target)) out.push(...resolve(target, seen))
+    }
+    for (const key of ['allOf', 'anyOf', 'oneOf']) {
+      const list = node[key]
+      if (Array.isArray(list)) for (const sub of list) if (isNode(sub)) out.push(...resolve(sub, seen))
+    }
+    return out
+  }
+  const expand = (nodes: SchemaNode[]): SchemaNode[] => nodes.flatMap((n) => resolve(n, new Set()))
+  const child = (nodes: SchemaNode[], key: string | number): SchemaNode[] =>
+    expand(nodes).flatMap((n) => {
+      if (typeof key === 'number') {
+        const prefix = Array.isArray(n.prefixItems) ? n.prefixItems[key] : undefined
+        return isNode(prefix) ? [prefix] : isNode(n.items) ? [n.items] : []
+      }
+      const prop = isNode(n.properties) ? n.properties[key] : undefined
+      return isNode(prop) ? [prop] : isNode(n.additionalProperties) ? [n.additionalProperties] : []
+    })
+  const walk = (v: unknown, nodes: SchemaNode[], path: string, depth: number): string | null => {
+    // Deeper than findFileRefs looks is left alone, as it leaves it.
+    if (depth > 32) return null
+    if (isFileRef(v)) return expand(nodes).some((n) => n['x-atelier-file'] === true) ? null : path || 'input'
+    if (Array.isArray(v)) {
+      for (const [i, x] of v.entries()) {
+        const found = walk(x, child(nodes, i), `${path}[${i}]`, depth + 1)
+        if (found) return found
+      }
+    } else if (isNode(v)) {
+      for (const [k, x] of Object.entries(v)) {
+        const found = walk(x, child(nodes, k), path ? `${path}.${k}` : k, depth + 1)
+        if (found) return found
+      }
+    }
+    return null
+  }
+  return walk(value, [root], '', 0)
+}
+
 /** The value with each placeholder replaced by what `swap` gives for its ref (async, in order). */
 export async function swapFileRefs(value: unknown, swap: (ref: string) => Promise<unknown>): Promise<unknown> {
   const walk = async (v: unknown, depth: number): Promise<unknown> => {

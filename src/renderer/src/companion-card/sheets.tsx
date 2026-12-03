@@ -15,6 +15,7 @@ import { PresetGallery, shuffledLook, useDraftLook } from '../pages/CompanionEdi
 import { PromptDetails, type PromptItem } from '../packs/PromptDetails'
 import { PresetDetailSheet } from './PresetDetailSheet'
 import { Button, Dialog, IconButton, SegmentedControl, Sheet, toast } from '../ui'
+import { importReviewParts } from './logic/importReview'
 import { effortLabel, modelLabel } from './logic/models'
 import { cleanName, uniqueCompanionName } from './logic/names'
 import { describeSchedule } from './logic/schedule'
@@ -370,6 +371,8 @@ function ImportReviewSheet({ preview, onClose, onCreated }: { preview: Companion
   const [welcomed, setWelcomed] = useState<Companion | null>(null) // DS-79
   const [error, setError] = useState<string | null>(null)
   const personality = presets.find((p) => p.id === preview.persona)
+  // CO-14: only what the file brings shows; a file with none of it says so in one line.
+  const parts = importReviewParts(preview)
   const add = (): void => {
     setBusy(true)
     setError(null)
@@ -407,7 +410,7 @@ function ImportReviewSheet({ preview, onClose, onCreated }: { preview: Companion
           <CompanionFigure profile={{ name: preview.name, persona: preview.persona, look: preview.look, dockIcon: false }} mood="happy" size={150} greet />
           <div>
             <h3 className="co-review__name">{preview.name}</h3>
-            <p className="co-hint">{personality ? `${personality.name} personality: ${personality.tagline}` : t('coCard.sheets.noPersonalityPreset')}</p>
+            <p className="co-hint">{personality ? t('coCard.sheets.personalityTagline', { name: personality.name, tagline: personality.tagline }) : t('coCard.sheets.noPersonalityPreset')}</p>
             {preview.name !== preview.originalName && <p className="co-hint">{t('coCard.sheets.youAlreadyHaveA', { originalName: preview.originalName, name: preview.name })}</p>}
           </div>
         </div>
@@ -418,37 +421,35 @@ function ImportReviewSheet({ preview, onClose, onCreated }: { preview: Companion
           </figure>
         )}
         {/* Only what the file brings: an empty part says nothing. */}
-        {preview.instructions && (
+        {parts.includes('instructions') && (
           <section className="co-review__section">
             <h4>{t('coCard.sheets.standingInstructions')}</h4>
             <p className="co-review__text">{preview.instructions}</p>
           </section>
         )}
-        {preview.skills.length > 0 && (
+        {parts.includes('skills') && (
           <section className="co-review__section">
             <h4>{t('coCard.sheets.skills', { length: preview.skills.length })}</h4>
             <p className="co-hint">{t('coCard.sheets.skillsHint')}</p>
             <PromptDetails items={skillItems(preview.skills)} />
           </section>
         )}
-        {preview.routines.length > 0 && (
+        {parts.includes('routines') && (
           <section className="co-review__section">
             <h4>{t('coCard.sheets.routines', { length: preview.routines.length })}</h4>
             <PromptDetails items={preview.routines.map((r, i) => ({ key: `${r.name}-${i}`, summary: `${r.name} · ${describeSchedule(r.schedule)}`, text: r.prompt }))} />
             <p className="co-hint">{t('coCard.sheets.theyReAddedPaused')}</p>
           </section>
         )}
-        {(preview.model || preview.effort || preview.memoryFiles > 0) && (
+        {(parts.includes('model') || parts.includes('memory')) && (
           <ul className="co-review__facts">
-            {(preview.model || preview.effort) && (
+            {parts.includes('model') && (
               <li>{t('coCard.sheets.startWithModel', { model: preview.model ? modelLabel(preview.model) : t('coCard.sheets.yourDefaultModelLower'), effort: preview.effort ? t('coCard.sheets.atEffortLevel', { effort: effortLabel(preview.effort).toLowerCase() }) : '' })}</li>
             )}
-            {preview.memoryFiles > 0 && <li>{t('coCard.sheets.memoryNotesShared', { count: preview.memoryFiles })}</li>}
+            {parts.includes('memory') && <li>{t('coCard.sheets.memoryNotesShared', { count: preview.memoryFiles })}</li>}
           </ul>
         )}
-        {!preview.instructions && preview.skills.length === 0 && preview.routines.length === 0 && !preview.model && !preview.effort && preview.memoryFiles === 0 && (
-          <p className="co-hint">{t('coCard.sheets.justTheCompanion', { name: preview.name })}</p>
-        )}
+        {parts.length === 0 && <p className="co-hint">{t('coCard.sheets.justTheCompanion', { name: preview.name })}</p>}
         {error && <p className="co-field__error" role="alert">{error}</p>}
       </div>
     </Sheet>

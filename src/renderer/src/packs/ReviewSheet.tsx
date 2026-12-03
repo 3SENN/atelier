@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// The install review (docs/packs.md), the first time you see a pack: what it
+// The install review (PK-03, docs/packs.md), the first time you see a pack: what it
 // is, who made it and whether it is signed, what whoever shared it wrote, any
 // reason it can't be installed, and what it can do in plain words (for an
 // update, only what is new). A pack that can do something serious (danger
