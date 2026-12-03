@@ -21,6 +21,7 @@ import { BlockedOnPage, downloadBlocked, gestures, isGestureInput, popupDecision
 import { registerPopupPolicy } from '../popupPolicy'
 import { clearOnExit, originOf, privacyLayer, privateWindowConfig, wantsClearOnExit } from '../privacy'
 import { farblingSeed } from '../privacy/fingerprint'
+import { profileOfContents } from '../profiles/windowProfiles'
 import { installChromeSurface } from '../chromeSurface'
 import { installClientHints } from '../clientHints'
 import { installSignInIdentity, isFirefoxRequest } from '../signInIdentity'
@@ -286,13 +287,14 @@ export function createSafety(app: AppContext): SafetyRuntime {
         event.returnValue = null
         return
       }
-      // PV-15: keyed by the top-level page's site, in every frame of it; off with the switch, or where its protections are down.
+      // PV-15: keyed by the top-level page's site, in every frame of it; off with the switch of the tab's own
+      // profile (the setting is per profile), or where the site's protections are down.
       let farble: number | null = null
       try {
         const top = event.senderFrame?.top?.url || event.sender.getURL()
         const origin = originOf(top)
         const down = origin !== null && siteRules(session, origin).adblock === 'allow'
-        if (settings().fingerprintProtection && !down) farble = farblingSeed(session, top)
+        if (app.settings.getFor(profileOfContents(event.sender)).fingerprintProtection && !down) farble = farblingSeed(session, top)
       } catch {
         farble = null
       }

@@ -21,6 +21,18 @@ const FILE = 'privacy-exceptions.json'
 const KINDS: readonly PrivacyExceptionKind[] = ['https', 'cookieBanners', 'forget']
 /** Enough for anyone's real list; a runaway caller can't grow the file without bound. */
 export const MAX_EXCEPTIONS = 2000
+/** Origins kept per forgotten site (PV-18): a site rarely uses more, and the cap keeps the file small. */
+export const MAX_FORGET_ORIGINS = 64
+
+/** An origin as Chromium keys site storage: http(s), with its port when it has one. */
+function validOrigin(origin: string): string | null {
+  try {
+    const u = new URL(origin)
+    return (u.protocol === 'http:' || u.protocol === 'https:') && u.origin === origin ? origin : null
+  } catch {
+    return null
+  }
+}
 
 /** A host the lists accept: a hostname or IP literal, nothing with a path or a scheme. */
 export function validHost(host: string): string | null {
@@ -33,11 +45,13 @@ export class PrivacyExceptionStore {
   /** Null keeps everything in memory (private windows). */
   readonly file: string | null
   readonly #lists: Record<PrivacyExceptionKind, Set<string>> = { https: new Set(), cookieBanners: new Set(), forget: new Set() }
+  /** PV-18: the origins each forgotten site used, so a clear after a restart reaches its subdomains' storage too. */
+  readonly #forgetOrigins = new Map<string, Set<string>>()
 
   constructor(file: string | null) {
     this.file = file
     if (!file) return
-    const raw = readJson(file) as Partial<Record<PrivacyExceptionKind, unknown>> | undefined
+    const raw = readJson(file) as (Partial<Record<PrivacyExceptionKind, unknown>> & { forgetOrigins?: unknown }) | undefined
     for (const kind of KINDS) {
       const list = raw?.[kind]
       if (!Array.isArray(list)) continue
@@ -46,6 +60,39 @@ export class PrivacyExceptionStore {
         if (host) this.#lists[kind].add(host)
       }
     }
+    const origins = raw?.forgetOrigins
+    if (origins && typeof origins === 'object' && !Array.isArray(origins)) {
+      for (const [site, list] of Object.entries(origins as Record<string, unknown>)) {
+        const key = validHost(site)
+        if (!key || !this.#lists.forget.has(key) || !Array.isArray(list)) continue
+        const kept = list.map((o) => (typeof o === 'string' ? validOrigin(o) : null)).filter((o): o is string => o !== null).slice(0, MAX_FORGET_ORIGINS)
+        if (kept.length) this.#forgetOrigins.set(key, new Set(kept))
+      }
+    }
+  }
+
+  /** PV-18: notes an origin a forgotten site used (once; only for a site that is forgotten). */
+  noteForgetOrigin(site: string, origin: string): void {
+    const key = validHost(site)
+    const o = validOrigin(origin)
+    if (!key || !o || !this.#lists.forget.has(key)) return
+    const set = this.#forgetOrigins.get(key) ?? new Set<string>()
+    if (set.has(o) || set.size >= MAX_FORGET_ORIGINS) return
+    set.add(o)
+    this.#forgetOrigins.set(key, set)
+    this.#save()
+  }
+
+  /** The origins a forgotten site used since it was last cleared. */
+  forgetOriginsOf(site: string): string[] {
+    const key = validHost(site)
+    return key ? [...(this.#forgetOrigins.get(key) ?? [])] : []
+  }
+
+  /** After a clear: the site has no storage left to remember. */
+  clearForgetOrigins(site: string): void {
+    const key = validHost(site)
+    if (key && this.#forgetOrigins.delete(key)) this.#save()
   }
 
   has(kind: PrivacyExceptionKind, host: string): boolean {
@@ -64,6 +111,7 @@ export class PrivacyExceptionStore {
       list.add(h)
     } else {
       list.delete(h)
+      if (kind === 'forget') this.#forgetOrigins.delete(h)
     }
     this.#save()
     return true
@@ -75,7 +123,8 @@ export class PrivacyExceptionStore {
 
   #save(): void {
     if (!this.file) return
-    writeAtomic(this.file, JSON.stringify({ version: 1, ...this.list() }, null, 2))
+    const forgetOrigins = Object.fromEntries([...this.#forgetOrigins].map(([site, set]) => [site, [...set]]))
+    writeAtomic(this.file, JSON.stringify({ version: 1, ...this.list(), forgetOrigins }, null, 2))
   }
 }
 

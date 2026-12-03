@@ -22,6 +22,8 @@ export const FORGET_SWEEP_MS = 15_000
 export interface ForgetDeps {
   /** Whether the site is marked in this session's profile. */
   forgets(session: object, site: string): boolean
+  /** Told of each origin a marked site uses, so a clear after a restart still reaches it (kept with the profile). */
+  remember?(session: object, site: string, origin: string): void
   /** Clears the site's cookies and storage; `origins` are the ones seen while it was open. */
   clear(session: object, site: string, origins: string[]): Promise<void>
   delayMs?: number
@@ -74,7 +76,10 @@ export class SiteForgetter {
       s.tabs.set(tabId, at.site)
       let seen = s.origins.get(at.site)
       if (!seen) s.origins.set(at.site, (seen = new Set()))
-      seen.add(at.origin)
+      if (!seen.has(at.origin)) {
+        seen.add(at.origin)
+        if (this.#deps.forgets(session, at.site)) this.#deps.remember?.(session, at.site, at.origin)
+      }
       this.#cancel(s, at.site)
     } else {
       s.tabs.delete(tabId)
@@ -88,6 +93,11 @@ export class SiteForgetter {
     const site = s.tabs.get(tabId)
     s.tabs.delete(tabId)
     if (site) this.#check(session, site)
+  }
+
+  /** The origins seen on a site in this session while it was open (to record when it is marked mid-visit). */
+  seenOrigins(session: object, site: string): string[] {
+    return [...(this.#state(session).origins.get(site) ?? [])]
   }
 
   /** Whether a clear is waiting for the site (tests and site info). */
