@@ -53,6 +53,27 @@ remove everything.
 Extensions you install can contact whatever their permissions allow. Page translation on macOS uses Apple's on-device
 Translation framework; "Translate with your companion" sends the page text to your model provider instead.
 
+## What Atelier holds back from the sites you visit
+
+These follow Brave's defaults, and none of them sends anything anywhere:
+
+- **Ads and trackers** are blocked (Settings › Privacy). The address bar shows how many were stopped on a page, or that
+  blocking is off on a site you allowed.
+- **Tracking in links:** a link you open from another site, or from outside Atelier, arrives without the click ids sites
+  add to it (`fbclid`, `gclid`, `msclkid` and others), known click-tracking redirects are skipped, and an AMP copy opens
+  as the publisher's own page. The rules are Brave's published lists, built into Atelier and never downloaded. A
+  site's own links keep their parameters. Copy clean link (in the link and address menus) leaves tracking out of a link
+  you share.
+- **Global Privacy Control** tells every site you don't want your data sold or shared. It is on in new profiles; a
+  profile set up before it was keeps its switch as it was (Settings › Privacy › Tracking).
+- **Referrers:** another site only learns which site you came from, never the page, even when a page asks to send more.
+- **Chromium's ad APIs** (Topics, Protected Audience and fenced frames) are switched off, so sites can't ask Atelier for
+  your interests or run ad auctions in it.
+- **Nothing loads ahead of a click:** pages that ask the browser to fetch or prepare other pages in advance get nothing.
+- **Private windows** keep nothing once closed: no history, no cookies or site data, no site settings, and chats in them
+  are always private. Each has its own storage, apart from your other windows, and blocks third-party cookies. Files you
+  download and bookmarks you add stay. Sites still see your IP address, and your network can still see where you go.
+
 ## What Atelier never does
 
 - No analytics, usage statistics, telemetry or advertising identifiers.

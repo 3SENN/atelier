@@ -12,9 +12,9 @@ import { Card, Section, SwitchRow } from '../../kit'
 import type { SettingsPageProps } from '../../pageTypes'
 
 // Settings › Privacy's tracking and clear-on-exit sections,
-// rendered by the Privacy page. Third-party cookie blocking and Global
-// Privacy Control apply to the next request (main's webRequest mux reads
-// them live); clear on exit runs when Atelier quits.
+// rendered by the Privacy page. Third-party cookie blocking, clean links
+// (PV-06 to PV-08) and Global Privacy Control apply to the next request
+// (main's webRequest mux reads them live); clear on exit runs when Atelier quits.
 
 type ClearKey = 'cookies' | 'cache' | 'history'
 
@@ -40,6 +40,13 @@ export function PrivacySections({ settings, update }: SettingsPageProps): ReactE
             description={t('safety.privacy.thirdPartyBody')}
             checked={settings.blockThirdPartyCookies}
             onChange={(blockThirdPartyCookies) => save({ blockThirdPartyCookies })}
+          />
+          <SwitchRow
+            anchor="clean-links"
+            label={t('safety.privacy.cleanLinks')}
+            description={t('safety.privacy.cleanLinksBody')}
+            checked={settings.cleanLinks}
+            onChange={(cleanLinks) => save({ cleanLinks })}
           />
           <SwitchRow
             anchor="global-privacy-control"

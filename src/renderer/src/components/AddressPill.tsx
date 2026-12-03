@@ -9,13 +9,13 @@ import type { TabInfo } from '@shared/ipc'
 import type { CommandBarResult } from '@shared/overlay/address'
 import { flattenGroups, type UniversalFilter } from '@shared/omnibox'
 import { chatUrl, isBlankUrl } from '@shared/url'
-import { Lock, Search, Star, TriangleAlert } from 'lucide-react'
+import { Lock, Search, ShieldCheck, ShieldOff, Star, TriangleAlert } from 'lucide-react'
 import { atelier, call, errorText } from '../api'
 import { useT } from '../i18n/useT'
 import { anchorFromElement, openSurface } from '../overlay/useSurface'
 import { openSiteInfo } from '../overlay/surfaces/sites/open'
 import { Spinner, cx, showContextMenu, toast } from '../ui'
-import { droppedText, fullAddress, paletteAnchor, pillParts, stillLoading, STILL_LOADING_MS } from './address'
+import { droppedText, fullAddress, paletteAnchor, pillParts, shieldCount, stillLoading, STILL_LOADING_MS } from './address'
 import { useCompanions, useShell } from './shellContext'
 import { addressMenu } from './sidebar/logic/menus'
 import { copyText, readClipboard } from './sidebar/util'
@@ -216,6 +216,9 @@ export const AddressPill = forwardRef<AddressPillHandle, AddressPillProps>(funct
     const id = await showContextMenu(event, addressMenu({ url, showFullUrls, canPaste: tab !== null }))
     if (id === 'copy') {
       if (await copyText(url)) toast.show({ message: t('address.pill.copied') })
+    } else if (id === 'copy-clean') {
+      const clean = await call('privacy', 'cleanLink', url).catch(() => url)
+      if (await copyText(clean)) toast.show({ message: clean === url ? t('address.pill.copied') : t('address.pill.copiedClean') })
     } else if (id === 'paste-go') {
       // Read only when chosen, so opening the menu never touches the clipboard.
       const pasted = await readClipboard()
@@ -300,6 +303,9 @@ export const AddressPill = forwardRef<AddressPillHandle, AddressPillProps>(funct
   }
 
   const zoomed = web && tab !== null && tab.zoomPercent !== 100
+  // SH-37b: the blocker's state on this page (main sends null when there is nothing to show).
+  const shield = web ? (tab?.shield ?? null) : null
+  const shieldText = shield ? (shield.off ? t('privacyPack.summary.trackersOff') : t('privacyPack.summary.trackers', { count: shield.blocked })) : null
   return (
     <div
       ref={root}
@@ -312,12 +318,22 @@ export const AddressPill = forwardRef<AddressPillHandle, AddressPillProps>(funct
       {web && (
         <button
           type="button"
-          className="pill__info"
-          aria-label={parts.insecure ? `${t('address.pill.siteInfo')}: ${t('address.pill.notSecure')}` : t('address.pill.siteInfo')}
-          title={parts.insecure ? t('address.pill.notSecure') : t('address.pill.siteInfo')}
+          className={cx('pill__info', shield && 'pill__info--shield')}
+          aria-label={[t('address.pill.siteInfo'), parts.insecure && t('address.pill.notSecure'), shieldText].filter(Boolean).join(': ')}
+          title={[parts.insecure ? t('address.pill.notSecure') : t('address.pill.siteInfo'), shieldText].filter(Boolean).join(' · ')}
           onClick={(e) => siteInfo(e.currentTarget)}
         >
           {tab?.loading ? <Spinner size={13} label={t('address.load.progress')} /> : parts.insecure ? <TriangleAlert size={14} aria-hidden /> : <Lock size={13} aria-hidden />}
+          {/* SH-37b: what the blocker did here, as Brave's Shields icon shows it: a count, or off on this site */}
+          {shield &&
+            (shield.off ? (
+              <ShieldOff size={13} aria-hidden />
+            ) : (
+              <span className="pill__shield" aria-hidden>
+                <ShieldCheck size={12} />
+                {shieldCount(shield.blocked)}
+              </span>
+            ))}
         </button>
       )}
       {/* permissions pass: beside site info, which is where a refused permission is changed */}

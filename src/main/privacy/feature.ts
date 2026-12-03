@@ -6,8 +6,9 @@
 import { join } from 'node:path'
 import { net, type OnHeadersReceivedListenerDetails, type Session, type WebContents } from 'electron'
 import type { Settings } from '@shared/ipc'
-import type { CookieBannerState, CookieListId, PrivacyExceptionKind, PrivacyExceptions, PrivacySummary } from '@shared/privacyPack'
+import type { CookieBannerState, CookieListId, PrivacyExceptionKind, PrivacyExceptions, PrivacySummary, TabShield } from '@shared/privacyPack'
 import { isSignInUrl } from '@shared/signInHosts'
+import type { SiteToggle } from '@shared/sites'
 import { adBlocker, onRequestBlocked } from '../adblock'
 import { isWebPartition } from '../features/sitesSafety'
 import type { AppContext, Feature } from '../features/types'
@@ -17,6 +18,7 @@ import { sites } from '../sites'
 import type { Tab } from '../tabs'
 import { webRequestHooks, type WebRequestHooks } from '../webRequest'
 import { bannerScript, bundledCss, buildCss, isBannerResult } from './cookieBanners'
+import { cleanLinkForCopy } from './cleanLinks'
 import { CookieLists, LIST_MAX_BYTES } from './cookieLists'
 import { privacyExceptions } from './exceptions'
 import { hostKey, httpsUpgrades } from './httpsFirst'
@@ -29,12 +31,16 @@ import { hostKey, httpsUpgrades } from './httpsFirst'
 // - Cookie banners on each tab's page at dom-ready: Atelier's own stylesheet plus
 //   the enabled downloaded lists' rules as injected stylesheets, and the reject
 //   script in its own isolated world.
-// - The per-page counts and states the site info summary reads.
+// - The per-page counts and states the site info summary reads, and the
+//   address pill's shield (SH-37b): the blocked count, or blocking off on
+//   this site, refreshed at most every SHIELD_REFRESH_MS while a page loads.
 
 /** The reject script's isolated world (others: 999 preload, 1004 pip, 1005 media, 1006 forms, 1051 read, 1077 probe). */
 export const COOKIE_WORLD = 1033
 const PROFILE_PARTITION = /^persist:atelier-profile-(.+)$/
 const DAY = 24 * 60 * 60 * 1000
+/** A page's blocked count reaches the pill at most this often (a page can block hundreds of requests as it loads). */
+export const SHIELD_REFRESH_MS = 500
 
 interface PageState {
   /** Bumped on every commit, so a late script answer for an older page is dropped. */
@@ -61,6 +67,21 @@ function webHost(url: string): string | null {
   } catch {
     return null
   }
+}
+
+/**
+ * SH-37b: what the address pill shows for a page. While the blocker runs
+ * there, the count once it has stopped something; on a site set to allow ads
+ * and trackers while blocking is on elsewhere, that it is off there (the
+ * state people forget, like Shields down in Brave). Nothing for pages that
+ * aren't websites, before the blocker has loaded, or with blocking off
+ * everywhere (the person's own choice, shown in Settings and the main menu).
+ */
+export function tabShield(o: { web: boolean; blockerLoaded: boolean; enabled: boolean; rule: SiteToggle; blocked: number }): TabShield | null {
+  if (!o.web || !o.blockerLoaded) return null
+  const blocking = o.rule === 'block' || (o.rule === 'default' && o.enabled)
+  if (blocking) return o.blocked > 0 ? { blocked: o.blocked, off: false } : null
+  return o.enabled && o.rule === 'allow' ? { blocked: 0, off: true } : null
 }
 
 async function fetchList(url: string): Promise<string> {
@@ -167,6 +188,40 @@ export function createPrivacyPackFeature(): Feature {
     for (const wc of tabWebContents()) if (filter(wc)) applyBanners(wc)
   }
 
+  // ---- the pill's shield (SH-37b) ----
+
+  const shieldOf = (tab: Tab): TabShield | null => {
+    const wc = tab.view.webContents
+    if (wc.isDestroyed() || tab.internalUrl) return null
+    const url = wc.getURL()
+    const origin = webHost(url) ? new URL(url).origin : null
+    const blocker = adBlocker()
+    return tabShield({
+      web: origin !== null,
+      blockerLoaded: blocker !== null,
+      enabled: blocker?.enabled ?? false,
+      rule: origin ? sites.settingsFor(wc.session, origin).adblock : 'default',
+      blocked: pages.get(wc.id)?.trackers ?? 0,
+    })
+  }
+  const refreshing = new Set<number>()
+  /** The window showing this page redraws its tabs soon, once however many requests are blocked meanwhile. */
+  const refreshSoon = (webContentsId: number): void => {
+    const win = ctx?.windows.fromWebContents(webContentsId)
+    if (!win || refreshing.has(win.id)) return
+    refreshing.add(win.id)
+    const timer = setTimeout(() => {
+      refreshing.delete(win.id)
+      if (!win.window.isDestroyed()) win.tabs.refresh()
+    }, SHIELD_REFRESH_MS)
+    timer.unref?.()
+  }
+  const refreshAll = (): void => {
+    for (const win of ctx?.windows.all() ?? []) if (!win.window.isDestroyed()) win.tabs.refresh()
+  }
+  /** Site stores already followed: one listener each, however many windows share it. */
+  const followedStores = new WeakSet<object>()
+
   // ---- the summary ----
 
   const summary = (tabId: string): PrivacySummary | null => {
@@ -212,6 +267,7 @@ export function createPrivacyPackFeature(): Feature {
       timer.unref?.()
       stops.push(() => clearInterval(timer))
       const onSettings = (next: Settings, previous: Settings): void => {
+        if (next.adblock !== previous.adblock) refreshAll() // SH-37b
         if (next.hideCookieBanners !== previous.hideCookieBanners) reapply()
         if (JSON.stringify(next.cookieBannerLists) !== JSON.stringify(previous.cookieBannerLists)) {
           ensure(next.cookieBannerLists)
@@ -224,7 +280,9 @@ export function createPrivacyPackFeature(): Feature {
         onRequestBlocked((webContentsId) => {
           if (webContentsId === undefined) return
           const p = pages.get(webContentsId)
-          if (p) p.trackers++
+          if (!p) return
+          p.trackers++
+          refreshSoon(webContentsId)
         }),
       )
     },
@@ -236,6 +294,15 @@ export function createPrivacyPackFeature(): Feature {
       stops.push(webRequestHooks.add(httpsLayer(session), { sessions: [session] }))
     },
     window(win) {
+      win.tabs.decorate((tab) => ({ shield: shieldOf(tab) }))
+      // A site's ad-blocking switch changes the pill at once: site info doesn't reload the page.
+      const store = sites.storeFor(win.session)
+      if (store && !followedStores.has(store)) {
+        followedStores.add(store)
+        store.on('changed', () => {
+          for (const w of ctx?.windows.all() ?? []) if (!w.window.isDestroyed() && sites.storeFor(w.session) === store) w.tabs.refresh()
+        })
+      }
       return {
         privacy: {
           summary: async (tabId: string) => summary(tabId),
@@ -249,6 +316,7 @@ export function createPrivacyPackFeature(): Feature {
             return exceptionsOf(win.session)
           },
           cookieLists: async () => lists?.status(settings().cookieBannerLists) ?? [],
+          cleanLink: async (url: string) => cleanLinkForCopy(url),
           updateCookieLists: async () => {
             const enabled = settings().cookieBannerLists
             if (lists && !ctx?.smoke) await lists.update(enabled)

@@ -78,6 +78,19 @@ export type CookieBannerState =
   /** Hide cookie banners is off. */
   | 'off'
 
+/**
+ * SH-37b: the protection state the address pill shows for a page, as Brave's
+ * Shields icon does: how many ads and trackers the blocker stopped on it, or
+ * that blocking is off on this site while it is on everywhere else. Null in
+ * TabInfo when there is nothing to show (no website, nothing blocked yet, or
+ * blocking off everywhere).
+ */
+export interface TabShield {
+  blocked: number
+  /** The site is set to allow ads and trackers while blocking is on elsewhere. */
+  off: boolean
+}
+
 export interface PrivacySummary {
   host: string
   connection: ConnectionSummary
@@ -99,5 +112,7 @@ export interface PrivacyPackServices {
     cookieLists(): Promise<CookieListStatus[]>
     /** Downloads every enabled list again now. */
     updateCookieLists(): Promise<CookieListStatus[]>
+    /** PV-09: an address without its tracking (Copy clean link); the address itself when there is none. */
+    cleanLink(url: string): Promise<string>
   }
 }

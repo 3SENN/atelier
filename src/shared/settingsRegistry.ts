@@ -152,7 +152,10 @@ export const SETTINGS = defineSettings({
   // ── translate ── (TR-01 to TR-06: the offer, the target, the always and never lists, the companion engine)
   translate: { scope: 'profile', schema: TRANSLATE_SETTINGS_SCHEMA, default: TRANSLATE_DEFAULTS as TranslateSettings },
   blockThirdPartyCookies: { scope: 'profile', schema: z.boolean(), default: false },
-  globalPrivacyControl: { scope: 'profile', schema: z.boolean(), default: false },
+  /** PV-03: on by default, as in Brave; a site may honour it, and none can be harmed by it. */
+  globalPrivacyControl: { scope: 'profile', schema: z.boolean(), default: true },
+  /** PV-06 to PV-08: Brave's tracking parameters, bounce trackers and AMP, on navigations (privacy/cleanLinks.ts). */
+  cleanLinks: { scope: 'profile', schema: z.boolean(), default: true },
   clearOnExit: { scope: 'profile', schema: z.object({ cookies: z.boolean(), cache: z.boolean(), history: z.boolean() }).strict(), default: { cookies: false, cache: false, history: false } },
   popupBlocking: { scope: 'profile', schema: z.boolean(), default: true },
   bookmarksBar: { scope: 'profile', schema: z.enum(['always', 'newtab', 'never']), default: 'always' },

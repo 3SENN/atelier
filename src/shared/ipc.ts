@@ -161,6 +161,8 @@ export interface TabInfo {
   reader?: import('./reader').ReaderTabState
   // ── permissions pass tab info ── (the pill's permission chips: this page load's refused and held-back requests)
   permissionActivity?: import('./sites').PermissionActivity[]
+  // ── privacy pack tab info ── (SH-37b: the pill's blocked count, or that blocking is off on this site)
+  shield?: import('./privacyPack').TabShield | null
 }
 
 /** A destination shown on the window-level surface (DS-99): its address, title and breadcrumb. */
@@ -334,6 +336,8 @@ export interface Settings extends ExtraEngineSettings {
   energySaver: boolean
   blockThirdPartyCookies: boolean
   globalPrivacyControl: boolean
+  /** PV-06 to PV-08: tracking parameters, bounce trackers and AMP left out of navigations (Brave's lists). */
+  cleanLinks: boolean
   clearOnExit: { cookies: boolean; cache: boolean; history: boolean }
   proxy: ProxySettings
   popupBlocking: boolean

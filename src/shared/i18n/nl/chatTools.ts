@@ -136,6 +136,7 @@ export const chatTools = {
   'chatTools.private.detail': 'Nergens bewaard. Geheugen staat uit.',
   'chatTools.private.toggle': 'Privé',
   'chatTools.private.toggleHint': 'Een privéchat wordt niet bewaard, en het geheugen blijft uit.',
+  'chatTools.private.windowHint': 'Chats in een privévenster zijn altijd privé: ze worden niet bewaard, en het geheugen blijft uit.',
   'chatTools.private.end': 'Beëindig en gooi weg',
   'chatTools.private.confirmTitle': 'Deze privéchat weggooien?',
   'chatTools.private.confirmMessage': 'Er is niets van bewaard, dus hij kan niet worden teruggehaald.',

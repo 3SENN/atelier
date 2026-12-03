@@ -11,6 +11,7 @@ import type { AppContext, WindowContext } from './features/types'
 import { mainT } from './i18n/mainT'
 import { log } from './log'
 import { registerPageMenuSection } from './pageMenu'
+import { cleanLinkForCopy } from './privacy/cleanLinks'
 import type { Tab } from './tabs'
 
 // The address feature's page menu sections: editing at order 5, links, images
@@ -70,6 +71,8 @@ export function registerLinkMenu(app: AppContext): () => void {
             },
             { label: mainT('address.menu.openLinkPeek'), enabled: canPeek(link) && !win.tabs.pageFullScreen(), click: () => win.peek.open(link) },
             { label: mainT('address.menu.copyLink'), click: () => clipboard.writeText(link) },
+            // PV-09: only when the link carries tracking to leave out, so the row always does something.
+            ...(cleanLinkForCopy(link) !== link ? [{ label: mainT('address.menu.copyCleanLink'), click: () => clipboard.writeText(cleanLinkForCopy(link)) }] : []),
             // "Ask <companion> about this link" comes from the at-work section (chats.askAbout), so it shows once.
           )
         }

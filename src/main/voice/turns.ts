@@ -351,9 +351,12 @@ export class VoiceTurns {
     const attachments: MessageAttachment[] = shot?.ok ? [this.#attachment(shot.shot)] : []
     const tab = win?.tabs.active() ?? null
     const route = parseInternalUrl(tab?.internalUrl ?? '')
+    // CH-30, SH-32b: in a private window a voice turn goes to a private chat only, so nothing from it reaches a saved one.
+    const inPrivate = win?.kind === 'private'
+    const last = this.#lastVoiceChat
     const target = companionChat({
       chatPage: route?.page === 'chat' ? route.id : null,
-      lastVoiceChat: this.#lastVoiceChat,
+      lastVoiceChat: inPrivate && last && this.#ctx.agent.privateState(last) === null ? null : last,
       tabChat: tab?.agentChatId ?? null,
       isViewed: (id) => this.#ctx.agent.isViewed(id),
     })
@@ -365,7 +368,7 @@ export class VoiceTurns {
         chatId = target.chatId
         queued = this.#ctx.agent.send(chatId, text, attachments).queued
       } else {
-        chatId = this.#ctx.agent.start(text, {}, attachments)
+        chatId = this.#ctx.agent.start(text, inPrivate ? { private: true } : {}, attachments)
       }
     } catch (err) {
       this.#watch = null

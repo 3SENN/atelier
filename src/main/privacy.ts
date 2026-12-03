@@ -4,19 +4,34 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { getDomain } from 'tldts'
-import type { OnBeforeSendHeadersListenerDetails, OnHeadersReceivedListenerDetails } from 'electron'
+import type { OnBeforeRequestListenerDetails, OnBeforeSendHeadersListenerDetails, OnHeadersReceivedListenerDetails } from 'electron'
 import { isSignInUrl } from '@shared/signInHosts'
 import type { SiteToggle } from '@shared/sites'
+import { cappedReferrer, cleanLinksLayer, isSpeculativeNavigation } from './privacy/cleanLinks'
 import type { WebRequestHooks } from './webRequest'
 
-// Privacy: blocking third-party cookies and sending Global
-// Privacy Control, as the mux's second layer, plus what clear-on-exit wipes.
-// navigator.globalPrivacyControl is set in the page by preload/page/privacy.ts
-// from PAGE.config.
+// Privacy, as the mux's second layer: clean links (privacy/cleanLinks.ts:
+// tracking parameters, bounce trackers and AMP on a tab's navigations),
+// speculative page loads cancelled, cross-origin referrers capped to the
+// origin, third-party cookies blocked and Global Privacy Control sent; plus
+// what clear-on-exit wipes. navigator.globalPrivacyControl is set in the
+// page by preload/page/privacy.ts from PAGE.config.
 
 export interface PrivacyConfig {
   blockThirdPartyCookies: boolean
   globalPrivacyControl: boolean
+  /** PV-06 to PV-08: tracking parameters, bounce trackers and AMP on navigations (Settings › Privacy › Tracking). */
+  cleanLinks: boolean
+}
+
+/**
+ * SH-32b: a private window's privacy, from its profile's: third-party cookies
+ * are always blocked there, as in other browsers' private windows. Sign-in
+ * providers keep theirs (cookiesBlocked), and a site set to allow cookies
+ * keeps them too.
+ */
+export function privateWindowConfig<T extends PrivacyConfig>(config: T): T {
+  return { ...config, blockThirdPartyCookies: true }
 }
 
 /** The page a request belongs to (the tab's top URL) and the cookie switch of an origin. */
@@ -25,6 +40,10 @@ export interface PrivacyContext {
   /** The top-level page's URL for a request, or null when there is no page (service workers, downloads). */
   topUrl(details: { webContents?: Electron.WebContents; resourceType: string; url: string }): string | null
   cookieRule(origin: string): SiteToggle
+  /** Ads and trackers are allowed on this site (protections down, like Shields down): its links and referrers are left alone. */
+  protectionsDown?(url: string): boolean
+  /** A request of a tab's own page: links are cleaned only there (not in popups, packs or workers). */
+  isTabNavigation?(d: Pick<OnBeforeRequestListenerDetails, 'webContentsId' | 'resourceType'>): boolean
 }
 
 function siteOf(url: string): string | null {
@@ -97,13 +116,42 @@ export function sendsGpc(requestUrl: string, topUrl: string | null, on: boolean)
   return !isSignInUrl(requestUrl) && !(topUrl !== null && isSignInUrl(topUrl))
 }
 
-/** The mux's privacy layer: Sec-GPC on every request (sendsGpc), and cookies stripped both ways where blocked. */
+/**
+ * Whether a request's referrer is capped (PV-10): everywhere except account
+ * sign-in pages and their own requests (as Sec-GPC), and sites with
+ * protections down.
+ */
+export function capsReferrer(requestUrl: string, topUrl: string | null, protectionsDown: (url: string) => boolean): boolean {
+  if (isSignInUrl(requestUrl) || (topUrl !== null && isSignInUrl(topUrl))) return false
+  return !(topUrl !== null && protectionsDown(topUrl))
+}
+
+/**
+ * The mux's privacy layer: clean links on a tab's navigations; speculative
+ * page loads cancelled (PV-11); the referrer capped (PV-10); Sec-GPC on
+ * every request (sendsGpc); and cookies stripped both ways where blocked.
+ */
 export function privacyLayer(ctx: PrivacyContext): WebRequestHooks {
+  const protectionsDown = (url: string): boolean => ctx.protectionsDown?.(url) ?? false
+  const links = cleanLinksLayer({
+    enabled: () => ctx.config().cleanLinks,
+    protectionsDown,
+    isTabNavigation: (d) => ctx.isTabNavigation?.(d) ?? false,
+  })
   return {
+    onBeforeRequest: (d) => links.onBeforeRequest(d),
     onBeforeSendHeaders(d: OnBeforeSendHeadersListenerDetails) {
+      if (isSpeculativeNavigation(d)) return { cancel: true }
       const cfg = ctx.config()
       let headers = d.requestHeaders
       let changed = false
+      if (capsReferrer(d.url, ctx.topUrl(d), protectionsDown)) {
+        const capped = cappedReferrer(headers, d.url)
+        if (capped) {
+          headers = capped
+          changed = true
+        }
+      }
       if (sendsGpc(d.url, ctx.topUrl(d), cfg.globalPrivacyControl) && headers['Sec-GPC'] !== '1') {
         headers = { ...headers, 'Sec-GPC': '1' }
         changed = true

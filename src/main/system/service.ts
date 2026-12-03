@@ -29,7 +29,7 @@ import { ElectronLoginItem, FakeLoginItem, unpackagedLoginItem, type LoginItemBa
 import { firstLaunchEvents, linkWindow, parseLaunchArgs, type LaunchTargets } from './secondInstance'
 import { SystemState } from './state'
 import { Taskbar } from './taskbar'
-import { recolourTitleBar } from './titleBar'
+import { recolourTitleBar, type TitleBarLook } from './titleBar'
 import { TRAY_IDS, TrayIcon, trayMenuItems, type TrayStatus } from './tray'
 
 // The system service and runtime: background mode, the tray, the login
@@ -437,10 +437,11 @@ export class SystemRuntime {
     on('browser-window-created', (_e: unknown, win: BrowserWindow) => {
       // Floats and overlay children are windows too; only Atelier's own windows bring the Dock back.
       win.once('show', () => {
-        if (!this.#appWindows().some((w) => w.window === win)) return
+        const own = this.#appWindows().find((w) => w.window === win)
+        if (!own) return
         void this.#showDock()
         this.taskbar().windowAdded()
-        recolourTitleBar(win, this.#look())
+        recolourTitleBar(win, this.#look(own))
       })
     })
 
@@ -533,15 +534,15 @@ export class SystemRuntime {
     }
   }
 
-  #look(): { mode: 'light' | 'dark'; layout: Settings['layout']; hue: Settings['profileHue'] } {
+  /** A window's look under its controls; a private window wears the private look (SH-32b). */
+  #look(win: Pick<WindowContext, 'kind'>): TitleBarLook {
     const s = this.#deps.settings.get()
-    return { mode: nativeTheme.shouldUseDarkColors ? 'dark' : 'light', layout: s.layout, hue: s.profileHue }
+    return { mode: nativeTheme.shouldUseDarkColors ? 'dark' : 'light', layout: s.layout, hue: s.profileHue, isPrivate: win.kind === 'private' }
   }
 
   #recolourAll(): void {
     if (this.platform !== 'win32' && this.platform !== 'linux') return
-    const look = this.#look()
-    for (const w of this.#appWindows()) recolourTitleBar(w.window, look)
+    for (const w of this.#appWindows()) recolourTitleBar(w.window, this.#look(w))
   }
 }
 

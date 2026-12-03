@@ -46,6 +46,8 @@ export function createSignInCompatFeature(): Feature {
   let stopGeometry: (() => void) | null = null
   /** The web sessions (default, private windows, profiles): sandbox partitions keep their own deny-all. */
   const web = new WeakSet<Session>()
+  /** Private windows' sessions, which always block third-party cookies (SH-32b). */
+  const privateWeb = new WeakSet<Session>()
   const choose = async (wc: WebContents | null, rpId: string, accounts: PasskeyAccount[]): Promise<string | null> => {
     const win = wc && !wc.isDestroyed() && ctx ? ctx.windows.fromWebContents(wc.id) : null
     if (!win || !wc) return null
@@ -58,13 +60,14 @@ export function createSignInCompatFeature(): Feature {
     app(app) {
       ctx = app
       stopGeometry = registerWindowGeometry()
-      permissionPolicy.addOverride((r) => (web.has(r.session) ? storageAccessAnswer(r.permission, r.origin, app.settings.get().blockThirdPartyCookies) : null))
+      permissionPolicy.addOverride((r) => (web.has(r.session) ? storageAccessAnswer(r.permission, r.origin, privateWeb.has(r.session) || app.settings.get().blockThirdPartyCookies) : null))
       if (app.smoke) return
       // Before any tab: tabs tell the page preload whether the system passkey sheet is on.
       configurePasskeys()
     },
-    session(session) {
+    session(session, info) {
       web.add(session)
+      if (info.private) privateWeb.add(session)
       installAccountChooser(session, choose)
     },
     dispose() {

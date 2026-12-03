@@ -143,6 +143,7 @@ export const chatTools = {
   'chatTools.private.detail': 'Not saved anywhere. Memory is off.',
   'chatTools.private.toggle': 'Private',
   'chatTools.private.toggleHint': 'A private chat isn’t saved, and memory stays off.',
+  'chatTools.private.windowHint': 'Chats in a private window are always private: they aren’t saved, and memory stays off.',
   'chatTools.private.end': 'End and discard',
   'chatTools.private.confirmTitle': 'Discard this private chat?',
   'chatTools.private.confirmMessage': 'Nothing of it was saved, so it can’t be brought back.',

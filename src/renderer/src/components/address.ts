@@ -158,3 +158,8 @@ export function paletteAnchor(viewport: { width: number; height: number }): { x:
   const y = Math.min(Math.max(PALETTE_TOP_MIN, Math.round(height * PALETTE_TOP_FRACTION)), Math.max(0, height - PALETTE_TOP_MIN))
   return { x: 0, y, width, height: Math.max(0, height - y) }
 }
+
+/** SH-37b: the pill's blocked count stays short, 99+ beyond two digits, as Brave's Shields badge. */
+export function shieldCount(blocked: number): string {
+  return blocked > 99 ? '99+' : String(blocked)
+}

@@ -44,6 +44,8 @@ import { EngineChooser, ModeSwitch, StartSuggestions, enterLabel } from './newta
 import { engineChoices } from './newtab/searchLogic'
 import { useStartSearch } from './newtab/useStartSearch'
 import { NewTabPackCards } from '../packs/NewTabPackCards'
+import { isPrivateWindow } from '../privateWindow'
+import { PrivateWindowCard } from './newtab/PrivateWindowCard'
 
 interface NewTabPageProps {
   tabId: string
@@ -220,7 +222,8 @@ export function NewTabPage({ tabId, onAsk }: NewTabPageProps) {
   }, [flight?.key])
 
   // ---- asking ----
-  const [privateChat, setPrivateChat] = useState(false) // CH-30
+  // CH-30; SH-32b: in a private window every chat is private (main holds to that too).
+  const [privateChat, setPrivateChat] = useState(isPrivateWindow)
   const ask = (override?: string /* The field with dictated words */): void => {
     const value = (override ?? text).trim()
     // On the add entry, sending with nothing typed adds a companion.
@@ -395,21 +398,28 @@ export function NewTabPage({ tabId, onAsk }: NewTabPageProps) {
           {/* The start tray (DS-108) and the ideas card (DS-109); the floor keeps clear of this slot. */}
           <div ref={below} className="nt__below">
             <ChipTray />
-            <IdeasCard
-              companionName={name}
-              onPrefill={(prompt) => {
-                setText(prompt)
-                // The caret lands at the end, ready for the details the idea asks for.
-                requestAnimationFrame(() => {
-                  const field = composer.current?.querySelector('textarea')
-                  field?.focus()
-                  field?.setSelectionRange(prompt.length, prompt.length)
-                })
-              }}
-              onSend={(prompt) => ask(prompt)}
-            />
-            {/* docs/packs.md: cards from the packs that are on; nothing without one. */}
-            <NewTabPackCards />
+            {/* SH-32b: a private window says what private does, in place of ideas and pack cards (packs never run there). */}
+            {isPrivateWindow() ? (
+              <PrivateWindowCard />
+            ) : (
+              <>
+                <IdeasCard
+                  companionName={name}
+                  onPrefill={(prompt) => {
+                    setText(prompt)
+                    // The caret lands at the end, ready for the details the idea asks for.
+                    requestAnimationFrame(() => {
+                      const field = composer.current?.querySelector('textarea')
+                      field?.focus()
+                      field?.setSelectionRange(prompt.length, prompt.length)
+                    })
+                  }}
+                  onSend={(prompt) => ask(prompt)}
+                />
+                {/* docs/packs.md: cards from the packs that are on; nothing without one. */}
+                <NewTabPackCards />
+              </>
+            )}
           </div>
           {/* CH-30 */}
           <NewTabPrivateToggle on={privateChat} onChange={setPrivateChat} />

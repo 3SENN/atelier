@@ -41,7 +41,7 @@ export function createAtWork(app: AppContext): AtWork {
     controlled: (tabId) => control.controls(tabId),
     companionName: () => app.agent.companionLook(null).name,
     searchEngine: () => app.settings.get().searchEngine,
-    startChat: (text) => app.agent.start(text),
+    startChat: (text, options) => app.agent.start(text, options),
     platform: process.platform,
   })
   selection.start()

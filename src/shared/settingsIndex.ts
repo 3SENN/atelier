@@ -78,6 +78,7 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
   { id: 'adblock', page: 'privacy', title: 'settings.privacy.adblock', keywords: ['ad blocker', 'ads', 'trackers', 'block ads'], anchor: 'adblock' },
   // privacy pack
   { id: 'https-first', page: 'privacy', title: 'privacyPack.index.https', keywords: ['https', 'https-first', 'secure connection', 'http', 'not secure', 'encryption'], anchor: 'https-first' },
+  { id: 'clean-links', page: 'privacy', title: 'safety.privacy.cleanLinks', keywords: ['tracking', 'tracking parameters', 'fbclid', 'gclid', 'utm', 'clean links', 'bounce tracking', 'amp', 'debounce'], anchor: 'clean-links' },
   { id: 'cookie-banners', page: 'privacy', title: 'privacyPack.index.cookies', keywords: ['cookie banners', 'cookie consent', 'gdpr', 'consent pop-ups', 'reject cookies', 'annoyances'], anchor: 'cookie-banners' },
   { id: 'site-settings', page: 'privacy', title: 'settings.privacy.sites', keywords: ['site settings', 'permissions', 'camera', 'microphone', 'location', 'pop-ups'], anchor: 'site-settings' },
   // permissions hub: the row that opens atelier://settings/access

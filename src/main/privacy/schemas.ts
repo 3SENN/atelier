@@ -19,5 +19,6 @@ export const PRIVACY_PACK_SCHEMAS: SchemaMap<PrivacyPackServices> = {
     setException: z.tuple([kind, host, z.boolean()]),
     cookieLists: z.tuple([]),
     updateCookieLists: z.tuple([]),
+    cleanLink: z.tuple([z.string().min(1).max(8192)]),
   },
 }

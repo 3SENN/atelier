@@ -249,14 +249,22 @@ disk. Each has one owner, and everything heavy is off until it is asked for.
 | On-device models | Optional downloads apart from the 54 MB one that ships. One helper process holds them; each model loads at its first use, and the whole helper stops after five minutes without a question. A model folder an update made out of date is removed a minute after start instead of waiting for the new download. | `decisions/device.ts`, `deviceMini.ts` tidy |
 | Other helpers | Translation stops after five idle minutes, connector servers after ten, PDF and table workers after each request, hidden tool windows after one to five minutes. | `translate/helper.ts`, `connectors/localServers.ts` |
 | Animations | The companion, the ambient field and the new-tab floor stop drawing while their window is hidden. | `companion/view.ts`, `ui/AmbientField.tsx` |
+| Speculative loads | A page's speculation rules (`<script type="speculationrules">`) would have Chromium fetch, and try to render, pages nobody clicked; Electron follows them and has no switch for it. The privacy layer cancels those top-level requests (`Sec-Purpose: prefetch` or `prefetch;prerender`), as Brave turns preloading off; the click then loads as usual. A page's `<link rel=prefetch>` of its own files still loads. | `privacy/cleanLinks.ts` `isSpeculativeNavigation`, `privacy.ts` |
 | Disk | Logs rotate at 2 MB, five kept. History keeps 5,000 entries, closed tabs 50, activity screenshots 30 days. Settings › Storage shows what each kind takes and clears it. Chromium sizes its own HTTP cache from the free disk space; there is no second cap on top. | `diagnostics/logger.ts`, `coreStorage.ts` |
 
 The task manager (⇧Esc) shows what every tab and helper holds right now.
 
 Both savers only bring forward what already happens to a background tab, so nothing new can be lost by them, and
 each has its switch in Settings › General › Tabs. Not done, on purpose: pages are not prerendered or preconnected
-ahead of a click (it trades memory, battery and privacy for speed), and Chromium's own throttling of background
-timers and occluded windows is left on everywhere except tabs the agent is driving.
+ahead of a click, by Atelier or by a page's speculation rules (it trades memory, battery and privacy for speed), and
+Chromium's own throttling of background timers and occluded windows is left on everywhere except tabs the agent is
+driving. Not available: Chromium's back/forward cache, which makes Back and Forward instant in Chrome and Brave, stays
+off in Electron 45 whatever the feature switches say (`notRestoredReasons` reports a masked, embedder-side reason, so
+`WebContentsDelegate::IsBackForwardCacheSupported` is the likely cause); it needs a change in Electron itself.
+
+Most of what makes Brave light is what it never loads: its own study puts an ad blocker's saving at about 900 KB and
+2.6 s of script time per page on average. Atelier gets the same from its blocker, from link cleaning (no bounce through a
+tracker), from cancelled speculative loads and from the ad APIs being off (`privacy/adApis.ts`).
 
 ## Security model
 
@@ -270,6 +278,9 @@ timers and occluded windows is left on everywhere except tabs the agent is drivi
 | Agent safety | approval for consequential actions, a hard block on passwords and payment fields, `javascript_exec` and `file_upload` disabled, page content treated as untrusted |
 | Secrets | the API key and connector tokens are encrypted with `safeStorage` (Keychain on macOS) and written with mode 0600; memory never holds secrets |
 | Local MCP server | listens on loopback only, refuses browser origins and foreign hosts, and fails closed on a missing or wrong bearer token; chat tokens die with each launch and open one chat; the outside secret is encrypted and revocable |
+| Web privacy (Brave's defaults) | The webRequest mux's privacy layer (`privacy.ts`): tracking parameters, bounce trackers and AMP left out of a tab's navigations on Brave's own lists, snapshotted in `privacy/braveLists.ts` by `scripts/privacy/brave-lists.mjs` and never downloaded (`privacy/cleanLinks.ts`, PV-06 to PV-09); cross-origin referrers capped to the origin (PV-10); speculative loads cancelled (PV-11); Sec-GPC (on in new profiles); third-party cookies when blocked. Sign-in pages and sites with protections down (ads and trackers allowed, as Shields down) are left alone |
+| Chromium's ad APIs | Topics, Protected Audience (`joinAdInterestGroup`, `runAdAuction`) and fenced frames are off through `--disable-features` before ready (`privacy/adApis.ts`, PV-05), each name verified against Electron 45 and checked by the PRIVACY smoke group. Shared Storage, Attribution Reporting and Private Aggregation are already off in Electron |
+| Private windows | An in-memory partition per window (its own cookies, cache and site storage, apart from every other window), no history, closed tabs or restore, site settings and exceptions in memory only, third-party cookies always blocked (`privateWindowConfig`, with the sign-in exemptions), chats always private (`chats.create` and `agentStart` force `private`, CH-30), no activity memory, quick decisions or pack scripts. The chrome is always dark in the private look (`PRIVATE_LOOK`, SH-32b) |
 | Import | the other browser's files are only read (databases from a copy), never changed: bookmarks, history, tabs, search engines and saved addresses (into the encrypted wallet; card tables are never queried), plus sign-in cookies only when ticked (Chromium on macOS); passwords only from a CSV export |
 
 ## Sign-in compatibility

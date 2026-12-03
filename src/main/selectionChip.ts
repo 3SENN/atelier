@@ -49,8 +49,8 @@ export interface SelectionDeps {
   controlled(tabId: string): boolean
   companionName(): string
   searchEngine(): string
-  /** Starts a chat with a ready request; returns its id. */
-  startChat(text: string): string
+  /** Starts a chat with a ready request; returns its id. A private window's chat is private (CH-30, SH-32b). */
+  startChat(text: string, options: { private?: boolean }): string
   platform: string
 }
 
@@ -94,7 +94,7 @@ export class SelectionChips {
   explain(win: WindowContext | null, input: QuoteInput): void {
     const quote = normalizeQuote(input)
     try {
-      const chatId = this.#deps.startChat(mainT('atWork.selection.explainRequest', { url: quote.url, quote: quoteBlock({ ...quote, url: '' }) }))
+      const chatId = this.#deps.startChat(mainT('atWork.selection.explainRequest', { url: quote.url, quote: quoteBlock({ ...quote, url: '' }) }), win?.kind === 'private' ? { private: true } : {})
       win?.send({ type: 'chat-open', chatId, where: 'beside' })
     } catch (err) {
       // No key, or the engine is unavailable: the quote waits in the composer, where the panel says what to do.

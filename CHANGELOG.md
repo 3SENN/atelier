@@ -2,6 +2,14 @@
 
 All notable changes to Atelier. Versions follow [semantic versioning](https://semver.org/); dates are release dates.
 
+## Unreleased
+
+- **Private windows you can’t mistake.** A private window is now always dark and deep violet, whatever your theme, with a solid Private badge in the toolbar, as in Brave. Its new tab says what private does: what is gone when you close it, what stays (downloads and bookmarks) and who can still see what you do. Third-party cookies are always blocked in private windows, and each private window keeps its own cookies, apart from your other windows.
+- **Chats in a private window are private.** Asking your companion in a private window used to start an ordinary chat that was saved; every chat there is now a private chat, never saved and with memory off. The new tab’s Private switch works again too: starting a private chat from it failed.
+- **See what was blocked.** The address bar shows how many ads and trackers were stopped on the page, beside the lock, and a crossed-out shield on a site where you allowed them. Click it for site info.
+- **Links without tracking.** Links you open from another site, or from outside Atelier, arrive without the tracking ids sites add to them (fbclid, gclid, msclkid and others), known click-tracking redirects are skipped, and an AMP copy opens as the publisher’s own page. The rules are Brave’s, built in. Turn it off in Settings › Privacy › Tracking › Remove tracking from links. Copy Clean Link in the address menu, and Copy clean link on a page’s links, leave tracking (utm_* too) out of what you share.
+- **Less for sites to learn.** Other sites only learn which site you came from, never the page. Chromium’s ad APIs (Topics, Protected Audience) are switched off. Pages can no longer make Atelier fetch pages you haven’t clicked. Global Privacy Control is on in new profiles.
+
 ## 1.8.0 (2026-11-27) — Lighter when it matters
 
 - **Lighter when it matters.** When your computer runs short of memory, tabs in the background now sleep within minutes instead of after two hours, and Atelier lets go of the models it only keeps loaded for speed. On battery, background tabs sleep after half an hour at most and nothing is loaded before you need it. Both are switches in Settings › General › Tabs: Memory saver and Energy saver. A downloaded model that an update made out of date is now removed instead of sitting on your disk until you download the new one.

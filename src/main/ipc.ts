@@ -5,6 +5,7 @@
 
 import { ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type Session, type WebContents } from 'electron'
 import { z } from 'zod'
+import type { NewChatOptions } from '@shared/chats'
 import { ENGINES } from '@shared/engine'
 import { UI, type InitialState, type Suggestion } from '@shared/ipc'
 import type { AppEvent } from '@shared/services'
@@ -50,6 +51,8 @@ export interface IpcWindow {
   webSession: Session
   initialState: () => InitialState
   sendEvent: (event: AppEvent) => void
+  /** A private window: every chat it starts is a private chat (CH-30), whatever the call asks. */
+  private?: boolean
 }
 
 type IpcRouter = (event: IpcMainEvent | IpcMainInvokeEvent) => IpcWindow | null
@@ -58,6 +61,11 @@ let router: IpcRouter | null = null
 /** Windows after the first, and every window's overlay renderers and popup strips, resolve through this. */
 export function setIpcWindowRouter(fn: IpcRouter | null): void {
   router = fn
+}
+
+/** A new chat's options as asked; a private window's chats are always private (CH-30). */
+export function startChatOptions(options: NewChatOptions, privateWindow: boolean): NewChatOptions {
+  return privateWindow ? { ...options, private: true } : options
 }
 
 /** UI channels only accept messages from the chrome's own main frame. */
@@ -159,12 +167,13 @@ export function registerIpc(deps: IpcDeps): void {
   // Runs happen in the background; progress arrives as agent events tagged with the chat.
   const chatId = z.string().regex(/^[0-9a-f-]{36}$/)
   const message = z.string().min(1).max(20_000)
-  const newChat = z.object({ companionId: z.string().regex(COMPANION_ID).optional(), model: z.enum(MODELS).optional(), effort: z.enum(EFFORTS).optional(), engine: z.enum(ENGINES).optional() }).strict()
+  // CH-30: `private` is the new tab's Private switch; without it here the strict schema refused every private start.
+  const newChat = z.object({ companionId: z.string().regex(COMPANION_ID).optional(), model: z.enum(MODELS).optional(), effort: z.enum(EFFORTS).optional(), engine: z.enum(ENGINES).optional(), private: z.boolean().optional() }).strict()
   // Attachments ride along with the options on start and as a third argument on send.
   const startOptions = newChat.extend({ attachments: messageAttachmentsSchema.optional() }).strict()
   handle(UI.agentStart, z.tuple([message, startOptions.optional()]), (text, options) => {
     const { attachments, ...rest } = options ?? {}
-    return agent.start(text, rest, attachments)
+    return agent.start(text, startChatOptions(rest, w.private === true), attachments)
   })
   handle(UI.agentSend, z.tuple([chatId, message, messageAttachmentsSchema.optional()]), (id, text, attachments) => agent.send(id, text, attachments))
   handle(UI.agentStop, z.tuple([chatId]), (id) => agent.stop(id))

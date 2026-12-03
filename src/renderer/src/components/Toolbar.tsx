@@ -49,7 +49,7 @@ interface ToolbarProps {
   menu: ShellMenuDeps | null
 }
 
-// SH-32: a private window says so; its tooltip says nothing from it is saved
+// SH-32, SH-32b: a private window says so, in the private look's violet; its tooltip says what closing it forgets
 function PrivateLabel(): ReactElement | null {
   const ref = useRef<HTMLSpanElement>(null)
   const isPrivate = atelier.initial.window.kind === 'private'

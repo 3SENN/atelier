@@ -71,6 +71,8 @@ export const safety = {
   'safety.privacy.title': 'Tracking',
   'safety.privacy.thirdParty': 'Blokkeer cookies van derden',
   'safety.privacy.thirdPartyBody': 'Websites die je bezoekt, kunnen geen cookies lezen of plaatsen voor andere websites die erin zijn ingesloten. Een paar aanmeldingen en ingesloten onderdelen hebben misschien een uitzondering nodig in Website-instellingen.',
+  'safety.privacy.cleanLinks': 'Verwijder tracking uit links',
+  'safety.privacy.cleanLinksBody': 'Links die je vanaf andere sites opent, verliezen de tracking-id’s die eraan zijn toegevoegd, zoals fbclid en gclid. Bekende omleidingen die klikken volgen worden overgeslagen, en een AMP-kopie opent als de eigen pagina van de uitgever.',
   'safety.privacy.gpc': 'Stuur Global Privacy Control',
   'safety.privacy.gpcBody': 'Laat elke website weten dat je niet wilt dat je gegevens worden verkocht of gedeeld. Websites bepalen zelf of ze dat respecteren.',
   'safety.privacy.clearTitle': 'Wanneer {brand} stopt',

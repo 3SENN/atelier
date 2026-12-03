@@ -27,6 +27,11 @@ import { webRequestHooks } from '../webRequest'
 //   TrustArc's newer popup is declined in its shadow root, and the page takes clicks again.
 // - Global Privacy Control: the header and navigator.globalPrivacyControl
 //   agree in the page and in its iframe.
+// - PV-05: Chromium's ad APIs are gone from a page (privacy/adApis.ts).
+// - PV-06, PV-10, PV-11: a cross-site link arrives without its tracking
+//   parameters (a same-site one keeps them), a page's speculation rules fetch
+//   nothing, and an unsafe-url page sends other sites its origin only. The
+//   other site is localhost: the same server under another site's name.
 
 const INSECURE_HOST = 'insecure.atelier-smoke.net'
 
@@ -281,4 +286,123 @@ const gpc: SmokeCheck = {
   },
 }
 
-export const privacySmoke: SmokeGroup = { group: 'PRIVACY', checks: [httpsFirst, cookieBanners, trustArcPopup, gpc], shots: [] }
+const adApis: SmokeCheck = {
+  name: 'privacy: Chromium’s ad APIs (Topics, Protected Audience, fenced frames) are gone from pages (PV-05)',
+  async run(ctx) {
+    ctx.server.page('/privacy/ad-apis', PLAIN)
+    let tab: Tab | null = null
+    try {
+      tab = ctx.tabs.create(`${ctx.server.http}/privacy/ad-apis`, { activate: true })
+      const wc = tab.view.webContents
+      await waitForPage(wc, 'the ad API fixture', 10_000, (u) => u.includes('/privacy/ad-apis'))
+      const seen = await js<Record<string, boolean>>(
+        wc,
+        `({ browsingTopics: 'browsingTopics' in document, joinAdInterestGroup: 'joinAdInterestGroup' in navigator, runAdAuction: 'runAdAuction' in navigator, fencedFrames: typeof HTMLFencedFrameElement !== 'undefined', sharedStorage: 'sharedStorage' in window })`,
+      )
+      const left = Object.entries(seen).filter(([, on]) => on).map(([name]) => name)
+      assert(left.length === 0, `no ad API is left for pages (still there: ${left.join(', ')})`)
+    } finally {
+      close(ctx, tab)
+    }
+  },
+}
+
+/** The same smoke server as another site: 127.0.0.1 and localhost are different sites (PV-06, PV-10). */
+const otherSite = (ctx: SmokeContext): string => ctx.server.http.replace('127.0.0.1', 'localhost')
+
+/** Records what each path was asked with (its full address and headers), for the checks below. */
+function recorder(ctx: SmokeContext, path: string, html = '<!doctype html><html><head><meta charset="utf-8"><title>landed</title></head><body>landed</body></html>') {
+  const seen: { url: string; headers: Record<string, string | string[] | undefined> }[] = []
+  ctx.server.route(path, (req, res) => {
+    seen.push({ url: req.url ?? '', headers: req.headers })
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(html)
+  })
+  return seen
+}
+
+const cleanLinks: SmokeCheck = {
+  name: 'privacy: a cross-site link loses its tracking parameters before it is sent, and a same-site one keeps them (PV-06)',
+  async run(ctx) {
+    const before = ctx.settings.get().cleanLinks
+    const landing = recorder(ctx, '/privacy/landing')
+    const other = otherSite(ctx)
+    ctx.server.page(
+      '/privacy/links',
+      `<!doctype html><html><head><meta charset="utf-8"><title>Links</title></head><body>
+<a id="cross" href="${other}/privacy/landing?fbclid=abc123&keep=1">cross-site</a>
+<a id="same" href="/privacy/landing?fbclid=abc123&keep=2">same-site</a></body></html>`,
+    )
+    let tab: Tab | null = null
+    try {
+      ctx.settings.update({ cleanLinks: true })
+      tab = ctx.tabs.create(`${ctx.server.http}/privacy/links`, { activate: true })
+      const wc = tab.view.webContents
+      await waitForPage(wc, 'the links fixture', 10_000, (u) => u.endsWith('/privacy/links'))
+      await js(wc, 'document.getElementById("cross").click()')
+      await waitForPage(wc, 'the cross-site landing', 10_000, (u) => u.includes('/privacy/landing'))
+      assert(wc.getURL() === `${other}/privacy/landing?keep=1`, `the tab shows the clean address (got ${wc.getURL()})`)
+      assert(landing.length === 1 && landing[0]?.url === '/privacy/landing?keep=1', `the site never received fbclid (got ${landing.map((l) => l.url).join(', ')})`)
+      await wc.loadURL(`${ctx.server.http}/privacy/links`)
+      await js(wc, 'document.getElementById("same").click()')
+      await waitForPage(wc, 'the same-site landing', 10_000, (u) => u.includes('keep=2'))
+      assert(wc.getURL().endsWith('/privacy/landing?fbclid=abc123&keep=2'), `a site’s own link keeps its parameters (got ${wc.getURL()})`)
+      // Switched off, a cross-site link goes as it is.
+      ctx.settings.update({ cleanLinks: false })
+      await wc.loadURL(`${ctx.server.http}/privacy/links`)
+      await js(wc, 'document.getElementById("cross").click()')
+      await waitForPage(wc, 'the unfiltered landing', 10_000, (u) => u.includes('keep=1'))
+      assert(wc.getURL().includes('fbclid=abc123'), `with the switch off the address is left alone (got ${wc.getURL()})`)
+    } finally {
+      close(ctx, tab)
+      ctx.settings.update({ cleanLinks: before })
+    }
+  },
+}
+
+const speculation: SmokeCheck = {
+  name: 'privacy: pages a page’s speculation rules ask for are never fetched, and the click still loads (PV-11)',
+  async run(ctx) {
+    const next = recorder(ctx, '/privacy/spec-next')
+    const render = recorder(ctx, '/privacy/spec-render')
+    ctx.server.page(
+      '/privacy/spec',
+      `<!doctype html><html><head><meta charset="utf-8"><title>Speculation</title></head><body><a id="next" href="/privacy/spec-next">next</a>
+<script type="speculationrules">{"prefetch":[{"source":"list","urls":["/privacy/spec-next"]}],"prerender":[{"source":"list","urls":["/privacy/spec-render"]}]}</script></body></html>`,
+    )
+    let tab: Tab | null = null
+    try {
+      tab = ctx.tabs.create(`${ctx.server.http}/privacy/spec`, { activate: true })
+      const wc = tab.view.webContents
+      await waitForPage(wc, 'the speculation fixture', 10_000, (u) => u.endsWith('/privacy/spec'))
+      await new Promise((done) => setTimeout(done, 2000))
+      assert(next.length === 0 && render.length === 0, `nothing was fetched ahead of a click (prefetch ${next.length}, prerender ${render.length})`)
+      await js(wc, 'document.getElementById("next").click()')
+      await waitForPage(wc, 'the clicked page', 10_000, (u) => u.endsWith('/privacy/spec-next'))
+      await waitFor(() => next.some((r) => r.headers['sec-purpose'] === undefined), 5000, 'the click to load the page itself')
+    } finally {
+      close(ctx, tab)
+    }
+  },
+}
+
+const referrer: SmokeCheck = {
+  name: 'privacy: a page asking to send its full address to other sites sends only its origin (PV-10)',
+  async run(ctx) {
+    const pixel = recorder(ctx, '/privacy/ref-pixel', '')
+    ctx.server.page(
+      '/privacy/ref',
+      `<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="unsafe-url"><title>Referrer</title></head><body><img src="${otherSite(ctx)}/privacy/ref-pixel"></body></html>`,
+    )
+    let tab: Tab | null = null
+    try {
+      tab = ctx.tabs.create(`${ctx.server.http}/privacy/ref?secret=1`, { activate: true })
+      await waitForPage(tab.view.webContents, 'the referrer fixture', 10_000, (u) => u.includes('/privacy/ref'))
+      await waitFor(() => pixel.length > 0, 5000, 'the cross-site image request')
+      assert(pixel[0]?.headers.referer === `${ctx.server.http}/`, `the other site sees the origin only (got ${String(pixel[0]?.headers.referer)})`)
+    } finally {
+      close(ctx, tab)
+    }
+  },
+}
+
+export const privacySmoke: SmokeGroup = { group: 'PRIVACY', checks: [httpsFirst, cookieBanners, trustArcPopup, gpc, adApis, cleanLinks, speculation, referrer], shots: [] }

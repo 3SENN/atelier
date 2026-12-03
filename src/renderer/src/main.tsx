@@ -30,6 +30,8 @@ window.atelier.onAppEvent((event) => {
 // transparent from its first frame (OV-01).
 const role = window.atelier.role
 document.documentElement.dataset.uiRole = role
+// SH-32b: a private window's chrome and its overlays wear the private look from their first frame.
+if (role !== 'popup-strip' && role !== 'ghost') document.documentElement.dataset.windowKind = window.atelier.initial?.window?.kind ?? 'normal'
 
 function Root(): ReactElement | null {
   if (role === 'overlay-interactive') return <OverlayApp tier="interactive" />

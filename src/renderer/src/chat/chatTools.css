@@ -673,6 +673,11 @@
   color: var(--private-text);
 }
 
+/* SH-32b: in a private window the switch is on for good; it explains itself on hover instead of reacting. */
+.cd-private-toggle[data-locked='true'] {
+  cursor: default;
+}
+
 .cd-private-toggle:focus-visible {
   outline: var(--focus-ring-width, 2px) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset, 2px);

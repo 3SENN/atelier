@@ -10,6 +10,7 @@ import type { ChatSummary } from '@shared/chats'
 import { chatUrl, routineUrl } from '@shared/url'
 import { atelier, call, errorText } from '../api'
 import { useT } from '../i18n/useT'
+import { isPrivateWindow } from '../privateWindow'
 import { Button, RelativeTime, StatusDot, confirm, cx, toast } from '../ui'
 import { useChatList, useRoutines } from './hooks'
 import type { ChatState } from './store'
@@ -248,6 +249,8 @@ export function PrivateToggle({ chatId, state, onChangeChat }: { chatId: string;
   const summary = state.summary
   if (!summary?.draft || state.log.items.length > 0) return null
   const on = summary.private
+  // SH-32b: a private window's chats are always private, so the switch shows on and stays put.
+  if (isPrivateWindow()) return <LockedPrivateToggle />
   const flip = async (): Promise<void> => {
     if (busy) return
     setBusy(true)
@@ -283,9 +286,24 @@ export function PrivateHeaderChip({ summary }: { summary: ChatSummary | null }):
   )
 }
 
-/** CH-30 on the new tab: the same toggle, held by the page until you send. */
-export function NewTabPrivateToggle({ on, onChange }: { on: boolean; onChange(on: boolean): void }): ReactElement {
+/** SH-32b: the Private switch in a private window, on and not changeable, saying why. */
+function LockedPrivateToggle(): ReactElement {
   const t = useT()
+  return (
+    <div className="cd-private-row">
+      <button type="button" className="cd-private-toggle" aria-pressed={true} aria-disabled={true} data-locked="true" title={t('chatTools.private.windowHint')}>
+        <EyeOff size={14} aria-hidden="true" />
+        {t('chatTools.private.toggle')}
+      </button>
+    </div>
+  )
+}
+
+/** CH-30 on the new tab: the same toggle, held by the page until you send. */
+export function NewTabPrivateToggle({ on, onChange }: { on: boolean; onChange(on: boolean): void }): ReactElement | null {
+  const t = useT()
+  // SH-32b: a private window's new tab already says its chats are always private (PrivateWindowCard).
+  if (isPrivateWindow()) return null
   return (
     <div className="cd-private-row">
       <button type="button" className="cd-private-toggle" aria-pressed={on} title={t('chatTools.private.toggleHint')} onClick={() => onChange(!on)}>

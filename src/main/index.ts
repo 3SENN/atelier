@@ -8,6 +8,7 @@ import './brandingEarly'
 import './diagnostics/early'
 import './i18n/early'
 import './signInEarly' // sign-in compatibility: FedCM off before Chromium starts
+import './privacy/early' // PV-05: Chromium's ad APIs off before Chromium starts
 import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'

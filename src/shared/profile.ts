@@ -84,11 +84,29 @@ export function profileTokens(hue: ProfileHue, mode: 'light' | 'dark'): ProfileT
   return { ground, hue: readableOnWhite(lifted), text: readableText(base, mode) }
 }
 
+/**
+ * SH-32b: a private window's own look, in place of the profile hue in that
+ * window only: the sidebar ground, the capsule and ring, the window's frame
+ * before the first paint and the title-bar overlay on Windows and Linux. A
+ * private window is always dark (renderer theme.ts), as in Brave, Chrome and
+ * Firefox, and washed in violet far past a profile's wash, so it is never
+ * mistaken for another window at a glance. Checked like a hue: white text
+ * reads on `hue`, and `text` reads on the private cards (tests).
+ */
+export const PRIVATE_LOOK: Readonly<ProfileTokens> = { ground: '#2d2342', hue: '#7656b8', text: '#b9a4ea' }
+/** The private window's sheet (styles.css --bg-card there), which sits under the window controls in the sidebar layout. */
+export const PRIVATE_SHEET = '#1f1a29'
+
+/** A window's ground, capsule and text colours: its profile's, or the private look (always dark). */
+export function windowTokens(hue: ProfileHue, mode: 'light' | 'dark', isPrivate = false): ProfileTokens {
+  return isPrivate ? PRIVATE_LOOK : profileTokens(hue, mode)
+}
+
 /** CSS custom properties for both modes; styles.css picks one per mode with light-dark(). */
-export function profileVariables(hue: ProfileHue): Record<string, string> {
+export function profileVariables(hue: ProfileHue, isPrivate = false): Record<string, string> {
   const vars: Record<string, string> = {}
   for (const mode of ['light', 'dark'] as const) {
-    const t = profileTokens(hue, mode)
+    const t = windowTokens(hue, mode, isPrivate)
     vars[`--profile-ground-${mode}`] = t.ground
     vars[`--profile-hue-${mode}`] = t.hue
     vars[`--profile-text-${mode}`] = t.text

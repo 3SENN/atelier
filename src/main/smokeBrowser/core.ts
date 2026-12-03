@@ -3,10 +3,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { PRIVATE_LOOK } from '@shared/profile'
 import { core } from '../app'
 import { commands } from '../commands'
 import type { WindowContext } from '../features/types'
-import { Chrome, assert, sleep, waitFor } from '../smokeKit'
+import { Chrome, assert, captureWindow, sleep, waitFor } from '../smokeKit'
 import type { ShotSpec, SmokeCheck, SmokeContext } from './types'
 
 // Core smoke checks and light and dark shots: the
@@ -97,6 +100,15 @@ const windowsCheck: SmokeCheck = {
     assert(priv, 'the private window context')
     assert(priv.session !== firstWindow(ctx).session, 'the private window has its own session')
     await waitFor(() => new Chrome(priv.chrome).js<boolean>(`return Boolean(document.querySelector('.private-label'))`).catch(() => false), 10000, 'the private label')
+    // SH-32b: always dark in the private look, and its new tab says what private does.
+    const look = await new Chrome(priv.chrome).js<{ kind?: string; theme?: string; ground: string }>(
+      `return { kind: document.documentElement.dataset.windowKind, theme: document.documentElement.dataset.theme, ground: getComputedStyle(document.documentElement).getPropertyValue('--profile-ground-dark').trim() }`,
+    )
+    assert(look.kind === 'private' && look.theme === 'dark', `the private window is marked private and dark (got ${look.kind}, ${look.theme})`)
+    assert(look.ground === PRIVATE_LOOK.ground, `the private window wears the private ground (got ${look.ground})`)
+    await waitFor(() => new Chrome(priv.chrome).js<boolean>(`return Boolean(document.querySelector('.nt-private .nt-private__title'))`).catch(() => false), 10000, 'the private new tab’s explainer')
+    const normalCard = await new Chrome(firstWindow(ctx).chrome).js<boolean>(`return Boolean(document.querySelector('.nt-private'))`)
+    assert(!normalCard, 'a normal window shows no private explainer')
     const saved = windows.serialize()
     assert(saved.windows.length <= windows.all().filter((w) => w.kind === 'normal').length, 'only normal windows are saved')
     for (const id of [normalId, privateId]) windows.closeNow(id)
@@ -123,5 +135,26 @@ const closeOrderCheck: SmokeCheck = {
   },
 }
 
+/** SH-32b: a private window as it looks: dark and violet, its new tab explaining what private does. */
+const privateWindowShot: ShotSpec = {
+  name: 'core-private-window',
+  async run() {
+    const dir = process.env.ATELIER_SMOKE_SHOTS
+    if (!dir) return
+    const { windows } = handle()
+    const id = windows.open('private')
+    try {
+      const priv = windows.get(id)
+      assert(priv, 'the private window context')
+      await waitFor(() => new Chrome(priv.chrome).js<boolean>(`return Boolean(document.querySelector('.nt-private .nt-private__title'))`).catch(() => false), 10000, 'the private new tab')
+      await sleep(900)
+      const theme = process.env.ATELIER_SMOKE_THEME === 'dark' ? 'dark' : 'light'
+      writeFileSync(join(dir, `core-private-window-${theme}.png`), (await captureWindow(priv.chrome, priv.tabs)).toPNG())
+    } finally {
+      windows.closeNow(id)
+    }
+  },
+}
+
 export const checks: SmokeCheck[] = [windowsCheck, closeOrderCheck]
-export const shots: ShotSpec[] = [tooltipShot, noticeShot, sheetShot]
+export const shots: ShotSpec[] = [tooltipShot, noticeShot, sheetShot, privateWindowShot]

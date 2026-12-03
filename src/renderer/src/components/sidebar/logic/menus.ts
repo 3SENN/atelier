@@ -358,6 +358,8 @@ export function addressMenu({ url, showFullUrls, canPaste }: { url: string; show
   const hasAddress = !isBlankUrl(url) && !isInternalUrl(url)
   return [
     { id: 'copy', label: t('tabs.sidebarMenus.copyAddress'), enabled: hasAddress },
+    // PV-09: main leaves out the address's tracking (Brave's strict cleaning).
+    { id: 'copy-clean', label: t('tabs.sidebarMenus.copyCleanAddress'), enabled: hasAddress && /^https?:/i.test(url) },
     { id: 'paste-go', label: t('tabs.sidebarMenus.pasteAndGo'), enabled: canPaste },
     { id: 'edit', label: t('tabs.sidebarMenus.editAddress') },
     sep(1),

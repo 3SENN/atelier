@@ -1140,6 +1140,24 @@ select {
   color: var(--status-error);
 }
 
+/* SH-37b: the site button widens for the blocker's state, in the chrome's own neutral ink. */
+.pill__info--shield {
+  gap: 5px;
+  width: auto;
+  min-width: 26px;
+  padding: 0 7px 0 6px;
+}
+
+.pill__shield {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: var(--text-xs, 11px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
 /* A neutral star: the companion's colour never reaches the pill. */
 .pill__star--on,
 .pill__star--on:hover {
@@ -2041,18 +2059,22 @@ select {
   pointer-events: none;
 }
 
+/* SH-32b: solid, in the private look's own violet (the window's --profile-hue), so the state reads at a glance. */
 .private-label {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 8px;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
   border-radius: var(--radius-pill);
-  background: var(--private-fill);
-  color: var(--private-text);
+  background: var(--profile-hue);
+  color: var(--profile-hue-text);
+  font: inherit;
   font-size: var(--text-xs, 11px);
-  font-weight: 600;
+  font-weight: 650;
   white-space: nowrap;
+  cursor: default;
   -webkit-app-region: no-drag;
 }
 :root {
@@ -2842,6 +2864,21 @@ select {
 /* ST-26: the tint switch off gives a plain neutral ground, one step off the sheet. */
 :root[data-sidebar-tint='off'] {
   --profile-ground: light-dark(#f1f0ee, #1f1e1c);
+}
+
+/* SH-32b: a private window is always dark (theme.ts) and washed in violet, as Brave's are: the ground
+   (ui/profile.ts sets it, tint switch or not) and every surface of the chrome, one plane step apart as in the
+   ordinary dark theme. The sheet mirrors PRIVATE_SHEET (shared/profile.ts) for the Windows title bar. */
+:root[data-window-kind='private'] {
+  --profile-ground: var(--profile-ground-dark);
+  --bg-card: #1f1a29;
+  --bg-raised: #2a2336;
+  --bg-subtle: #241e2f;
+  --bg-muted: #2e273b;
+  --bg-sunken: #1a1622;
+  --bg-thumb: #2a2336;
+  --bg-glass: rgba(42, 35, 54, 0.86);
+  --sheet-rule: #2f2840;
 }
 
 /* ST-27: chat text zoom scales the reply column on chat pages only. */

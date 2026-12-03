@@ -12,7 +12,7 @@ import { CHROME_BACKGROUND, type ThemeMode } from '@shared/theme'
 import type { WindowStateStore } from './settings'
 import type { TabManager } from './tabs'
 import type { ThemeController } from './theme'
-import { DEFAULT_PROFILE_HUE, profileTokens, type ProfileHue } from '@shared/profile'
+import { DEFAULT_PROFILE_HUE, PRIVATE_LOOK, profileTokens, type ProfileHue } from '@shared/profile'
 import { titleBarWindowOptions } from './system/titleBar'
 import { uiOriginOf } from '@shared/url'
 import { SidebarPointerWatch, type CssRect } from './sidebarPointer'
@@ -31,7 +31,7 @@ export function defaultButtonPosition(layout: LayoutMode): { x: number; y: numbe
  * flashes before the UI draws. DS-03: a profile window starts in its
  * profile's ground (Stone is the plain ground).
  */
-export function createChromeWindow({ preload, mode, layout, hue = DEFAULT_PROFILE_HUE }: { preload: string; mode: ThemeMode; layout: LayoutMode; hue?: ProfileHue }): BrowserWindow {
+export function createChromeWindow({ preload, mode, layout, hue = DEFAULT_PROFILE_HUE, isPrivate = false }: { preload: string; mode: ThemeMode; layout: LayoutMode; hue?: ProfileHue; isPrivate?: boolean }): BrowserWindow {
   return new BrowserWindow({
     width: 1440,
     height: 900,
@@ -39,13 +39,14 @@ export function createChromeWindow({ preload, mode, layout, hue = DEFAULT_PROFIL
     minHeight: 520,
     show: false,
     title: BRAND_NAME,
-    backgroundColor: hue === DEFAULT_PROFILE_HUE ? CHROME_BACKGROUND[mode] : profileTokens(hue, mode).ground,
+    // SH-32b: a private window's frame is the private look's ground from the start.
+    backgroundColor: isPrivate ? PRIVATE_LOOK.ground : hue === DEFAULT_PROFILE_HUE ? CHROME_BACKGROUND[mode] : profileTokens(hue, mode).ground,
     titleBarStyle: isMac ? 'hiddenInset' : 'default',
     trafficLightPosition: defaultButtonPosition(layout),
     // DS-05: on macOS the overlay only turns on the Window Controls Overlay API (nothing is drawn); the chrome reads the strip beside the traffic lights from it to measure their real frame.
     ...(isMac ? { titleBarOverlay: true } : {}),
     // Windows and Linux draw their window controls over the chrome, recoloured with the hue and theme.
-    ...titleBarWindowOptions(process.platform, { mode, layout, hue }),
+    ...titleBarWindowOptions(process.platform, { mode, layout, hue, isPrivate }),
     webPreferences: {
       preload,
       sandbox: true,
@@ -119,7 +120,7 @@ a:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
 interface ChromeWindowOptions {
   window: BrowserWindow
   /** The window's kind; private windows keep no saved state. */
-  kind?: 'normal' | 'private' | 'popup' | 'chat'
+  kind?: WindowState['kind']
   /** Stable key for per-window state ('main' for the first window). */
   key: string
   store: WindowStateStore
@@ -250,7 +251,9 @@ export class ChromeWindow extends EventEmitter<{ changed: [WindowState] }> {
     if (window.isDestroyed()) return
     const active = tabs.active()
     const rail = tabs.snapshot().rail
-    const title = this.#state.name ?? rail?.title ?? (active ? tabs.info(active).title : null) ?? BRAND_NAME
+    const base = this.#state.name ?? rail?.title ?? (active ? tabs.info(active).title : null) ?? BRAND_NAME
+    // SH-32b: the system's window lists (taskbar, Alt-Tab, Mission Control, the Dock menu) say a window is private, as Brave's do.
+    const title = this.#options.kind === 'private' ? mainT('core.window.privateTitle', { title: base }) : base
     if (window.getTitle() !== title) window.setTitle(title)
   }
 

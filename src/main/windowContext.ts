@@ -104,7 +104,7 @@ export function createWindowContext(deps: WindowFactoryDeps, opts: WindowCreateO
     deps.installSession(session, { private: true, partition })
   }
 
-  const window = createChromeWindow({ preload: deps.preloadUi, mode: theme.state().mode, layout: settings.getFor(profileId).layout, hue: settings.getFor(profileId).profileHue })
+  const window = createChromeWindow({ preload: deps.preloadUi, mode: theme.state().mode, layout: settings.getFor(profileId).layout, hue: settings.getFor(profileId).profileHue, isPrivate })
   // Pinned tabs come back in the first window of a profile only, so they never double up.
   const pinned = ownProfile && !isPrivate && ownProfile.windowsOf(profileId).length === 0 ? ownProfile.store(profileId, 'pinned', (dir) => new PinnedTabsStore(dir)) : undefined
   profiles?.attachWindow(window, profileId)

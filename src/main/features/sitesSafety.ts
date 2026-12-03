@@ -19,7 +19,7 @@ import { network, startNetworkWatch, type NetworkWatch } from '../network'
 import { closePageNotice, showPageNotice } from '../pageNotices'
 import { BlockedOnPage, downloadBlocked, gestures, isGestureInput, popupDecision, redirectBlocked } from '../popupBlocker'
 import { registerPopupPolicy } from '../popupPolicy'
-import { clearOnExit, originOf, privacyLayer, wantsClearOnExit } from '../privacy'
+import { clearOnExit, originOf, privacyLayer, privateWindowConfig, wantsClearOnExit } from '../privacy'
 import { installChromeSurface } from '../chromeSurface'
 import { installClientHints } from '../clientHints'
 import { installSignInIdentity, isFirefoxRequest } from '../signInIdentity'
@@ -62,7 +62,7 @@ interface TabEntry {
   blockedRedirect: string | null
 }
 
-type PrivacyCache = Pick<Settings, 'blockThirdPartyCookies' | 'globalPrivacyControl' | 'clearOnExit' | 'proxy' | 'popupBlocking' | 'adblock'>
+type PrivacyCache = Pick<Settings, 'blockThirdPartyCookies' | 'globalPrivacyControl' | 'cleanLinks' | 'clearOnExit' | 'proxy' | 'popupBlocking' | 'adblock'>
 
 export interface SafetyRuntime {
   services: Pick<SiteServices, 'pageErrors'> & { network: Pick<SiteServices['network'], 'check'> }
@@ -200,9 +200,16 @@ export function createSafety(app: AppContext): SafetyRuntime {
         onHeadersReceived: (d) => adLayer()?.onHeadersReceived?.(d) ?? null,
       },
       privacy: privacyLayer({
-        config: () => settings(),
+        // SH-32b: a private window blocks third-party cookies whatever the setting (sign-in providers keep theirs, privacy.ts).
+        config: () => (info.private ? privateWindowConfig(settings()) : settings()),
         topUrl,
         cookieRule: (origin) => siteRules(s, origin).cookies,
+        // Protections down on a site (ads and trackers allowed there), as Shields down in Brave.
+        protectionsDown: (url) => {
+          const origin = originOf(url)
+          return origin !== null && siteRules(s, origin).adblock === 'allow'
+        },
+        isTabNavigation: (d) => d.webContentsId !== undefined && byWebContents.has(d.webContentsId),
       }),
       content: contentLayer({ rules: (origin) => siteRules(s, origin), topUrl }),
     })
@@ -583,6 +590,7 @@ function pick(s: Settings): PrivacyCache {
   return {
     blockThirdPartyCookies: s.blockThirdPartyCookies,
     globalPrivacyControl: s.globalPrivacyControl,
+    cleanLinks: s.cleanLinks,
     clearOnExit: { ...s.clearOnExit },
     proxy: { ...s.proxy },
     popupBlocking: s.popupBlocking,

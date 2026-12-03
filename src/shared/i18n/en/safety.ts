@@ -74,6 +74,8 @@ export const safety = {
   'safety.privacy.title': 'Tracking',
   'safety.privacy.thirdParty': 'Block third-party cookies',
   'safety.privacy.thirdPartyBody': 'Sites you visit can’t read or set cookies for other sites embedded in them. A few sign-ins and embeds may need an exception in Site settings.',
+  'safety.privacy.cleanLinks': 'Remove tracking from links',
+  'safety.privacy.cleanLinksBody': 'Links you open from other sites lose the tracking ids added to them, such as fbclid and gclid. Known click-tracking redirects are skipped, and an AMP copy opens as the publisher’s own page.',
   'safety.privacy.gpc': 'Send Global Privacy Control',
   'safety.privacy.gpcBody': 'Tells every site you don’t want your data sold or shared. Sites decide whether to honour it.',
   'safety.privacy.clearTitle': 'When {brand} quits',

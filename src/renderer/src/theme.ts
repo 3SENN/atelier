@@ -11,7 +11,12 @@ import type { ThemeState } from '@shared/theme'
 // applies them. main.tsx does that before the first render and keeps it live,
 // so components read <html data-theme> or use useTheme().
 
-let current: ThemeState = window.atelier.initial.theme
+/** SH-32b: a private window is always dark, whatever the theme, as private windows are in other browsers. */
+export function themeForWindow(theme: ThemeState, kind: string | undefined = window.atelier?.initial?.window?.kind): ThemeState {
+  return kind === 'private' && theme.mode !== 'dark' ? { ...theme, mode: 'dark' } : theme
+}
+
+let current: ThemeState = themeForWindow(window.atelier.initial.theme)
 
 let switching = 0
 
@@ -21,7 +26,8 @@ let switching = 0
  * held off for two frames so nothing crossfades; only the segmented thumb
  * glides (styles.css, [data-theme-switching]).
  */
-export function applyTheme(theme: ThemeState): void {
+export function applyTheme(next: ThemeState): void {
+  const theme = themeForWindow(next)
   const changed = theme.mode !== current.mode || theme.accent !== current.accent
   current = theme
   const root = document.documentElement
@@ -45,7 +51,7 @@ export function useTheme(): ThemeState {
   useEffect(() => {
     setTheme(current)
     return window.atelier.onAppEvent((event) => {
-      if (event.type === 'theme') setTheme(event.theme)
+      if (event.type === 'theme') setTheme(themeForWindow(event.theme))
     })
   }, [])
   return theme

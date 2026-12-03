@@ -5,7 +5,7 @@
 
 import type { BrowserWindow, TitleBarOverlayOptions } from 'electron'
 import type { LayoutMode } from '@shared/ipc'
-import { profileTokens, type ProfileHue } from '@shared/profile'
+import { PRIVATE_LOOK, PRIVATE_SHEET, windowTokens, type ProfileHue } from '@shared/profile'
 import { TITLE_BAR_HEIGHT } from '@shared/system'
 import type { ThemeMode } from '@shared/theme'
 
@@ -19,19 +19,29 @@ import type { ThemeMode } from '@shared/theme'
 const SHEET = { light: '#fdfcfa', dark: '#222120' } as const
 const INK = { light: '#1c1a17', dark: '#f1efec' } as const
 
+/** How a window looks under its controls: the theme, the layout, the profile hue and whether it is private (SH-32b). */
+export interface TitleBarLook {
+  mode: ThemeMode
+  layout: LayoutMode
+  hue: ProfileHue
+  isPrivate?: boolean
+}
+
 /** The sidebar layout puts the toolbar's sheet under the controls; the horizontal one the tab strip's ground. */
-export function titleBarOverlayFor(o: { mode: ThemeMode; layout: LayoutMode; hue: ProfileHue }): { color: string; symbolColor: string; height: number } {
-  const color = o.layout === 'sidebar' ? SHEET[o.mode] : profileTokens(o.hue, o.mode).ground
+export function titleBarOverlayFor(o: TitleBarLook): { color: string; symbolColor: string; height: number } {
+  // SH-32b: a private window is always dark, on its own violet sheet and ground.
+  if (o.isPrivate) return { color: o.layout === 'sidebar' ? PRIVATE_SHEET : PRIVATE_LOOK.ground, symbolColor: INK.dark, height: TITLE_BAR_HEIGHT }
+  const color = o.layout === 'sidebar' ? SHEET[o.mode] : windowTokens(o.hue, o.mode).ground
   return { color, symbolColor: INK[o.mode], height: TITLE_BAR_HEIGHT }
 }
 
 /** The window options the window factory spreads in: nothing on macOS (hiddenInset stays). */
-export function titleBarWindowOptions(platform: NodeJS.Platform, look: { mode: ThemeMode; layout: LayoutMode; hue: ProfileHue }): { titleBarStyle?: 'hidden'; titleBarOverlay?: TitleBarOverlayOptions } {
+export function titleBarWindowOptions(platform: NodeJS.Platform, look: TitleBarLook): { titleBarStyle?: 'hidden'; titleBarOverlay?: TitleBarOverlayOptions } {
   if (platform !== 'win32' && platform !== 'linux') return {}
   return { titleBarStyle: 'hidden', titleBarOverlay: titleBarOverlayFor(look) }
 }
 
-export function recolourTitleBar(win: BrowserWindow, look: { mode: ThemeMode; layout: LayoutMode; hue: ProfileHue }): void {
+export function recolourTitleBar(win: BrowserWindow, look: TitleBarLook): void {
   if ((process.platform !== 'win32' && process.platform !== 'linux') || win.isDestroyed()) return
   try {
     win.setTitleBarOverlay(titleBarOverlayFor(look))

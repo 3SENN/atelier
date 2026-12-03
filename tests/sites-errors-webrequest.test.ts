@@ -6,7 +6,7 @@
 import type { OnBeforeRequestListenerDetails, OnBeforeSendHeadersListenerDetails, OnHeadersReceivedListenerDetails, Session } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 import type { SiteSettings, SiteToggle } from '@shared/sites'
-import { clearOnExit, cookiesBlocked, isThirdParty, privacyLayer, wantsClearOnExit, type PrivacyConfig } from '../src/main/privacy'
+import { capsReferrer, clearOnExit, cookiesBlocked, isThirdParty, privacyLayer, privateWindowConfig, wantsClearOnExit, type PrivacyConfig } from '../src/main/privacy'
 import { contentLayer, contentVerdict } from '../src/main/siteContent'
 import { installWebRequestMux, layersFor, lockdownLayer, runBeforeRequest, runBeforeSendHeaders, runHeadersReceived, webRequest, webRequestHooks, type CoreLayers, type WebRequestHooks } from '../src/main/webRequest'
 
@@ -159,15 +159,15 @@ describe('privacy', () => {
     privacyLayer({ config: () => cfg, topUrl: () => top, cookieRule: rules(map) })
 
   it('sends Sec-GPC when asked and leaves headers alone otherwise', () => {
-    const on = layer({ blockThirdPartyCookies: false, globalPrivacyControl: true })
+    const on = layer({ blockThirdPartyCookies: false, globalPrivacyControl: true, cleanLinks: false })
     expect(on.onBeforeSendHeaders?.(sendReq({ Accept: '*/*' }))).toEqual({ requestHeaders: { Accept: '*/*', 'Sec-GPC': '1' } })
     expect(on.onBeforeSendHeaders?.(sendReq({ 'Sec-GPC': '1' }))).toBeNull()
-    const off = layer({ blockThirdPartyCookies: false, globalPrivacyControl: false })
+    const off = layer({ blockThirdPartyCookies: false, globalPrivacyControl: false, cleanLinks: false })
     expect(off.onBeforeSendHeaders?.(sendReq({ Cookie: 'a=1' }))).toBeNull()
   })
 
   it('removes cookies both ways on a blocked request', () => {
-    const l = layer({ blockThirdPartyCookies: true, globalPrivacyControl: false })
+    const l = layer({ blockThirdPartyCookies: true, globalPrivacyControl: false, cleanLinks: false })
     const url = 'https://tracker.example/pixel'
     expect(l.onBeforeSendHeaders?.(sendReq({ cookie: 'id=1', Accept: '*/*' }, { url }))).toEqual({ requestHeaders: { Accept: '*/*' } })
     expect(l.onHeadersReceived?.(recvReq({ 'Set-Cookie': ['id=2'], 'Content-Type': ['image/gif'] }, { url }))).toEqual({ responseHeaders: { 'Content-Type': ['image/gif'] } })
@@ -175,6 +175,37 @@ describe('privacy', () => {
     expect(l.onHeadersReceived?.(recvReq(undefined, { url }))).toBeNull()
     // First-party requests keep theirs.
     expect(l.onBeforeSendHeaders?.(sendReq({ cookie: 'id=1' }, { url: 'https://news.example/api' }))).toBeNull()
+  })
+
+  it('cancels page loads a page’s speculation rules ask for, before any other header work (PV-11)', () => {
+    const l = layer({ blockThirdPartyCookies: false, globalPrivacyControl: true, cleanLinks: true })
+    expect(l.onBeforeSendHeaders?.(sendReq({ 'Sec-Purpose': 'prefetch;prerender' }, { url: 'https://news.example/next', resourceType: 'mainFrame' }))).toEqual({ cancel: true })
+    // A page's own <link rel=prefetch> file still loads.
+    expect(l.onBeforeSendHeaders?.(sendReq({ 'Sec-Purpose': 'prefetch' }, { url: 'https://news.example/app.js', resourceType: 'other' }))).toEqual({ requestHeaders: { 'Sec-Purpose': 'prefetch', 'Sec-GPC': '1' } })
+  })
+
+  it('caps a cross-origin referrer to its origin, except for sign-in pages and sites with protections down (PV-10)', () => {
+    const cfg = { blockThirdPartyCookies: false, globalPrivacyControl: false, cleanLinks: true }
+    const referer = { Referer: 'https://news.example/2026/story?id=1' }
+    expect(layer(cfg).onBeforeSendHeaders?.(sendReq(referer, { url: 'https://cdn.example/a.js' }))).toEqual({ requestHeaders: { Referer: 'https://news.example/' } })
+    expect(layer(cfg).onBeforeSendHeaders?.(sendReq(referer, { url: 'https://news.example/api' }))).toBeNull()
+    expect(layer(cfg, 'https://accounts.google.com/signin').onBeforeSendHeaders?.(sendReq(referer, { url: 'https://cdn.example/a.js' }))).toBeNull()
+    const down = privacyLayer({ config: () => cfg, topUrl: () => 'https://news.example/', cookieRule: rules(), protectionsDown: (url) => url.startsWith('https://news.example') })
+    expect(down.onBeforeSendHeaders?.(sendReq(referer, { url: 'https://cdn.example/a.js' }))).toBeNull()
+    expect(capsReferrer('https://login.microsoftonline.com/x', 'https://news.example/', () => false)).toBe(false)
+  })
+
+  it('cleans links only on a tab’s own navigations, with the switch on (PV-06)', () => {
+    const tab = (cleanLinks: boolean, isTab: boolean) =>
+      privacyLayer({ config: () => ({ blockThirdPartyCookies: false, globalPrivacyControl: false, cleanLinks }), topUrl: () => null, cookieRule: rules(), isTabNavigation: () => isTab })
+    const d = { id: 1, url: 'https://shop.example/?fbclid=1&id=2', referrer: 'https://social.example/', method: 'GET', resourceType: 'mainFrame', webContentsId: 3 } as unknown as OnBeforeRequestListenerDetails
+    expect(tab(true, true).onBeforeRequest?.(d)).toEqual({ redirectURL: 'https://shop.example/?id=2' })
+    expect(tab(false, true).onBeforeRequest?.(d)).toBeNull()
+    expect(tab(true, false).onBeforeRequest?.(d)).toBeNull()
+  })
+
+  it('blocks third-party cookies in a private window whatever the setting (SH-32b)', () => {
+    expect(privateWindowConfig({ blockThirdPartyCookies: false, globalPrivacyControl: true, cleanLinks: true })).toEqual({ blockThirdPartyCookies: true, globalPrivacyControl: true, cleanLinks: true })
   })
 
   it('clears what was chosen on exit, carrying on past a failure', async () => {

@@ -185,7 +185,10 @@ export function createAgentFeatures(): Feature {
       // side panel shows which chat. A reloaded chrome reports again; a closed window shows nothing.
       win.chrome.on('did-start-loading', () => agent.clearViewing(win.id))
       win.window.once('closed', () => agent.clearViewing(win.id))
-      return { chats: { setViewing: (surface, chatId) => agent.setViewing(surface, chatId, win.id) } }
+      const setViewing = (surface: string, chatId: string | null): void => agent.setViewing(surface, chatId, win.id)
+      // CH-30: nothing from a private window is kept, so every chat made in one is a private chat.
+      if (win.kind === 'private') return { chats: { setViewing, create: (options = {}) => agent.create({ ...options, private: true }) } }
+      return { chats: { setViewing } }
     },
     dispose() {
       installPrivateClose(null)

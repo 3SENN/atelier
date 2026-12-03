@@ -111,7 +111,7 @@ export function startCore(deps: CoreDeps): CoreHandle {
   const ipcOf = (win: WindowContext): IpcWindow => {
     if (win.id === first.id) return deps.firstIpc
     const extras = windows.extras(win.id)
-    return { ui: win.chrome, tabs: win.tabs, peek: win.peek, webSession: win.session, initialState: extras?.initialState ?? deps.firstIpc.initialState, sendEvent: (e) => win.send(e) }
+    return { ui: win.chrome, tabs: win.tabs, peek: win.peek, webSession: win.session, initialState: extras?.initialState ?? deps.firstIpc.initialState, sendEvent: (e) => win.send(e), private: win.kind === 'private' }
   }
 
   // ---- the first window's overlay tiers, and every window's overlay IPC ----
