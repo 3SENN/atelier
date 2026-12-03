@@ -225,6 +225,11 @@ export class PacksRuntime {
       source: {
         file: (packId, path, mode) => (mode === 'test' ? (this.#testRuns.get(packId)?.files.get(path) ?? null) : this.isRunning(packId) ? this.#store.file(packId, path) : null),
         disk: (packId, path, mode) => (mode === 'installed' && this.isRunning(packId) ? this.#store.diskPath(packId, path) : null),
+        version: (packId, mode) => {
+          const pack = mode === 'installed' && this.isRunning(packId) ? this.#store.get(packId) : undefined
+          // A linked folder changes under it, between reloads: nothing of it is kept.
+          return pack && pack.entry.source.kind !== 'dev' ? `${pack.entry.hash}\u0000${pack.entry.updatedAt}` : null
+        },
         appAt: (packId, path, mode) => {
           const apps = this.#manifestFor(packId, mode)?.contributes.apps
           const direct = packAppAt(apps, path)
@@ -233,18 +238,18 @@ export class PacksRuntime {
           return this.#hasFile(packId, path, mode) ? null : (apps[0] ?? null)
         },
         asset: (packId, slot, path, mode) => this.#assetFile(packId, slot, path, mode),
+        // Where the file would be; serving it finds out (asynchronously) whether it is there.
         kit: (path) => {
           const rel = safeRelativePath(path)
           if (!rel) return null
           const full = resolve(kitRoot(), ...rel.split('/'))
-          return full.startsWith(resolve(kitRoot()) + sep) && existsSync(full) && statSync(full).isFile() ? full : null
+          return full.startsWith(resolve(kitRoot()) + sep) ? full : null
         },
         kitImportMap: (major) => kitImportMap(major),
         own: (packId, path, mode) => {
           if (mode !== 'installed' || !this.isRunning(packId)) return null
           const rel = safeRelativePath(path)
-          const full = rel ? join(this.#store.ownDir(packId), ...rel.split('/')) : null
-          return full && existsSync(full) ? full : null
+          return rel ? join(this.#store.ownDir(packId), ...rel.split('/')) : null
         },
         toolHost: (packId, mode) => {
           const manifest = this.#manifestFor(packId, mode)
