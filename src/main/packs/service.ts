@@ -536,9 +536,15 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
 
   // ---- updates and indexes ----
 
-  const checkUpdate = async (pack: LoadedPack): Promise<void> => {
+  /** `listed`: what the indexes read for this check list, so a pack from one of them is downloaded only when it lists a newer version. */
+  const checkUpdate = async (pack: LoadedPack, listed: PackIndexEntry[] = []): Promise<void> => {
     const url = pack.manifest.updateUrl
     if (!url) return
+    const source = pack.entry.source
+    if (source.kind === 'index') {
+      const there = listed.find((e) => e.indexUrl === source.url && e.id === pack.manifest.id)
+      if (there && comparePackVersions(there.version, pack.manifest.version) <= 0) return
+    }
     try {
       const archive = await downloadPack(url, doFetch)
       const { files, signature } = decodeArchive(archive)
@@ -571,8 +577,8 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
   const checkUpdates = async (): Promise<PackSummary[]> => {
     // The indexes first, so a pack one of them withdrew gets no update offered; only for people who installed from one,
     // so no one else's Atelier starts fetching an index in the background.
-    if (store.all().some((p) => p.entry.source.kind === 'index')) await browse()
-    for (const pack of store.all()) if (!pack.firstParty && !pack.entry.withdrawn && pack.manifest.updateUrl) await checkUpdate(pack)
+    const listed = store.all().some((p) => p.entry.source.kind === 'index') ? await browse() : []
+    for (const pack of store.all()) if (!pack.firstParty && !pack.entry.withdrawn && pack.manifest.updateUrl) await checkUpdate(pack, listed)
     store.noteUpdateCheck()
     return store.all().map(summary)
   }

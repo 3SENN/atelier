@@ -283,13 +283,23 @@ export function createPacksFeature(): Feature {
       )
 
       if (!app.smoke) {
-        // Updates: once a day while Atelier runs, the first look a minute after start.
-        const check = (): void => void service.checkUpdatesIfDue().catch((err: unknown) => log.warn('packs', 'Update check failed', { error: err instanceof Error ? err.message : String(err) }))
+        // Updates: once a day while Atelier runs, the first look a minute after start. Not while a saver holds back
+        // (on battery, short of memory): the look waits for the saver to let go, or for the next one.
+        const check = (): void => {
+          if (lighter()) return
+          void service.checkUpdatesIfDue().catch((err: unknown) => log.warn('packs', 'Update check failed', { error: err instanceof Error ? err.message : String(err) }))
+        }
         const first = setTimeout(check, 60_000)
         const every = setInterval(check, 6 * 60 * 60_000)
         first.unref?.()
         every.unref?.()
-        stops.push(() => clearTimeout(first), () => clearInterval(every))
+        stops.push(
+          () => clearTimeout(first),
+          () => clearInterval(every),
+          onResourceChange((state, before) => {
+            if (!lighter(state) && lighter(before)) check()
+          }),
+        )
       }
 
       const { stateNow: _s, summary: _m, reviewArchive: _r, exportArchive: _e, checkUpdatesIfDue: _c, ...methods } = service

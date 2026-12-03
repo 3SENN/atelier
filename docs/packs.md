@@ -395,8 +395,10 @@ companion, Export, Show in Finder and Delete.
 - **Finder:** double-clicking an `.atelierpack` (or, on Windows and Linux, passing
   one on the command line) opens its review on `atelier://packs?opened=<token>`.
 - **Updates:** a pack with `updateUrl` is checked when you press Check for
-  updates (and once a day while Atelier runs). A newer version that widens
-  permissions waits for approval.
+  updates (and once a day while Atelier runs, unless the memory or energy
+  saver is holding back). One installed from an index is downloaded only when
+  that index lists a newer version. A newer version that widens permissions
+  waits for approval.
 - **The Atelier community index** (github.com/3SENN/atelier-packs) comes with Atelier:
   added once on first run, removable under Browse › Sources. It holds signed starter packs
   with their readable sources, pins each pack's author key in `keys.json`, and
