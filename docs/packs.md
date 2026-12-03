@@ -239,8 +239,10 @@ A tool module exports `async function run(input, ctx)` and returns a string or
 anything JSON can hold. Atelier runs a pack's tools in one hidden window in the
 pack's sandbox (`atelier-pack://<id>/__atelier/tool-host.html`, made by Atelier), which
 imports every tool module and serves calls through `atelier.tools.serve`. A call
-times out after 60 s; the host closes after 5 idle minutes. Results are
-untrusted content to the model, capped like every client tool.
+times out after 60 s; the host closes after 5 idle minutes (30 seconds, and
+at once when it starts, while the memory or energy saver holds back), and at
+most four hosts are open at once. Results are untrusted content to the model,
+capped like every client tool.
 
 ## A web server of its own
 
