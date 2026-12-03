@@ -52,13 +52,24 @@ function set(store: PackStore, key: string, value: unknown): void {
 
 const settle = (ms = 80): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
+/** Waits until the writes that go out a moment later have gone (a busy machine takes longer). */
+async function until(done: () => boolean, ms = 10_000): Promise<void> {
+  const end = Date.now() + ms
+  while (!done()) {
+    if (Date.now() > end) throw new Error('Timed out waiting for the write.')
+    await settle(10)
+  }
+}
+
+const lineCount = (file: string): number => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').length : 0)
+
 describe('atelier.storage', () => {
   it('sees a set at once, and writes a burst of sets once, a moment later, whole', async () => {
     const { dir, store, dataFile } = setup()
     for (let i = 0; i < 100; i++) set(store, 'n', i)
     expect(store.storage('notes')).toEqual({ n: 99 })
     expect(existsSync(dataFile)).toBe(false)
-    await settle()
+    await until(() => existsSync(dataFile))
     expect(JSON.parse(readFileSync(dataFile, 'utf8'))).toEqual({ n: 99 })
     expect(readdirSync(join(store.root, 'data')).filter((n) => n.endsWith('.tmp'))).toEqual([])
     expect(new PackStore(dir).storage('notes')).toEqual({ n: 99 })
@@ -99,8 +110,7 @@ describe('pack logs', () => {
     store.log('notes', { level: 'info', source: 'tool', message: 'two' })
     expect(store.logLines('notes').map((l) => l.message)).toEqual(['one', 'two'])
     expect(existsSync(logFile)).toBe(false)
-    await settle()
-    expect(readFileSync(logFile, 'utf8').trim().split('\n')).toHaveLength(2)
+    await until(() => lineCount(logFile) === 2)
     expect(store.logLines('notes').map((l) => l.message)).toEqual(['one', 'two'])
   })
 
@@ -118,7 +128,7 @@ describe('pack logs', () => {
     store.clearLog('notes')
     expect(store.logLines('notes')).toEqual([])
     store.log('notes', { level: 'info', source: 'tool', message: 'new' })
-    await settle()
+    await until(() => lineCount(logFile) === 1)
     expect(store.logLines('notes').map((l) => l.message)).toEqual(['new'])
     expect(readFileSync(logFile, 'utf8')).not.toContain('old')
   })
@@ -126,11 +136,12 @@ describe('pack logs', () => {
   it('trims a log that has grown past what it keeps, off the line’s way in', async () => {
     const { store, logFile } = setup()
     let now = 1_000_000_000
-    vi.spyOn(Date, 'now').mockImplementation(() => (now += 1_000))
+    // A second apart, so the rate limit lets every line in.
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 1_000))
     for (let i = 0; i < 2_000; i++) store.log('notes', { level: 'info', source: 'tool', message: `line ${i} ${'x'.repeat(200)}` })
-    await settle(200)
+    clock.mockRestore()
+    await until(() => lineCount(logFile) === PACK_LIMITS.logLines)
     const lines = readFileSync(logFile, 'utf8').trim().split('\n')
-    expect(lines.length).toBe(PACK_LIMITS.logLines)
     expect(JSON.parse(lines.at(-1) as string).message).toMatch(/^line 1999 /)
   })
 })
