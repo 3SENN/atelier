@@ -129,11 +129,14 @@ export function FilesPage({ url }: FilesPageProps): ReactElement {
     }
   }
 
-  const menu = (file: LibraryFileRef): MenuItemSpec[] => {
+  const menu = async (file: LibraryFileRef): Promise<MenuItemSpec[]> => {
     const ready = file.state === 'ready'
     const kind = previewableOf(file.name, file.mediaType, file.size)
+    // PK-19: the apps from packs that take this file (it already opens in the viewer).
+    const apps = ready ? (await call('openWith', 'targets', { kind: 'library', id: file.id }).catch(() => [])).filter((x) => x.owner !== null) : []
     return [
       { id: 'open', label: t('files.action.open') },
+      ...apps.map((x) => ({ id: `with:${x.id}`, label: t('pageTools.openWith.item', { app: x.title }) })),
       { id: 'quick-look', label: t('files.action.quickLook') },
       ...(kind === 'html' || kind === 'svg' || kind === 'markdown' ? [{ id: 'artifact', label: t('files.action.openArtifact'), enabled: ready }] : []),
       menuSeparator(),
@@ -145,7 +148,8 @@ export function FilesPage({ url }: FilesPageProps): ReactElement {
     ]
   }
   const act = (file: LibraryFileRef, id: string | null, anchor?: HTMLElement): void => {
-    if (id === 'open') open(file)
+    if (id?.startsWith('with:')) void call('openWith', 'open', { kind: 'library', id: file.id }, id.slice(5)).catch(fail)
+    else if (id === 'open') open(file)
     else if (id === 'quick-look') void openQuickLook({ kind: 'library', id: file.id }, anchor).catch(fail)
     else if (id === 'artifact') void call('files', 'openArtifact', file.id).catch(fail)
     else if (id === 'reveal') void call('files', 'reveal', file.id).catch(fail)
@@ -300,8 +304,13 @@ export function FilesPage({ url }: FilesPageProps): ReactElement {
                     chat={chatTitle(file.chatId)}
                     onOpen={() => open(file)}
                     onQuickLook={(el) => act(file, 'quick-look', el)}
-                    onMenu={(el) => void showMenu(menu(file), el).then((id) => act(file, id, el))}
-                    onContextMenu={(e) => void showContextMenu(e, menu(file)).then((id) => act(file, id))}
+                    onMenu={(el) => void menu(file).then((items) => showMenu(items, el)).then((id) => act(file, id, el))}
+                    onContextMenu={(e) => {
+                      // The position is kept: the menu waits for where the file can open.
+                      e.preventDefault()
+                      const at = { clientX: e.clientX, clientY: e.clientY, currentTarget: e.currentTarget, preventDefault: () => undefined }
+                      void menu(file).then((items) => showContextMenu(at, items)).then((id) => act(file, id))
+                    }}
                   />
                 ))}
               </ul>

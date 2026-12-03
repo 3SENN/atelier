@@ -25,8 +25,10 @@ interface Grant {
   at: number
 }
 
-/** A grant lives this long; an app that wants a file for longer saves its own copy. */
+/** A grant of a file on disk lives this long; an app that wants a file for longer keeps its own copy. */
 const GRANT_MS = 12 * 60 * 60 * 1000
+/** A grant held in memory (an image from a page, a service's output) is let go sooner: an hour, or when its app's last page closes. */
+const MEMORY_GRANT_MS = 60 * 60 * 1000
 /** And no pack holds more than this many at once (the oldest go first). */
 const MAX_GRANTS_PER_PACK = 500
 
@@ -45,9 +47,11 @@ export class OpenedFiles {
   /** Grants an app the files and answers what its page gets; refuses more than PACK_OPEN_LIMITS allows. */
   grant(packId: string, appId: string, files: readonly OpenWithFile[]): PackOpenedFile[] {
     if (files.length > PACK_OPEN_LIMITS.files) throw new Error(`An app can be sent at most ${PACK_OPEN_LIMITS.files} files at once.`)
+    // Every file is checked before any is granted, so a refused batch leaves nothing behind.
+    const tooBig = files.find((f) => f.size > PACK_OPEN_LIMITS.fileBytes)
+    if (tooBig) throw new Error(`${tooBig.name} is too big to send to an app.`)
     this.#sweep(packId)
     return files.map((f) => {
-      if (f.size > PACK_OPEN_LIMITS.fileBytes) throw new Error(`${f.name} is too big to send to an app.`)
       const token = randomBytes(16).toString('hex')
       this.#grants.set(token, { packId, appId, name: f.name, type: f.type, size: f.size, ...(f.path ? { path: f.path } : {}), ...(f.bytes ? { bytes: f.bytes } : {}), at: this.#now() })
       return { name: f.name, type: f.type, size: f.size, url: `${PACK_SCHEME}://${packId}/${PACK_OPENED_DIR}/${token}/${encodeURIComponent(f.name)}` }
@@ -74,16 +78,29 @@ export class OpenedFiles {
     return this.#listening.get(contentsId) === `${packId}/${appId}`
   }
 
-  /** A page went away or navigated: it listens no more. */
+  /**
+   * A page went away or navigated: it listens no more. When it was its app's
+   * last listening page, what that app was handed in memory goes too (a file on
+   * disk costs nothing to keep granted; a batch still waiting for a page stays).
+   */
   forgetPage(contentsId: number): void {
+    const key = this.#listening.get(contentsId)
     this.#listening.delete(contentsId)
+    if (!key || [...this.#listening.values()].includes(key)) return
+    const waiting = new Set((this.#pending.get(key) ?? []).flat().map((f) => f.url))
+    const [packId, appId] = key.split('/') as [string, string]
+    for (const [token, g] of this.#grants) {
+      if (g.packId !== packId || g.appId !== appId || !g.bytes) continue
+      if ([...waiting].some((url) => url.includes(`/${token}/`))) continue
+      this.#grants.delete(token)
+    }
   }
 
   /** What a token serves, only inside the pack it was given to; null when it's unknown, another pack's or expired. */
   resolve(packId: string, token: string): { path?: string; bytes?: Uint8Array; type: string; size: number } | null {
     const g = this.#grants.get(token)
     if (!g || g.packId !== packId) return null
-    if (this.#now() - g.at > GRANT_MS) {
+    if (this.#now() - g.at > (g.bytes ? MEMORY_GRANT_MS : GRANT_MS)) {
       this.#grants.delete(token)
       return null
     }
@@ -102,7 +119,7 @@ export class OpenedFiles {
     const now = this.#now()
     const mine: Array<[string, Grant]> = []
     for (const [token, g] of this.#grants) {
-      if (now - g.at > GRANT_MS) this.#grants.delete(token)
+      if (now - g.at > (g.bytes ? MEMORY_GRANT_MS : GRANT_MS)) this.#grants.delete(token)
       else if (g.packId === packId) mine.push([token, g])
     }
     const over = mine.length - (MAX_GRANTS_PER_PACK - PACK_OPEN_LIMITS.files)

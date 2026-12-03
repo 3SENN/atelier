@@ -10,6 +10,7 @@ import type { OpenWithServices } from '@shared/openWith'
 const subject = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('download'), id: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal('viewer'), token: z.string().min(1).max(200) }).strict(),
+  z.object({ kind: z.literal('library'), id: z.string().min(1).max(200) }).strict(),
 ])
 
 export const OPEN_WITH_SCHEMAS: { openWith: { [M in keyof OpenWithServices['openWith']]: z.ZodType<unknown[]> } } = {

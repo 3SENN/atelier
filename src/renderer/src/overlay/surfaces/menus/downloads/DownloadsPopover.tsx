@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactElement } from 'react'
 import { ArrowUpRight, Download, FolderOpen, RotateCw, TriangleAlert, X } from 'lucide-react'
 import { downloadActions, downloadPercent, downloadPhase, downloadStatus, fileKind, isClearable, type DownloadRow, type DownloadsPopoverProps } from '@shared/downloads'
+import type { OpenWithTargetView } from '@shared/openWith'
 import { EDGE_MARGIN } from '@shared/overlayLayout'
 import { call, errorText } from '../../../../api'
 import { useT } from '../../../../i18n/useT'
@@ -162,6 +163,21 @@ function DownloadRowView({ d, busy, error, run, onOpened }: { d: DownloadRow; bu
   const percent = downloadPercent(d)
   const canDrag = actions.includes('drag')
   const status = error ?? downloadStatus(d)
+  // PK-19: a finished file an app from a pack takes gets a one-click way there (a PDF: Open with PDF tools).
+  const [app, setApp] = useState<OpenWithTargetView | null>(null)
+  const done = actions.includes('open')
+  useEffect(() => {
+    if (!done) return
+    let live = true
+    void call('openWith', 'targets', { kind: 'download', id: d.id })
+      .then((targets) => {
+        if (live) setApp(targets.find((x) => x.owner !== null) ?? null)
+      })
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [d.id, done])
 
   // The native drag starts in main; the page's own drag image is not used.
   const onDragStart = (e: DragEvent<HTMLLIElement>): void => {
@@ -193,6 +209,11 @@ function DownloadRowView({ d, busy, error, run, onOpened }: { d: DownloadRow; bu
             {status}
           </span>
         </button>
+        {app && (
+          <button type="button" className="dl-row__with dl-link" onClick={() => void run(d.id, () => call('openWith', 'open', { kind: 'download', id: d.id }, app.id), onOpened)}>
+            {t('pageTools.openWith.item', { app: app.title })}
+          </button>
+        )}
         {phase === 'running' && (
           <span className={cx('dl-bar', percent === null && 'dl-bar--unknown')} role="progressbar" aria-label={t('downloads.progressLabel', { name: d.filename })} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined}>
             <i style={percent === null ? undefined : { width: `${percent}%` }} />

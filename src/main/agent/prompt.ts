@@ -84,6 +84,7 @@ const GROUP_LINES: Record<string, string> = {
   calendar: 'The calendar tools read the user\'s calendar events and reminders on this Mac.',
   activity: 'search_activity searches what the user browsed recently, from their opt-in activity memory.',
   connectors: 'Connector tools act in the services the user connected.',
+  packs: `The user's installed apps can work on files for you: open_in_app shows a file in an app that takes it; use_app runs an app's service, where files go in as {"$file": "<ref>"} and come back to the Library with a card in the chat.`,
 }
 
 /** Usage lines for the frozen client tools, grouped; `groupOf` comes from the registry. */

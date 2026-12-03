@@ -12,6 +12,7 @@
 // A pack whose files no longer pass validatePack (changed on disk by hand,
 // say) loads switched off, with its problems.
 import { BRAND_NAME } from '@shared/branding'
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { appendFile as appendFileAsync, mkdir as mkdirAsync, readFile as readFileAsync, stat as statAsync, writeFile as writeFileAsync } from 'node:fs/promises'
@@ -44,7 +45,7 @@ import { readJson } from '../stores'
 import { folderManifest, PackFileError, packHash, packHashOnDisk, readPackFolder, signatureSchema, writePackFolder, type PackSignature } from './files'
 import { validatePack, type PackFiles, type PackSkillFile } from './manifest'
 import { PackSecrets, type SecretCipher } from './secrets'
-import { NO_POLICY, policyRefusal, type PackPolicy } from './policy'
+import { NO_POLICY, featuredRefusal, policyRefusal, type PackPolicy } from './policy'
 
 export interface FirstPartyPack {
   files: PackFiles
@@ -149,6 +150,8 @@ export interface DraftInfo {
 
 /** What the Packs page shows of a draft: its DraftInfo without the files, and their hash. */
 export interface DraftLook {
+  /** The draft folder's state when this was read (files, their sizes and times): a hand edit changes it. */
+  stamp: string
   updatedAt: number
   manifest: PackManifest | null
   problems: string[]
@@ -441,7 +444,8 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
   policyRefusal(id: string): string | null {
     if (!this.#policy.managed) return null
     const p = this.#loaded.get(id)
-    if (!p || p.firstParty) return null
+    if (!p) return null
+    if (p.firstParty) return this.#isFeatured(p.entry) ? featuredRefusal(this.#policy, p.manifest) : null
     const cached = this.#refusals.get(id)
     if (cached && cached.hash === p.entry.hash) return cached.reason
     const reason = policyRefusal(this.#policy, p.manifest, p.entry.keyId, p.entry.source, this.isForced(id), 'run')
@@ -479,7 +483,9 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
     const check = validatePack(files)
     if (!check.ok) throw new PackFileError(check.problems.join('\n'))
     const id = check.pack.manifest.id
-    if (this.#firstParty.has(id) || this.#featured.has(id)) throw new PackFileError(`This id belongs to a pack that comes with ${BRAND_NAME}.`)
+    // A featured pack's id is kept for it, except for a pack someone installed under it before it was featured: that one still updates.
+    const earlier = this.#entry(id)
+    if (this.#firstParty.has(id) || (this.#featured.has(id) && (!earlier || earlier.source.kind === 'first-party'))) throw new PackFileError(`This id belongs to a pack that comes with ${BRAND_NAME}.`)
     const linked = info.source.kind === 'dev'
     if (linked && (!info.source.url || !isAbsolute(info.source.url))) throw new PackFileError('A linked folder needs its full path.')
     // A linked folder stays where it is; everything else is copied in.
@@ -701,14 +707,17 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
   }
 
   /** The featured packs: each one's manifest (read from its folder, nothing else) and whether it was added. */
-  featured(): Array<{ id: string; manifest: PackManifest | null; added: boolean }> {
+  featured(): Array<{ id: string; manifest: PackManifest | null; added: boolean; taken: boolean; refused: string | null }> {
     return [...this.#featured].map(([id, dir]) => {
-      let manifest: PackManifest | null = this.#loaded.get(id)?.manifest ?? null
+      const loaded = this.#loaded.get(id)
+      // A pack someone installed under this id before it was featured is theirs, not the browser's.
+      const taken = Boolean(loaded && !this.#isFeatured(loaded.entry))
+      let manifest: PackManifest | null = loaded && !taken ? loaded.manifest : null
       if (!manifest) {
         const raw = folderManifest(dir) as PackManifest | null
         manifest = raw && typeof raw === 'object' && raw.id === id ? raw : null
       }
-      return { id, manifest, added: this.#loaded.has(id) }
+      return { id, manifest, added: Boolean(loaded) && !taken, taken, refused: manifest ? featuredRefusal(this.#policy, manifest) : null }
     })
   }
 
@@ -722,8 +731,12 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
     const dir = this.#featured.get(id)
     if (!dir) throw new PackFileError('There is no featured pack with that id.')
     const existing = this.#loaded.get(id)
-    if (existing) return existing.entry.enabled ? existing : this.setEnabled(id, true)
+    if (existing && !this.#isFeatured(existing.entry)) throw new PackFileError('A pack you installed already uses this id.')
     const raw = folderManifest(dir)
+    // An organisation's policy decides about the browser's featured packs as about any other.
+    const refused = raw && typeof raw === 'object' ? featuredRefusal(this.#policy, raw as PackManifest) : null
+    if (refused) throw new PackFileError(refused)
+    if (existing) return existing.entry.enabled ? existing : this.setEnabled(id, true)
     const roots = [...manifestAppRoots(raw), ...manifestAssetRoots(raw)]
     const icons = new Set(roots.length > 0 ? appIcons(raw) : [])
     const sizes = new Map<string, number>()
@@ -842,10 +855,13 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
   readonly #draftLooks = new Map<string, DraftLook>()
 
   draftLook(id: string): DraftLook {
+    // Kept while the folder is as it was: writes through the store drop it, and an edit made in the folder
+    // itself (Show in folder, an editor) changes the stamp, which costs a stat per file rather than a read.
+    const stamp = folderStamp(this.draftDir(id))
     const kept = this.#draftLooks.get(id)
-    if (kept) return kept
+    if (kept && kept.stamp === stamp) return kept
     const d = this.draft(id)
-    const look: DraftLook = { updatedAt: d.updatedAt, manifest: d.manifest, problems: d.problems, hash: d.files ? packHash(d.files) : null }
+    const look: DraftLook = { stamp, updatedAt: d.updatedAt, manifest: d.manifest, problems: d.problems, hash: d.files ? packHash(d.files) : null }
     this.#draftLooks.set(id, look)
     return look
   }
@@ -1260,4 +1276,31 @@ function withBrand(files: PackFiles): PackFiles {
   const out = new Map(files)
   out.set(PACK_MANIFEST_FILE, Buffer.from(text.replaceAll('{brand}', BRAND_NAME)))
   return out
+}
+
+/** A folder's state, cheaply: each file's path, size and time, without reading any (a draft's cache key). */
+function folderStamp(dir: string, limit = 6000): string {
+  const parts: string[] = []
+  const walk = (at: string, rel: string): void => {
+    let names: string[]
+    try {
+      names = readdirSync(at)
+    } catch {
+      return
+    }
+    for (const name of names.sort()) {
+      if (parts.length >= limit) return
+      const full = join(at, name)
+      let st
+      try {
+        st = statSync(full)
+      } catch {
+        continue
+      }
+      if (st.isDirectory()) walk(full, `${rel}${name}/`)
+      else parts.push(`${rel}${name}:${st.size}:${Math.round(st.mtimeMs)}`)
+    }
+  }
+  walk(dir, '')
+  return createHash('sha1').update(parts.join('|')).digest('hex')
 }

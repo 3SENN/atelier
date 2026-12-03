@@ -495,6 +495,9 @@ the kit build, listed in `FEATURED_PACKS` (`src/shared/packs.ts`).
 |---|---|---|
 | `image-tools` | Converts (PNG, JPEG, WebP), compresses, resizes, rotates and strips metadata from pictures, one or many, and saves them one by one or as a ZIP. | Images |
 | `data-tools` | Opens CSV, TSV, JSON and JSON Lines as a sortable, filterable table (a tree for other JSON), with column statistics, and converts between them. | `.csv`, `.tsv`, `.json`, `.jsonl` |
+| `pdf-tools` | Puts PDFs and pictures together as pages: turn, move, remove, merge; saves the whole, the selected pages, a split (per page or range) or pages as pictures, without the document's details. | PDFs, PNG and JPEG |
+
+Each also offers a service to the companion (`agent: true`, PK-22): `image-tools` (`convert`, `info`), `data-tools` (`convert`, `describe`, `query`) and `pdf-tools` (`merge`, `extract`, `split`, `rotate`, `imagesToPdf`, `info`, `removeInfo`), so "make these smaller" or "merge these PDFs" in a chat runs the same code, on this computer, with the results in the Library.
 
 A tool belongs **in the browser** when it needs the page itself or the
 browser's own powers and stays small: Save image as, screenshots, the colour
@@ -540,9 +543,16 @@ do to fit in:
 - **Has a command and a menu item.** A `commands` row for its main action,
   `menus` with `context: "image"`, `"selection"`, `"link"` or `"page"` for
   what it does to what's on a page.
-- **Serves the companion.** A service with `agent: true` (docs/apps.md ›
-  Services) is something the person's companion can use for them through
-  `use_app`: "make these pictures smaller" can end in the pack's own code.
+- **Serves the companion, files included.** A service with `agent: true`
+  (docs/apps.md › Services) is something the person's companion can use for
+  them through `use_app`: "make these pictures smaller" ends in the pack's
+  own code. Mark a file field `"x-atelier-file": true` in the method's input
+  schema: the caller passes `{ "$file": "<ref>" }` and the method gets
+  `{ name, type, size, url }`. Hand files back with
+  `await atelier.files.output(name, bytes, type)`, put anywhere in the answer:
+  the companion's land in the person's Library with a card in the chat,
+  another pack's arrive as files in its own origin (PK-22). The featured packs
+  all do this.
 - **Says what it's doing.** `atelier.status.set` puts progress or a badge on
   its sidebar row and tab.
 - **Speaks the person's language.** Read `navigator.language` and carry

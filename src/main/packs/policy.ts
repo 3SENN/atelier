@@ -242,6 +242,22 @@ export function policyRefusal(policy: PackPolicy, m: Pick<PackManifest, 'id' | '
   return null
 }
 
+/**
+ * Why the policy keeps one of the browser's featured packs (PK-20) from being
+ * added or running, or null. They come inside the app, so the rules about
+ * where a pack comes from (sideloading, indexes) don't apply; the block and
+ * allow lists and the ceiling do, as for any pack with code and permissions.
+ */
+export function featuredRefusal(policy: PackPolicy, m: Pick<PackManifest, 'id' | 'permissions' | 'optionalPermissions' | 'secrets' | 'contributes'>): string | null {
+  if (!policy.managed) return null
+  const allowed = policy.allow !== null && matches(policy.allow, m.id, null)
+  if (matches(policy.block, m.id, null) && !allowed) return mainT('packs.policy.blocked')
+  if (policy.allow !== null && !allowed) return mainT('packs.policy.notListed')
+  const over = ceilingProblems(policy.ceiling, m)
+  if (over.length > 0) return mainT('packs.policy.ceiling', { what: over.slice(0, 3).join(', ') })
+  return null
+}
+
 /** Reads the policy where this system keeps it; NO_POLICY when there is none (or it can't be read). */
 export async function readPolicy(deps: { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; smoke?: boolean; readValues?: (key: string) => Promise<Record<string, string | number>>; plist?: (file: string) => Promise<unknown> } = {}): Promise<{ policy: PackPolicy; problems: string[] }> {
   const platform = deps.platform ?? process.platform

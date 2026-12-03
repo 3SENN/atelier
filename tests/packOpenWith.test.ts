@@ -245,3 +245,94 @@ describe('the featured packs that come with the browser', () => {
     }
   })
 })
+
+describe('the review’s fixes: featured ids, policy, drafts and grants', () => {
+  const featuredFolder = (): string => {
+    const m = manifest({ author: { name: '{brand}' } })
+    const dir = join(tmp(), m.id)
+    mkdirSync(join(dir, 'app'), { recursive: true })
+    writeFileSync(join(dir, PACK_MANIFEST_FILE), JSON.stringify(m))
+    writeFileSync(join(dir, 'app', 'index.html'), PAGE)
+    return dir
+  }
+
+  it('lets a pack installed under a featured id before keep updating, and doesn’t take it for the browser’s', () => {
+    const dataDir = tmp()
+    const theirs = manifest({ name: 'Someone’s image tools', version: '1.0.0' })
+    new PackStore(dataDir).install(files(theirs), { source: { kind: 'file' }, signature: 'unsigned', keyId: null, enable: true })
+    const store = new PackStore(dataDir, { featured: [{ id: 'image-tools', dir: featuredFolder() }] })
+    expect(store.isFeatured('image-tools')).toBe(false)
+    expect(store.featured()[0]).toMatchObject({ added: false, taken: true })
+    expect(() => store.addFeatured('image-tools')).toThrow(/already uses this id/)
+    const update = store.install(files(manifest({ name: 'Someone’s image tools', version: '1.1.0' })), { source: { kind: 'file' }, signature: 'unsigned', keyId: null, enable: true })
+    expect(update.manifest.version).toBe('1.1.0')
+    // A fresh install under the id stays refused.
+    const fresh = new PackStore(tmp(), { featured: [{ id: 'image-tools', dir: featuredFolder() }] })
+    expect(() => fresh.install(files(manifest()), { source: { kind: 'file' }, signature: 'unsigned', keyId: null, enable: true })).toThrow(/comes with/)
+  })
+
+  it('holds featured packs to the organisation’s policy when added and while running', async () => {
+    const { parsePolicy, featuredRefusal } = await import('../src/main/packs/policy')
+    const store = new PackStore(tmp(), { featured: [{ id: 'image-tools', dir: featuredFolder() }] })
+    store.addFeatured('image-tools')
+    expect(store.active().map((p) => p.manifest.id)).toContain('image-tools')
+    store.setPolicy(parsePolicy({ PackBlocklist: ['image-tools'] }, 't').policy)
+    expect(store.policyRefusal('image-tools')).toBeTruthy()
+    expect(store.active().map((p) => p.manifest.id)).not.toContain('image-tools')
+    expect(store.featured()[0]?.refused).toBeTruthy()
+    const other = new PackStore(tmp(), { featured: [{ id: 'image-tools', dir: featuredFolder() }] })
+    other.setPolicy(parsePolicy({ PackAllowlist: ['something-else'] }, 't').policy)
+    expect(() => other.addFeatured('image-tools')).toThrow()
+    expect(featuredRefusal(parsePolicy({ Unrelated: 1 }, 't').policy, manifest())).toBeNull()
+  })
+
+  it('sees a draft edited in its folder by hand', () => {
+    const store = new PackStore(tmp())
+    store.createDraft({ id: 'scratch', name: 'Scratch', description: 'Draft.' })
+    const before = store.draftLook('scratch')
+    expect(store.draftLook('scratch')).toBe(before)
+    const m = JSON.parse(String(store.draft('scratch').files?.get(PACK_MANIFEST_FILE))) as PackManifest
+    writeFileSync(join(store.draftDir('scratch'), PACK_MANIFEST_FILE), JSON.stringify({ ...m, name: 'Renamed by hand', description: 'Edited in an editor, a little longer.' }))
+    expect(store.draftLook('scratch').manifest?.name).toBe('Renamed by hand')
+  })
+
+  it('checks every size before granting any, and lets go of in-memory files when their app’s last page closes', () => {
+    const opened = new OpenedFiles()
+    const ok = { name: 'a.png', type: 'image/png', size: 3, bytes: new Uint8Array([1, 2, 3]) }
+    expect(() => opened.grant('image-tools', 'main', [ok, { ...ok, name: 'huge.png', size: 600 * 1024 * 1024 }])).toThrow(/huge\.png/)
+    // Shown to a page, then the page closes: the in-memory copy goes; a file on disk stays granted.
+    const [shown] = opened.grant('image-tools', 'main', [ok])
+    const [onDisk] = opened.grant('image-tools', 'main', [{ name: 'b.png', type: 'image/png', size: 3, path: join(tmp(), 'b.png') }])
+    const tokenOf = (url: string | undefined): string => /opened\/([0-9a-f]{32})\//.exec(url ?? '')?.[1] as string
+    opened.take('image-tools', 'main', 1)
+    opened.queue('image-tools', 'main', opened.grant('image-tools', 'main', [{ ...ok, name: 'waiting.png' }]))
+    opened.forgetPage(1)
+    expect(opened.resolve('image-tools', tokenOf(shown?.url))).toBeNull()
+    expect(opened.resolve('image-tools', tokenOf(onDisk?.url))).not.toBeNull()
+    // The batch still waiting for a page stays.
+    const later = opened.take('image-tools', 'main', 2)
+    expect(later.map((f) => f.name)).toEqual(['waiting.png'])
+    expect(opened.resolve('image-tools', tokenOf(later[0]?.url))).not.toBeNull()
+  })
+})
+
+describe('files through services (PK-22)', () => {
+  it('finds and swaps $file placeholders, and keeps outputs for their own pack once', async () => {
+    const { Outbox, findFileRefs, isFileRef, outputName, swapFileRefs } = await import('../src/main/packs/fileRefs')
+    const input = { files: [{ $file: 'library:1' }, { $file: 'download:2' }], options: { $file: 'x', extra: 1 }, note: 'a' }
+    expect(findFileRefs(input)).toEqual(['library:1', 'download:2'])
+    expect(isFileRef({ $file: 'a' })).toBe(true)
+    expect(isFileRef({ $file: 1 })).toBe(false)
+    const swapped = await swapFileRefs(input, async (ref) => ({ got: ref }))
+    expect(swapped).toEqual({ files: [{ got: 'library:1' }, { got: 'download:2' }], options: { $file: 'x', extra: 1 }, note: 'a' })
+    const box = new Outbox()
+    const ref = box.put('pdf-tools', { name: 'merged.pdf', type: 'application/pdf', bytes: new Uint8Array([1]) })
+    expect(ref.$file).toMatch(/^out:[0-9a-f]{32}$/)
+    expect(box.take('image-tools', ref.$file)).toBeNull()
+    expect(box.take('pdf-tools', ref.$file)?.name).toBe('merged.pdf')
+    expect(box.take('pdf-tools', ref.$file)).toBeNull()
+    expect(outputName('../../etc/passwd')).toBe('passwd')
+    expect(outputName('..hidden')).toBe('hidden')
+    expect(outputName('')).toBe('file')
+  })
+})

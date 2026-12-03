@@ -7,7 +7,7 @@
 // browser's own and every running pack's, asked for by the file's surface.
 
 /** The file a surface has: a finished download, or what an open file viewer shows. */
-export type OpenWithSubject = { kind: 'download'; id: string } | { kind: 'viewer'; token: string }
+export type OpenWithSubject = { kind: 'download'; id: string } | { kind: 'viewer'; token: string } | { kind: 'library'; id: string }
 
 export interface OpenWithTargetView {
   id: string
