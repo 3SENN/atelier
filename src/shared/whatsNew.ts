@@ -12,6 +12,37 @@ import type { WhatsNewEntry } from './updates'
 // card combines every entry since the version you last saw.
 export const WHATS_NEW: readonly WhatsNewEntry[] = [
   {
+    version: '1.9.0',
+    date: '2026-12-03',
+    title: 'Tidier tabs, stronger privacy',
+    highlights: [
+      {
+        title: 'Tabs that tidy themselves',
+        body: 'Tabs you haven’t used for a week now close by themselves, with Undo. An hourglass shows which close soon, and Keep Open in a tab’s menu keeps one. Turn it off in Settings › General › Tabs.',
+      },
+      {
+        title: 'Tidy tabs',
+        body: 'One click closes duplicate tabs, groups loose ones and folds away groups you haven’t used for an hour, and one Undo puts it all back. Or ask your companion to sort your tabs into groups.',
+      },
+      {
+        title: 'Private windows you can’t mistake',
+        body: 'A private window is always dark violet with a Private badge, every chat in it is private, and third-party cookies are always blocked there.',
+      },
+      {
+        title: 'Stronger shields',
+        body: 'Ad and tracker lists now update every day, dangerous sites are checked on your computer before they open, sites find you harder to fingerprint, and links arrive without their tracking.',
+      },
+      {
+        title: 'Websites as apps',
+        body: 'Open a site as an app and it gets its own window with a slim bar, like an installed app. Workspace › Apps lists your sites and apps together.',
+      },
+      {
+        title: 'Screenshots, colours and PDF tools',
+        body: 'Take a screenshot of an area or a whole page, pick a colour from a page, and add PDF tools to merge, split and turn PDFs on your computer. Your companion can use them on your files too.',
+      },
+    ],
+  },
+  {
     version: '1.8.0',
     date: '2026-11-27',
     title: 'Lighter when it matters',

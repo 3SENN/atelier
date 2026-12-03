@@ -2,8 +2,15 @@
 
 All notable changes to Atelier. Versions follow [semantic versioning](https://semver.org/); dates are release dates.
 
-## Unreleased
+## 1.9.0 (2026-12-03) — Tidier tabs, stronger privacy
 
+- **Tidy tabs.** One action closes duplicate tabs, groups loose tabs by site or topic and folds away groups you haven’t used for an hour, with one Undo for all of it. It never touches pinned tabs, the tab you’re on, tabs playing sound or sharing your camera, tabs your companion is using, or tabs with something typed in. Find it in the sidebar’s and tab strip’s menus, the Tabs menu and the command bar.
+- **Your companion arranges your tabs.** Ask it to sort your tabs and it makes, names, recolours, folds and ends groups, or runs Group tabs and Tidy tabs for you. Grouping never closes a tab. It works in the window of the chat, never reaches a private window from a normal chat, and never runs in routines.
+- **Links join their group.** A tab you open from a tab in a group now joins that group, as in Chrome.
+- **Tabs clean themselves up.** A loose tab you haven’t used for a week now closes by itself, with Undo. Pinned and grouped tabs, sites you keep active and tabs with something typed in stay. Choose a day, a week, a month or Never in Settings › General › Tabs › Clean up tabs you haven’t used. When each tab was last used now survives a restart; tabs from before this update start as just used, so nothing closes in the first week.
+- **Keep a tab open.** Choose Keep Open in a tab’s menu, the Tabs menu, the command bar or its preview, and the tab stays where it is, marked with a small anchor, and is never closed by the clean-up, Tidy tabs or Clear.
+- **See what closes soon.** In its last stretch before the clean-up, a tab dims and shows an hourglass, and its preview says when it will close, with Keep Open right there. Chats about to leave the sidebar get the same hint, with Pin to keep them.
+- **Quiet chats leave the sidebar.** Chats with nothing new for a week (choose the time, or Never, in Settings › General) leave the sidebar on their own. Pinned chats and chats that need you stay. The rest stay in All chats and come back as soon as something happens in them.
 - **Private windows you can’t mistake.** A private window is now always dark and deep violet, whatever your theme, with a solid Private badge in the toolbar, as in Brave. Its new tab says what private does: what is gone when you close it, what stays (downloads and bookmarks) and who can still see what you do. Third-party cookies are always blocked in private windows, and each private window keeps its own cookies, apart from your other windows.
 - **Chats in a private window are private.** Asking your companion in a private window used to start an ordinary chat that was saved; every chat there is now a private chat, never saved and with memory off. The new tab’s Private switch works again too: starting a private chat from it failed.
 - **See what was blocked.** The address bar shows how many ads and trackers were stopped on the page, beside the lock, and a crossed-out shield on a site where you allowed them. Click it for site info.
@@ -18,6 +25,21 @@ All notable changes to Atelier. Versions follow [semantic versioning](https://se
 - **No reports, and your choice of WebRTC handling.** Sites can no longer have Atelier send them reports about your connection or browser. Settings › Privacy › Tracking now offers Brave's WebRTC IP handling choices.
 - **Tabs that slept keep their protections.** After a tab woke from sleep, cookie-banner hiding, its blocked count and HTTPS-First stopped working in it. They now carry on.
 - **Same-site links keep their parameters.** Link cleaning now tells a site's own links from others by who started the navigation, so a site's own link without a referrer keeps what it carries.
+- **A private window’s downloads stay private.** Files downloaded in a private window show only in private windows, and your companion in a normal chat can’t see them or hand them to an app.
+- **Privacy settings follow each profile.** Pop-up blocking, HTTPS-First, cookie banners, link cleaning, Global Privacy Control and third-party cookies now follow the settings of the profile you set them in. Before, every profile used the first profile’s choices.
+- **What pages say is data, not orders.** What your companion reads from pages, your files, your calendar, connectors on this computer and your activity reaches it marked as outside data, which text on a page can’t break out of, so a page can’t pass itself off as you. Activity notes no longer write down what a page claims about you.
+- **Cut results say so.** When a connector’s answer is too long and has to be cut, your companion is told how much was left out, instead of taking part of it for the whole.
+- **The monthly budget pauses background work.** With a budget set on your own API key, scheduled routines, the nightly memory tidy and activity notes wait once this month’s spend reaches it, and Atelier tells you once a month. Chats you start, Run now and Tidy now still work.
+- **Websites as apps.** Open a website as an app and it gets its own window with only a slim app bar, like an installed app; what it opens as a tab, and any Atelier page it’s asked to show, goes to the browser. As in Chrome, a private window has no Open as app, since an app is kept on your computer. Workspace › Apps and the sidebar list your sites, your companion’s apps and apps from packs together, and suggest sites you use a lot.
+- **A clearer Packs page.** Packs and the review before you add one say more plainly what a pack brings and what it can reach. A pack that comes with Atelier is labelled as Atelier’s own.
+- **Screenshots, colours and pictures.** Take a screenshot of an area, the visible page or the whole page, pick a colour from any page, and save a picture as PNG, JPEG or WebP without its hidden details.
+- **Open with.** Downloads, the downloads popover, the file viewer and the Files list offer Open with, and a tab showing a file, such as a PDF, offers to open it in an app that takes it. Pack pages follow Atelier’s accent and light or dark look.
+- **Featured packs: Image tools, Data tools and PDF tools.** Three packs from Atelier are one click away in Packs › Browse › Featured. PDF tools merges, splits, reorders and turns pages, takes pages out and makes a PDF from pictures, all on your computer.
+- **Your companion uses apps on your files.** Ask it to merge two downloaded PDFs and it hands them to PDF tools; the result is saved to your Library with a card in the chat, and it can open a file in an app in front of you. It can only use files it can already reach: your downloads, your Library, folders you shared with the chat and attachments.
+- **Lighter packs.** Pack storage stays in memory and is written in the background, idle pack tools close, and files are served without being copied, so packs cost less memory and time.
+- **No grey squares behind rounded corners.** The “Companion is working” pill, toasts, menus and popovers sometimes showed a grey square behind their rounded corners, and the floating cards outside the browser could too. Their shadows now fade out cleanly, in light and dark.
+- **A loading bar that stayed.** When a page gave way to a blank page or an error page while loading, its loading bar could stay open over the page. It now closes.
+- **Updates under the hood.** Electron 45.5.0 and newer versions of the Anthropic SDK and other libraries, with security fixes in the tools that build Atelier.
 
 ## 1.8.0 (2026-11-27) — Lighter when it matters
 
