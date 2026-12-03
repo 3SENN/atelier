@@ -9,7 +9,7 @@
 // A card with `open` is a button that runs it (a panel, a skill, a tool).
 import { useEffect, useState, type ReactElement } from 'react'
 import { Package } from 'lucide-react'
-import type { PackCardView } from '@shared/packs'
+import { PACK_CARD_LIMITS, type PackCardView } from '@shared/packs'
 import { atelier, call } from '../api'
 import { useT } from '../i18n/useT'
 import { cx, toast } from '../ui'
@@ -28,7 +28,7 @@ export function NewTabPackCards(): ReactElement | null {
     }
     load()
     const off = atelier.onAppEvent((event) => {
-      if (event.type === 'packs') load()
+      if (event.type === 'packs' || event.type === 'pack-cards') load()
     })
     return () => {
       alive = false
@@ -41,7 +41,7 @@ export function NewTabPackCards(): ReactElement | null {
   }
   return (
     <section className="pk-ntcards" aria-label={t('packs.cards.label')}>
-      {cards.slice(0, 4).map((card) => {
+      {cards.slice(0, PACK_CARD_LIMITS.shown).map((card) => {
         const body = (
           <>
             <span className="pk-ntcard__head">

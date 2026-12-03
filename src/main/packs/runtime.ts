@@ -1562,30 +1562,50 @@ Say it in ${languageName(language)}.`
   // ---- new-tab cards and sidebar rows ----
 
   readonly #cardCache = new Map<string, { at: number; view: PackCardView }>()
+  /** Card runs under way: new tabs opened together wait for one run, not one each. */
+  readonly #cardRuns = new Map<string, Promise<void>>()
 
-  /** Every card of the packs that are on, run in each pack's sandbox (cached for a few minutes). */
+  /**
+   * The cards the new tab page shows: the first few of the packs that run,
+   * each run in its pack's sandbox. A card that ran before answers at once
+   * with what it said last; one older than a few minutes runs again in the
+   * background, and the page hears when it says something new. Only a card
+   * that never ran is waited for, and cards that aren't shown never run.
+   */
   async cards(): Promise<PackCardView[]> {
-    const jobs: Array<Promise<PackCardView>> = []
-    for (const pack of this.#running()) {
-      for (const card of pack.manifest.contributes.cards ?? []) {
-        const key = `${pack.manifest.id}:${card.id}`
-        const cached = this.#cardCache.get(key)
-        if (cached && Date.now() - cached.at < PACK_CARD_LIMITS.freshMs) {
-          jobs.push(Promise.resolve(cached.view))
-          continue
-        }
-        jobs.push(
-          this.tools
-            .call({ packId: pack.manifest.id, mode: 'installed', manifest: pack.manifest }, `card:${card.id}`, {}, { chatId: null, companionId: null, target: null, timeoutMs: PACK_CARD_LIMITS.timeoutMs })
-            .then((outcome) => {
-              const view: PackCardView = { packId: pack.manifest.id, packName: pack.manifest.name, cardId: card.id, title: card.title, lines: outcome.ok ? cardLines(outcome.value) : [], error: outcome.ok ? null : outcome.error.slice(0, 200), canOpen: Boolean(card.open) }
-              this.#cardCache.set(key, { at: Date.now(), view })
-              return view
-            }),
-        )
-      }
+    const shown: Array<{ pack: LoadedPack; card: NonNullable<PackManifest['contributes']['cards']>[number] }> = []
+    for (const pack of this.#running()) for (const card of pack.manifest.contributes.cards ?? []) if (shown.length < PACK_CARD_LIMITS.shown) shown.push({ pack, card })
+    const waits: Array<Promise<void>> = []
+    for (const { pack, card } of shown) {
+      const cached = this.#cardCache.get(`${pack.manifest.id}:${card.id}`)
+      if (!cached) waits.push(this.#runCard(pack, card))
+      else if (Date.now() - cached.at >= PACK_CARD_LIMITS.freshMs) void this.#runCard(pack, card)
     }
-    return Promise.all(jobs)
+    await Promise.all(waits)
+    return shown.flatMap(({ pack, card }) => this.#cardCache.get(`${pack.manifest.id}:${card.id}`)?.view ?? [])
+  }
+
+  #runCard(pack: LoadedPack, card: NonNullable<PackManifest['contributes']['cards']>[number]): Promise<void> {
+    const id = pack.manifest.id
+    const key = `${id}:${card.id}`
+    const running = this.#cardRuns.get(key)
+    if (running) return running
+    // What the pack was when the run started: a card of a pack that changed meanwhile isn't kept.
+    const scope = this.#scopes.get(id)
+    const run = this.tools
+      .call({ packId: id, mode: 'installed', manifest: pack.manifest }, `card:${card.id}`, {}, { chatId: null, companionId: null, target: null, timeoutMs: PACK_CARD_LIMITS.timeoutMs })
+      .catch((err: unknown): ToolOutcome => ({ ok: false, error: err instanceof Error ? err.message : String(err) }))
+      .then((outcome) => {
+        this.#cardRuns.delete(key)
+        if (this.#scopes.get(id) !== scope) return
+        const view: PackCardView = { packId: id, packName: pack.manifest.name, cardId: card.id, title: card.title, lines: outcome.ok ? cardLines(outcome.value) : [], error: outcome.ok ? null : outcome.error.slice(0, 200), canOpen: Boolean(card.open) }
+        const before = this.#cardCache.get(key)
+        this.#cardCache.set(key, { at: Date.now(), view })
+        // A card that ran again in the background and says something new: open new tab pages show it.
+        if (before && JSON.stringify(before.view) !== JSON.stringify(view)) this.#app.broadcast({ type: 'pack-cards' })
+      })
+    this.#cardRuns.set(key, run)
+    return run
   }
 
   openCard(packId: string, cardId: string, win?: WindowContext | null): void {

@@ -379,7 +379,7 @@ export interface PackItem extends PackSidebarEntry {
   sidebar: boolean
 }
 
-export const PACK_CARD_LIMITS = { lines: 5, lineChars: 160, iconBytes: 64 * 1024, timeoutMs: 10_000, freshMs: 5 * 60_000 } as const
+export const PACK_CARD_LIMITS = { lines: 5, lineChars: 160, iconBytes: 64 * 1024, timeoutMs: 10_000, freshMs: 5 * 60_000, shown: 4 } as const
 
 export interface PackCommand {
   id: string
@@ -1633,6 +1633,8 @@ export interface PacksServices {
 export type PacksEvent = { type: 'packs'; state: PacksState }
 /** A pack's log has new lines (its page reads them again); the packs state isn't sent for it. */
 export type PackLogEvent = { type: 'pack-log'; packId: string }
+/** A new-tab card that ran again in the background says something new (the new tab page asks for the cards again). */
+export type PackCardsEvent = { type: 'pack-cards' }
 
 /** atelier://packs[?pack=<id>[&key=<secret>|&open=<app>]|?draft=<id>[&review=1]|?tab=browse[&find=<text>]|?install=<url>]. */
 export function packsPageUrl(target?: { pack?: string; key?: string; open?: string; draft?: string; review?: boolean; tab?: 'installed' | 'drafts' | 'browse'; find?: string; install?: string }): string {

@@ -63,7 +63,7 @@ function setup() {
   const skills = { setPackSkills: vi.fn(), setBuiltinsHidden: vi.fn(), builtinNames: () => [] as string[] }
   const app = { dataDir: dir, smoke: false, skillRoutines: { skills }, windows: { all: () => [], focused: () => null, fromWebContents: () => null }, tabsRegistry: { all: () => [] }, broadcast: vi.fn() }
   const runtime = new PacksRuntime({ store, app: app as never, preload: join(dir, 'pack.js'), installSession: () => null })
-  return { store, runtime, skills, install }
+  return { store, runtime, skills, install, app }
 }
 
 describe('the contribution sync', () => {
@@ -114,6 +114,42 @@ describe('the contribution sync', () => {
       runtime.invalidate()
       expect(runtime.isRunning('notes')).toBe(true)
     } finally {
+      runtime.dispose()
+    }
+  })
+})
+
+describe('new-tab cards', () => {
+  it('runs only the cards shown, answers from what they said last, and runs a stale one again in the background', async () => {
+    const { runtime, install, app } = setup()
+    let now = 1_000_000
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    let said = 'first'
+    const call = vi.spyOn(runtime.tools, 'call').mockImplementation(async () => ({ ok: true, value: said }))
+    try {
+      const cards = Array.from({ length: 6 }, (_, i) => ({ id: `c${i}`, title: `Card ${i}`, module: 'cards/c.js' }))
+      install(pack('board', { cards }, { 'cards/c.js': 'export async function run() { return "x" }\n' }))
+      runtime.sync()
+      const shown = await runtime.cards()
+      expect(shown.map((c) => c.cardId)).toEqual(['c0', 'c1', 'c2', 'c3'])
+      expect(call).toHaveBeenCalledTimes(4)
+
+      // A new tab a moment later: what they said, at once, and nothing runs.
+      expect((await runtime.cards()).map((c) => c.lines)).toEqual([['first'], ['first'], ['first'], ['first']])
+      expect(call).toHaveBeenCalledTimes(4)
+
+      // Five minutes on: the old lines at once, and the cards run again behind them.
+      now += 5 * 60_000
+      said = 'second'
+      expect((await runtime.cards()).map((c) => c.lines[0])).toEqual(['first', 'first', 'first', 'first'])
+      expect(call).toHaveBeenCalledTimes(8)
+      await new Promise((r) => setTimeout(r, 0))
+      expect(app.broadcast).toHaveBeenCalledWith({ type: 'pack-cards' })
+      expect((await runtime.cards()).map((c) => c.lines[0])).toEqual(['second', 'second', 'second', 'second'])
+      expect(call).toHaveBeenCalledTimes(8)
+    } finally {
+      clock.mockRestore()
+      call.mockRestore()
       runtime.dispose()
     }
   })
