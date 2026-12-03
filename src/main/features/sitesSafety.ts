@@ -20,6 +20,7 @@ import { closePageNotice, showPageNotice } from '../pageNotices'
 import { BlockedOnPage, downloadBlocked, gestures, isGestureInput, popupDecision, redirectBlocked } from '../popupBlocker'
 import { registerPopupPolicy } from '../popupPolicy'
 import { clearOnExit, originOf, privacyLayer, privateWindowConfig, wantsClearOnExit } from '../privacy'
+import { farblingSeed } from '../privacy/fingerprint'
 import { installChromeSurface } from '../chromeSurface'
 import { installClientHints } from '../clientHints'
 import { installSignInIdentity, isFirefoxRequest } from '../signInIdentity'
@@ -62,7 +63,7 @@ interface TabEntry {
   blockedRedirect: string | null
 }
 
-type PrivacyCache = Pick<Settings, 'blockThirdPartyCookies' | 'globalPrivacyControl' | 'cleanLinks' | 'clearOnExit' | 'proxy' | 'popupBlocking' | 'adblock'>
+type PrivacyCache = Pick<Settings, 'blockThirdPartyCookies' | 'globalPrivacyControl' | 'cleanLinks' | 'fingerprintProtection' | 'clearOnExit' | 'proxy' | 'popupBlocking' | 'adblock'>
 
 export interface SafetyRuntime {
   services: Pick<SiteServices, 'pageErrors'> & { network: Pick<SiteServices['network'], 'check'> }
@@ -280,7 +281,22 @@ export function createSafety(app: AppContext): SafetyRuntime {
 
     // PAGE.config: the page preload asks before any page script runs; only browsing pages get an answer.
     const onConfig = (event: Electron.IpcMainEvent): void => {
-      const answer: PageConfig | null = webSessions.has(event.sender.session) ? { gpc: settings().globalPrivacyControl } : null
+      const session = event.sender.session
+      if (!webSessions.has(session)) {
+        event.returnValue = null
+        return
+      }
+      // PV-15: keyed by the top-level page's site, in every frame of it; off with the switch, or where its protections are down.
+      let farble: number | null = null
+      try {
+        const top = event.senderFrame?.top?.url || event.sender.getURL()
+        const origin = originOf(top)
+        const down = origin !== null && siteRules(session, origin).adblock === 'allow'
+        if (settings().fingerprintProtection && !down) farble = farblingSeed(session, top)
+      } catch {
+        farble = null
+      }
+      const answer: PageConfig = { gpc: settings().globalPrivacyControl, farble }
       event.returnValue = answer
     }
     ipcMain.on(PAGE.config, onConfig)
@@ -591,6 +607,7 @@ function pick(s: Settings): PrivacyCache {
     blockThirdPartyCookies: s.blockThirdPartyCookies,
     globalPrivacyControl: s.globalPrivacyControl,
     cleanLinks: s.cleanLinks,
+    fingerprintProtection: s.fingerprintProtection,
     clearOnExit: { ...s.clearOnExit },
     proxy: { ...s.proxy },
     popupBlocking: s.popupBlocking,

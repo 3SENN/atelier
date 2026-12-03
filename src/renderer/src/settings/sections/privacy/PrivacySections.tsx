@@ -3,12 +3,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { ReactElement } from 'react'
+import { useId, type ReactElement } from 'react'
 import type { SettingsPatch } from '@shared/ipc'
+import { WEBRTC_POLICIES, type WebrtcPolicy } from '@shared/privacyPack'
 import { errorText } from '../../../api'
 import { useT } from '../../../i18n/useT'
-import { useToast } from '../../../ui'
-import { Card, Section, SwitchRow } from '../../kit'
+import { Select, useToast } from '../../../ui'
+import { Card, Row, Section, SwitchRow } from '../../kit'
 import type { SettingsPageProps } from '../../pageTypes'
 
 // Settings › Privacy's tracking and clear-on-exit sections,
@@ -17,6 +18,14 @@ import type { SettingsPageProps } from '../../pageTypes'
 // (main's webRequest mux reads them live); clear on exit runs when Atelier quits.
 
 type ClearKey = 'cookies' | 'cache' | 'history'
+
+/** PV-17: Chromium's policies in Brave's words. */
+const WEBRTC_LABEL: Record<WebrtcPolicy, 'safety.privacy.webrtc.default' | 'safety.privacy.webrtc.publicAndPrivate' | 'safety.privacy.webrtc.publicOnly' | 'safety.privacy.webrtc.proxiedOnly'> = {
+  default: 'safety.privacy.webrtc.default',
+  default_public_and_private_interfaces: 'safety.privacy.webrtc.publicAndPrivate',
+  default_public_interface_only: 'safety.privacy.webrtc.publicOnly',
+  disable_non_proxied_udp: 'safety.privacy.webrtc.proxiedOnly',
+}
 
 const CLEAR_ROWS: { key: ClearKey; anchor: string; label: 'safety.privacy.clearCookies' | 'safety.privacy.clearCache' | 'safety.privacy.clearHistory'; body: 'safety.privacy.clearCookiesBody' | 'safety.privacy.clearCacheBody' | 'safety.privacy.clearHistoryBody' }[] = [
   { key: 'cookies', anchor: 'clear-on-exit-cookies', label: 'safety.privacy.clearCookies', body: 'safety.privacy.clearCookiesBody' },
@@ -27,6 +36,7 @@ const CLEAR_ROWS: { key: ClearKey; anchor: string; label: 'safety.privacy.clearC
 export function PrivacySections({ settings, update }: SettingsPageProps): ReactElement {
   const t = useT()
   const toast = useToast()
+  const webrtcId = useId()
   const save = (patch: SettingsPatch): void => {
     update(patch).catch((err: unknown) => toast.show({ tone: 'error', message: t('safety.privacy.saveFailed', { message: errorText(err) }) }))
   }
@@ -55,6 +65,24 @@ export function PrivacySections({ settings, update }: SettingsPageProps): ReactE
             checked={settings.globalPrivacyControl}
             onChange={(globalPrivacyControl) => save({ globalPrivacyControl })}
           />
+          {/* PV-15 */}
+          <SwitchRow
+            anchor="fingerprint-protection"
+            label={t('safety.privacy.fingerprint')}
+            description={t('safety.privacy.fingerprintBody')}
+            checked={settings.fingerprintProtection}
+            onChange={(fingerprintProtection) => save({ fingerprintProtection })}
+          />
+          {/* PV-17 */}
+          <Row anchor="webrtc-policy" title={t('safety.privacy.webrtc')} description={t('safety.privacy.webrtcBody')} htmlFor={webrtcId}>
+            <Select
+              id={webrtcId}
+              size="sm"
+              value={settings.webrtcPolicy}
+              options={WEBRTC_POLICIES.map((p) => ({ value: p, label: t(WEBRTC_LABEL[p]) }))}
+              onChange={(webrtcPolicy) => save({ webrtcPolicy })}
+            />
+          </Row>
         </Card>
       </Section>
       <Section title={t('safety.privacy.clearTitle')}>

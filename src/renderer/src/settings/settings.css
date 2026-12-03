@@ -487,10 +487,28 @@
   gap: var(--space-4);
 }
 
-.net-proxy__actions {
+.net-proxy__actions,
+.sp-actions {
   display: flex;
   justify-content: flex-end;
   gap: var(--space-2);
+}
+
+/* SS-07b: a field and its Add button on one line, under the row's text. */
+.sp-inline-add {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.sp-inline-add > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+/* PV-13: your own filters, a full-width box under the row's text. */
+.sp-row--stack .sp-field {
+  margin-top: var(--space-2);
 }
 
 .sp-field__label {

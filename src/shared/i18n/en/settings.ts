@@ -121,7 +121,7 @@ export const settings = {
   'settings.general.tabs': 'Tabs',
   'settings.general.tabSleep': 'Put unused tabs to sleep',
   'settings.general.autoCloseTabs': 'Close tabs you haven’t used',
-  'settings.general.autoCloseTabs.description': 'Pinned tabs, tabs in a group and tabs with something typed in stay. Undo, or Reopen Closed Tab, brings a closed tab back.',
+  'settings.general.autoCloseTabs.description': 'Pinned tabs, tabs in a group, sites you keep active and tabs with something typed in stay. Undo, or Reopen Closed Tab, brings a closed tab back.',
   'settings.general.closeChatsAfter': 'Close quiet chats in the sidebar',
   'settings.general.closeChatsAfter.description': 'Pinned chats and chats that need you stay. A closed chat is still in All chats and comes back when something new happens in it.',
   'settings.general.closeAfter.never': 'Never',
@@ -134,6 +134,13 @@ export const settings = {
   'settings.general.memorySaver.description': 'When your computer runs short of memory, tabs in the background sleep within minutes, and what is only kept loaded for speed is let go.',
   'settings.general.energySaver': 'Energy saver',
   'settings.general.energySaver.description': 'On battery, tabs in the background sleep after half an hour at most and nothing is loaded before you need it.',
+  // SS-07b: sites whose tabs never sleep (KeepActiveSites).
+  'settings.general.keepActive': 'Always keep these sites active',
+  'settings.general.keepActive.description': 'Their tabs never sleep, even with the memory saver or energy saver on.',
+  'settings.general.keepActive.none': 'Add a site whose tabs should never sleep, such as a chat or music site, even with the memory saver or energy saver on.',
+  'settings.general.keepActive.add': 'Add',
+  'settings.general.keepActive.invalid': 'That isn’t a site. Type an address such as example.com.',
+  'settings.general.keepActive.duplicate': 'That site is already on the list.',
   'settings.general.tabSleep.minutes': '{count, plural, one {After # minute} other {After # minutes}}',
   'settings.general.tabSleep.hours': '{count, plural, one {After # hour} other {After # hours}}',
 

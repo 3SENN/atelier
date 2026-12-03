@@ -16,7 +16,7 @@ import type { AccentChoice, ThemePreference, ThemeState } from './theme'
 import type { Destination } from './url'
 import type { NotificationCategory } from './notifications'
 import type { PageErrorKind, SecurityState, SitePermission } from './sites'
-import type { CookieListId } from './privacyPack' // privacy pack
+import type { AdListId, CookieListId, WebrtcPolicy } from './privacyPack' // privacy pack
 import type { CloseAfter, LoadStage, TabGroup } from './tabs'
 // SS-03: error codes and where a message came from.
 import type { ChatErrorCode } from './chatErrors'
@@ -334,6 +334,8 @@ export interface Settings extends ExtraEngineSettings {
   tabSleepMinutes: number | null
   /** SH-70: an ungrouped, unpinned tab nobody used for this long closes by itself (with Undo). */
   autoCloseTabs: CloseAfter
+  /** SS-07b: registrable domains whose tabs never sleep. */
+  tabSleepExceptions: string[]
   /** Background tabs sleep sooner while the computer is short of memory (resourceSaver.ts). */
   memorySaver: boolean
   /** On battery, background tabs sleep within half an hour and nothing loads ahead of use. */
@@ -342,6 +344,15 @@ export interface Settings extends ExtraEngineSettings {
   globalPrivacyControl: boolean
   /** PV-06 to PV-08: tracking parameters, bounce trackers and AMP left out of navigations (Brave's lists). */
   cleanLinks: boolean
+  /** PV-13: extra filter lists, and your own filters. */
+  adblockLists: AdListId[]
+  adblockCustomFilters: string
+  /** PV-14: warn before dangerous sites (malware-filter's lists, checked here). */
+  dangerousSiteLists: boolean
+  /** PV-15: standard fingerprinting protection. */
+  fingerprintProtection: boolean
+  /** PV-17: the WebRTC IP handling policy. */
+  webrtcPolicy: WebrtcPolicy
   clearOnExit: { cookies: boolean; cache: boolean; history: boolean }
   proxy: ProxySettings
   popupBlocking: boolean
@@ -656,6 +667,8 @@ export interface PageScrollMessage {
 /** PAGE.config. */
 export interface PageConfig {
   gpc: boolean
+  /** PV-15: the fingerprinting protection seed for this page's top-level site, or null where it doesn't apply. */
+  farble: number | null
 }
 
 /** PAGE.window: the host window's outer frame in screen DIPs, what window.outerWidth/outerHeight/screenX/screenY report. */

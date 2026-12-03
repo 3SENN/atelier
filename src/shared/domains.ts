@@ -208,3 +208,22 @@ export function decodePunycodeLabel(input: string): string | null {
     return null
   }
 }
+
+/**
+ * The site a host belongs to: its registrable domain (private registries
+ * count, as Chromium's same-site), or the host itself for addresses and
+ * single names. Typed input is forgiven: a scheme, `www.`, a path or a port
+ * fall away. Null for anything that isn't a host.
+ */
+export function siteOfHost(input: string): string | null {
+  let host = input.trim().toLowerCase()
+  if (!host) return null
+  try {
+    host = new URL(/^[a-z][a-z0-9+.-]*:\/\//.test(host) ? host : `https://${host}`).hostname
+  } catch {
+    return null
+  }
+  host = host.replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  if (!/^[a-z0-9.:-]+$/.test(host)) return null
+  return getDomain(host, { allowPrivateDomains: true }) ?? host
+}

@@ -41,6 +41,8 @@
     "src/renderer/src/float/launcher/presenceRelay.ts",
     "src/renderer/src/pages/welcomeLogic.ts",
     "src/renderer/src/pages/welcome/stage.ts",
+    "src/renderer/src/settings/sections/general/keepActive.ts",
+    "src/renderer/src/settings/sections/privacy/shieldsLogic.ts",
     "src/renderer/src/ui/logic/**/*",
     "src/renderer/src/companion-card/logic/**/*",
     "src/renderer/src/chat/logic/**/*",

@@ -14,6 +14,7 @@ import { HapticsRow } from '../../native/HapticsRow'
 import { NetworkSection } from '../sections/network/NetworkSection'
 import { Card, PageHeader, Row, Section, SwitchRow } from '../kit'
 import type { SettingsPageProps } from '../pageTypes'
+import { KeepActiveSites } from '../sections/general/KeepActiveSites' // SS-07b
 
 // null is never; minutes otherwise.
 const SLEEP_CHOICES = ['never', '15', '30', '60', '120', '240', '480'] as const
@@ -98,6 +99,8 @@ export function GeneralPage({ settings, update, tabId }: SettingsPageProps): Rea
             checked={settings.energySaver}
             onChange={(energySaver) => void update({ energySaver })}
           />
+          {/* SS-07b */}
+          <KeepActiveSites settings={settings} update={update} tabId={tabId} />
         </Card>
       </Section>
       <NetworkSection settings={settings} update={update} tabId={tabId} />

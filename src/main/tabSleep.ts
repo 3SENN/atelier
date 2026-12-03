@@ -3,6 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { siteOfHost } from '@shared/domains'
 import { log } from './log'
 
 // Sleeping tabs (SS-07). After `tabSleepMinutes` in the background a tab's
@@ -22,13 +23,28 @@ export interface SleepCandidate {
   asleep: boolean
   /** atelier:// pages and the new tab are drawn by the chrome and cost nothing. */
   chromeDrawn: boolean
+  /** SS-07b: the tab's site is on the "Always keep these sites active" list. */
+  keepActive?: boolean
   lastActiveAt: number
 }
 
 /** Whether a tab may be put to sleep now. `minutes` null turns sleeping off. */
+/** SS-07b: whether a page's site is on the "Always keep these sites active" list (registrable domains). */
+export function keptActive(url: string, sites: readonly string[]): boolean {
+  if (sites.length === 0) return false
+  let host: string
+  try {
+    host = new URL(url).hostname
+  } catch {
+    return false
+  }
+  const site = siteOfHost(host)
+  return site !== null && sites.includes(site)
+}
+
 export function canSleep(tab: SleepCandidate, now: number, minutes: number | null): boolean {
   if (minutes === null || minutes <= 0) return false
-  if (tab.visible || tab.pinned || tab.audible || tab.capturing || tab.agentControlled || tab.asleep || tab.chromeDrawn) return false
+  if (tab.visible || tab.pinned || tab.audible || tab.capturing || tab.agentControlled || tab.asleep || tab.chromeDrawn || tab.keepActive) return false
   return now - tab.lastActiveAt >= minutes * 60_000
 }
 

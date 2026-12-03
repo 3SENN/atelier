@@ -166,7 +166,7 @@ export function filterQuery(url: string): string | null {
 export interface NavigationRequest {
   url: string
   method: string
-  /** The page the navigation came from (its referrer); null when none (typed, a bookmark, another app). */
+  /** The origin that started the navigation, as Brave's request initiator; null when the browser started it (typed, a bookmark, another app). */
   initiator: string | null
   /** The address that redirected here; null for the first request of a navigation. */
   redirectedFrom: string | null
@@ -328,10 +328,12 @@ export function cleanLinksLayer(ctx: CleanLinksContext): { onBeforeRequest(d: On
         }
       }
       // A skipped bounce lands like a cross-site redirect from the tracker, so its parameters go too; a clean is final.
+      // The initiator is Chromium's own origin, as Brave's (not the referrer, which rel=noreferrer, referrer policies and
+      // downgrades empty). An opaque origin ('null') is never the same site, so its links are cleaned.
       const target = queryFilterTarget({
         url: d.url,
         method: d.method,
-        initiator: d.referrer || null,
+        initiator: d.initiatorOrigin ?? null,
         redirectedFrom: prev ? prev.last : null,
         internalRedirect: ours && prev?.kind === 'params',
       })

@@ -26,7 +26,7 @@ import { captureTracker } from '../capture'
 import { MediaSessions } from '../mediaSessions'
 import { AutoPip } from '../pip'
 import { chatIdOf } from '../tabState'
-import { EDITED_FORMS_SCRIPT, TabSleeper, canSleep } from '../tabSleep'
+import { EDITED_FORMS_SCRIPT, TabSleeper, canSleep, keptActive } from '../tabSleep'
 import { ResourceWatch, onResourceChange, readPressure, resourceState, setResourceWatch, sleepMinutesNow } from '../resourceSaver'
 import { isServing } from '../packs/serving'
 import { TearOff } from '../tearOff'
@@ -270,7 +270,9 @@ export function undoTidy(id: string): void {
 export async function closeUnusedTabs(win: WindowContext, choice: CloseAfter, now = Date.now()): Promise<number> {
   const limit = closeAfterMs(choice)
   if (limit === null || win.kind !== 'normal' || win.window.isDestroyed()) return 0
-  const ids = await withoutEditedForms(win, staleTabs(tidyTabsOf(win), now, limit))
+  // SS-07b: a site you keep active doesn't close by age either.
+  const keepSites = app?.settings.get().tabSleepExceptions ?? []
+  const ids = await withoutEditedForms(win, staleTabs(tidyTabsOf(win).filter((t) => !keptActive(t.url, keepSites)), now, limit))
   if (ids.length === 0 || win.window.isDestroyed()) return 0
   const done = win.tabs.closeWithUndo(ids)
   if (!done) return 0
@@ -544,6 +546,8 @@ export const tabsFeature: Feature = {
               agentControlled: t.agentControlled,
               asleep: tabs.isAsleep(t.id),
               chromeDrawn: tabs.isChromeDrawn(t),
+              // SS-07b: sites the person keeps active never sleep, whatever the savers say.
+              keepActive: keptActive(t.view.webContents.getURL(), ctx.settings.get().tabSleepExceptions),
               lastActiveAt: t.lastActiveAt,
             },
             now,

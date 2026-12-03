@@ -11,6 +11,10 @@ import { waitForPage } from '../smokeLoad'
 import type { SmokeGroup, SmokeCheck, SmokeContext } from '../smokeBrowser/types'
 import type { Tab } from '../tabs'
 import { sitesSmoke } from '../features/sites'
+import { adBlocker } from '../adblock'
+import { siteOfHost } from '@shared/domains'
+import { privacyExceptions } from './exceptions'
+import { workerBuild } from './filterLists'
 import { webRequestHooks } from '../webRequest'
 
 // The privacy pack end to end (ATELIER_SMOKE_ONLY=PRIVACY). Nothing leaves the
@@ -330,7 +334,8 @@ const cleanLinks: SmokeCheck = {
       '/privacy/links',
       `<!doctype html><html><head><meta charset="utf-8"><title>Links</title></head><body>
 <a id="cross" href="${other}/privacy/landing?fbclid=abc123&keep=1">cross-site</a>
-<a id="same" href="/privacy/landing?fbclid=abc123&keep=2">same-site</a></body></html>`,
+<a id="same" href="/privacy/landing?fbclid=abc123&keep=2">same-site</a>
+<a id="same-noref" rel="noreferrer" href="/privacy/landing?fbclid=abc123&keep=3">same-site, no referrer</a></body></html>`,
     )
     let tab: Tab | null = null
     try {
@@ -346,6 +351,11 @@ const cleanLinks: SmokeCheck = {
       await js(wc, 'document.getElementById("same").click()')
       await waitForPage(wc, 'the same-site landing', 10_000, (u) => u.includes('keep=2'))
       assert(wc.getURL().endsWith('/privacy/landing?fbclid=abc123&keep=2'), `a site’s own link keeps its parameters (got ${wc.getURL()})`)
+      // The same site is judged by who started the navigation, so a rel=noreferrer link on the site keeps them too.
+      await wc.loadURL(`${ctx.server.http}/privacy/links`)
+      await js(wc, 'document.getElementById("same-noref").click()')
+      await waitForPage(wc, 'the same-site landing without a referrer', 10_000, (u) => u.includes('keep=3'))
+      assert(wc.getURL().endsWith('/privacy/landing?fbclid=abc123&keep=3'), `a site’s own rel=noreferrer link keeps its parameters (got ${wc.getURL()})`)
       // Switched off, a cross-site link goes as it is.
       ctx.settings.update({ cleanLinks: false })
       await wc.loadURL(`${ctx.server.http}/privacy/links`)
@@ -405,4 +415,193 @@ const referrer: SmokeCheck = {
   },
 }
 
-export const privacySmoke: SmokeGroup = { group: 'PRIVACY', checks: [httpsFirst, cookieBanners, trustArcPopup, gpc, adApis, cleanLinks, speculation, referrer], shots: [] }
+// ---- Brave's protections that run on this computer (PV-12 to PV-18) ----
+
+/** What a page reports of its canvas, device and APIs, the way fingerprinting scripts read them. */
+const FINGERPRINT_PROBE = `(async () => {
+  const c = document.createElement('canvas')
+  c.width = 220; c.height = 60
+  const g = c.getContext('2d')
+  g.fillStyle = '#f60'; g.fillRect(0, 0, 220, 60)
+  g.fillStyle = '#069'; g.font = '18px Arial'; g.fillText('Atelier fingerprint \u{1F600}', 4, 30)
+  const url = c.toDataURL()
+  const again = c.toDataURL()
+  const full = Array.from(g.getImageData(0, 0, 220, 60).data)
+  const part = Array.from(g.getImageData(40, 10, 100, 40).data)
+  let partMatches = true
+  for (let y = 0; y < 40 && partMatches; y++) for (let x = 0; x < 100 * 4; x++) if (part[y * 400 + x] !== full[((y + 10) * 220 + 40) * 4 + x]) { partMatches = false; break }
+  const pixel = Array.from(g.getImageData(5, 5, 1, 1).data).join(',')
+  const frame = document.createElement('iframe')
+  document.body.appendChild(frame)
+  const fromFrame = frame.contentWindow.HTMLCanvasElement.prototype.toDataURL.call(c)
+  const battery = navigator.getBattery ? await navigator.getBattery() : null
+  return {
+    url, stable: url === again, partMatches, pixel, frameMatches: fromFrame === url,
+    native: Function.prototype.toString.call(HTMLCanvasElement.prototype.toDataURL),
+    cores: navigator.hardwareConcurrency, memory: navigator.deviceMemory,
+    connection: 'connection' in navigator, level: battery ? battery.level : 1, charging: battery ? battery.charging : true,
+  }
+})()`
+
+interface Fingerprint {
+  url: string
+  stable: boolean
+  partMatches: boolean
+  pixel: string
+  frameMatches: boolean
+  native: string
+  cores: number
+  memory: number
+  connection: boolean
+  level: number
+  charging: boolean
+}
+
+const fingerprinting: SmokeCheck = {
+  name: 'privacy: fingerprinting protection gives each site its own stable canvas, caps device details and reads as native code (PV-15)',
+  async run(ctx) {
+    const before = ctx.settings.get().fingerprintProtection
+    ctx.server.page('/privacy/fp', PLAIN)
+    const read = async (base: string): Promise<Fingerprint> => {
+      const tab = ctx.tabs.create(`${base}/privacy/fp`, { activate: true })
+      try {
+        await waitForPage(tab.view.webContents, 'the fingerprint fixture', 10_000, (u) => u.includes('/privacy/fp'))
+        return await js<Fingerprint>(tab.view.webContents, FINGERPRINT_PROBE)
+      } finally {
+        close(ctx, tab)
+      }
+    }
+    try {
+      ctx.settings.update({ fingerprintProtection: true })
+      const a = await read(ctx.server.http)
+      const again = await read(ctx.server.http)
+      const b = await read(otherSite(ctx))
+      assert(a.stable && a.url === again.url, 'a site reads the same canvas every time in a session')
+      assert(a.url !== b.url, 'two sites read different canvases')
+      assert(a.partMatches, 'a region reads the same as that part of the whole canvas')
+      assert(a.pixel === '255,102,0,255', `a one-pixel read (a hit test) is exact (got ${a.pixel})`)
+      assert(a.frameMatches, 'an about:blank iframe’s untouched prototype gives the same protected canvas')
+      assert(/^function toDataURL\(\) \{ \[native code\] \}$/.test(a.native), `the wrapper reads as native code (got ${a.native})`)
+      assert(!a.connection, 'navigator.connection is gone')
+      assert(a.level === 1 && a.charging === true, `the battery reads full and charging (got ${a.level}, ${String(a.charging)})`)
+      assert([2, 4, 8].includes(a.memory) || a.memory === undefined, `device memory is 2, 4 or 8 (got ${a.memory})`)
+      ctx.settings.update({ fingerprintProtection: false })
+      const plainA = await read(ctx.server.http)
+      const plainB = await read(otherSite(ctx))
+      assert(plainA.url === plainB.url, 'with the switch off every site reads the real canvas')
+      assert(plainA.connection, 'with the switch off navigator.connection is back')
+    } finally {
+      ctx.settings.update({ fingerprintProtection: before })
+    }
+  },
+}
+
+const reporting: SmokeCheck = {
+  name: 'privacy: reporting endpoints (NEL, Report-To, Reporting-Endpoints) never reach the browser (PV-16)',
+  async run(ctx) {
+    ctx.server.route('/privacy/reporting', (_req, res) => {
+      res
+        .writeHead(200, { 'content-type': 'text/html; charset=utf-8', NEL: '{"report_to":"default","max_age":86400}', 'Report-To': '{"group":"default","max_age":86400,"endpoints":[{"url":"https://reports.example/"}]}', 'Reporting-Endpoints': 'default="https://reports.example/"' })
+        .end('<!doctype html><title>Reporting</title>')
+    })
+    let tab: Tab | null = null
+    try {
+      tab = ctx.tabs.create(`${ctx.server.http}/privacy/reporting`, { activate: true })
+      const wc = tab.view.webContents
+      await waitForPage(wc, 'the reporting fixture', 10_000, (u) => u.includes('/privacy/reporting'))
+      const seen = await js<string[]>(wc, `fetch(location.href).then((r) => ['nel', 'report-to', 'reporting-endpoints'].filter((h) => r.headers.has(h)))`)
+      assert(seen.length === 0, `the page's responses carry no reporting headers (still there: ${seen.join(', ')})`)
+    } finally {
+      close(ctx, tab)
+    }
+  },
+}
+
+const filterEngine: SmokeCheck = {
+  name: 'privacy: a filter engine built in the worker thread swaps in and blocks at once (PV-12, PV-13)',
+  async run(ctx) {
+    const blocker = adBlocker()
+    assert(blocker, 'the ad blocker')
+    const hits: string[] = []
+    ctx.server.route('/privacy/own-filter.js', (req, res) => {
+      hits.push(req.url ?? '')
+      res.writeHead(200, { 'content-type': 'text/javascript' }).end('window.__ownFilterLoaded = true')
+    })
+    ctx.server.page('/privacy/own-filter', `<!doctype html><title>Own filter</title><script src="/privacy/own-filter.js"></script>`)
+    const session = ctx.tabs.all()[0]?.view.webContents.session
+    assert(session, 'the window’s session')
+    const wasOn = blocker.enabled
+    let tab: Tab | null = null
+    try {
+      // Your own filter, built by the real worker (out/main/filterWorker.js) and swapped in without a restart.
+      // The swap comes first, so turning blocking on uses this engine and downloads nothing (smoke runs stay offline).
+      const reply = await workerBuild()({ lists: ['[Adblock Plus 2.0]\n||ads.atelier-smoke.test^'], custom: '/privacy/own-filter.js^', resources: '' })
+      assert(reply.ok, `the worker built an engine (${reply.ok ? '' : reply.error})`)
+      if (!reply.ok) return
+      assert(reply.customRules === 1, `the worker counted your filter (got ${reply.customRules})`)
+      blocker.replace(reply.bytes)
+      await blocker.setEnabled(session, true)
+      tab = ctx.tabs.create(`${ctx.server.http}/privacy/own-filter`, { activate: true })
+      await waitForPage(tab.view.webContents, 'the own-filter fixture', 10_000, (u) => u.includes('/privacy/own-filter'))
+      await new Promise((done) => setTimeout(done, 500))
+      assert(hits.length === 0, 'your own filter blocks the script')
+      assert((await js<boolean | undefined>(tab.view.webContents, 'window.__ownFilterLoaded')) !== true, 'the blocked script never ran')
+    } finally {
+      close(ctx, tab)
+      if (!wasOn) await blocker.setEnabled(session, false)
+    }
+  },
+}
+
+const forgetOnClose: SmokeCheck = {
+  name: 'privacy: a site marked Forget loses its cookies and storage once its last tab closes, and others keep theirs (PV-18)',
+  async run(ctx) {
+    ctx.server.route('/privacy/forget', (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'set-cookie': 'remember=me; Path=/; Max-Age=3600' }).end('<!doctype html><title>Forget</title><script>localStorage.setItem("remember", "me")</script>')
+    })
+    const session = ctx.tabs.all()[0]?.view.webContents.session
+    assert(session, 'the window’s session')
+    const store = privacyExceptions.storeFor(session)
+    assert(store, 'the profile’s privacy exceptions')
+    // A site of its own (any *.localhost is this machine), so no other smoke tab keeps it open.
+    const port = new URL(ctx.server.http).port
+    const forgotten = `http://atelier-forget.localhost:${port}`
+    const kept = `http://atelier-kept.localhost:${port}`
+    const site = siteOfHost('atelier-forget.localhost') ?? 'atelier-forget.localhost'
+    const cookieAt = async (base: string): Promise<boolean> => (await session.cookies.get({ url: base })).some((c) => c.name === 'remember')
+    const storedAt = async (wc: WebContents): Promise<string | null> => js<string | null>(wc, 'localStorage.getItem("remember")')
+    let marked: Tab | null = null
+    let other: Tab | null = null
+    try {
+      store.set('forget', site, true)
+      marked = ctx.tabs.create(`${forgotten}/privacy/forget`, { activate: true })
+      other = ctx.tabs.create(`${kept}/privacy/forget`, { activate: false })
+      await waitForPage(marked.view.webContents, 'the marked site', 10_000, (u) => u.includes('/privacy/forget'))
+      await waitForPage(other.view.webContents, 'the other site', 10_000, (u) => u.includes('/privacy/forget'))
+      assert(await cookieAt(forgotten), 'the marked site set its cookie')
+      close(ctx, marked)
+      marked = null
+      await waitFor(async () => !(await cookieAt(forgotten)), 8000, 'the marked site’s cookie to go')
+      assert(await cookieAt(kept), 'a site not marked keeps its cookie')
+      // Its storage went too: a new visit finds no saved value before the page sets it again.
+      const again = ctx.tabs.create('about:blank', { activate: true })
+      try {
+        ctx.server.page('/privacy/forget-read', '<!doctype html><title>Read</title>')
+        await again.view.webContents.loadURL(`${forgotten}/privacy/forget-read`)
+        assert((await storedAt(again.view.webContents)) === null, 'the marked site’s local storage is gone')
+      } finally {
+        close(ctx, again)
+      }
+    } finally {
+      close(ctx, marked)
+      close(ctx, other)
+      store.set('forget', site, false)
+    }
+  },
+}
+
+export const privacySmoke: SmokeGroup = {
+  group: 'PRIVACY',
+  checks: [httpsFirst, cookieBanners, trustArcPopup, gpc, adApis, cleanLinks, speculation, referrer, fingerprinting, reporting, filterEngine, forgetOnClose],
+  shots: [],
+}

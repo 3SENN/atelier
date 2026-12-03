@@ -4,12 +4,13 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { join } from 'node:path'
-import { net, type OnHeadersReceivedListenerDetails, type Session, type WebContents } from 'electron'
+import { app as electronApp, net, webContents as allWebContents, type OnHeadersReceivedListenerDetails, type Session, type WebContents } from 'electron'
 import type { Settings } from '@shared/ipc'
 import type { CookieBannerState, CookieListId, PrivacyExceptionKind, PrivacyExceptions, PrivacySummary, TabShield } from '@shared/privacyPack'
 import { isSignInUrl } from '@shared/signInHosts'
 import type { SiteToggle } from '@shared/sites'
-import { adBlocker, onRequestBlocked } from '../adblock'
+import { siteOfHost } from '@shared/domains'
+import { ENGINE_FILE, adBlocker, onRequestBlocked } from '../adblock'
 import { isWebPartition } from '../features/sitesSafety'
 import type { AppContext, Feature } from '../features/types'
 import { log } from '../log'
@@ -18,7 +19,11 @@ import { sites } from '../sites'
 import type { Tab } from '../tabs'
 import { webRequestHooks, type WebRequestHooks } from '../webRequest'
 import { bannerScript, bundledCss, buildCss, isBannerResult } from './cookieBanners'
+import { setThreatLists } from '../safety'
 import { cleanLinkForCopy } from './cleanLinks'
+import { FORGET_SWEEP_MS, SiteForgetter, originsToClear } from './forget'
+import { FilterLists, workerBuild } from './filterLists'
+import { ThreatLists } from './threatLists'
 import { CookieLists, LIST_MAX_BYTES } from './cookieLists'
 import { privacyExceptions } from './exceptions'
 import { hostKey, httpsUpgrades } from './httpsFirst'
@@ -31,6 +36,9 @@ import { hostKey, httpsUpgrades } from './httpsFirst'
 // - Cookie banners on each tab's page at dom-ready: Atelier's own stylesheet plus
 //   the enabled downloaded lists' rules as injected stylesheets, and the reject
 //   script in its own isolated world.
+// - PV-12, PV-13: the blocker's lists fetched again daily (filterLists.ts),
+//   with the extra lists and your own filters; PV-14: the dangerous-site
+//   lists, every 12 hours (threatLists.ts, read by safety.ts).
 // - The per-page counts and states the site info summary reads, and the
 //   address pill's shield (SH-37b): the blocked count, or blocking off on
 //   this site, refreshed at most every SHIELD_REFRESH_MS while a page loads.
@@ -95,6 +103,19 @@ async function fetchList(url: string): Promise<string> {
 export function createPrivacyPackFeature(): Feature {
   let ctx: AppContext | null = null
   let lists: CookieLists | null = null
+  let filters: FilterLists | null = null
+  let threats: ThreatLists | null = null
+  /** Browsing sessions (default, profiles, private windows): the WebRTC policy applies there, never to packs' sandboxes. */
+  const webSessions = new WeakSet<Session>()
+  /** PV-17: Chromium's WebRTC IP handling policy, as Brave offers it, on every page of a browsing session. */
+  const applyWebrtc = (wc: WebContents): void => {
+    if (wc.isDestroyed() || !webSessions.has(wc.session)) return
+    try {
+      wc.setWebRTCIPHandlingPolicy(ctx?.settings.get().webrtcPolicy ?? 'default')
+    } catch {
+      // A webContents being torn down.
+    }
+  }
   const pages = new Map<number, PageState>()
   const stops: (() => void)[] = []
   const BUNDLED_CSS = bundledCss()
@@ -188,6 +209,59 @@ export function createPrivacyPackFeature(): Feature {
     for (const wc of tabWebContents()) if (filter(wc)) applyBanners(wc)
   }
 
+  // ---- each tab's page: HTTPS-First, cookie banners, the blocked count and forget-on-close ----
+
+  /** Tab id → wires its current page again (after tab sleep replaced it). */
+  const rewire = new Map<string, () => void>()
+  let forgetter: SiteForgetter | null = null
+
+  /**
+   * Follows one page of a tab. The page it starts on (a tab moved here from
+   * another window, or a sleeping tab's blank replacement) is no navigation
+   * away, so a blank one keeps the tab's site for forget-on-close.
+   */
+  const wirePage = (tab: Tab): (() => void) => {
+    const wc = tab.view.webContents
+    const id = wc.id
+    if (wc.isDestroyed()) return () => undefined
+    page(wc)
+    forgetter?.shown(wc.session, tab.id, wc.getURL(), { keep: true })
+    const onStart = (details: { isMainFrame: boolean; isSameDocument?: boolean }): void => {
+      if (details.isMainFrame && !details.isSameDocument) httpsUpgrades.started(id)
+    }
+    const onNavigate = (_event: unknown, url: string): void => {
+      httpsUpgrades.committed(id, url)
+      const p = page(wc)
+      p.generation++
+      p.trackers = 0
+      p.banner = 'none'
+      p.cssKeys = []
+      forgetter?.shown(wc.session, tab.id, url)
+    }
+    const onDomReady = (): void => applyBanners(wc)
+    wc.on('did-start-navigation', onStart)
+    wc.on('did-navigate', onNavigate)
+    wc.on('dom-ready', onDomReady)
+    return () => {
+      httpsUpgrades.forget(id)
+      pages.delete(id)
+      if (wc.isDestroyed()) return
+      wc.off('did-start-navigation', onStart)
+      wc.off('did-navigate', onNavigate)
+      wc.off('dom-ready', onDomReady)
+    }
+  }
+
+  /** PV-18: a site's cookies and storage, for every origin it had (and the whole site's cookies, subdomains included). */
+  const clearSite = async (session: Session, site: string, seen: string[]): Promise<void> => {
+    for (const origin of originsToClear(site, seen)) {
+      await session.clearStorageData({ origin, storages: ['cookies', 'filesystem', 'indexdb', 'localstorage', 'shadercache', 'serviceworkers', 'cachestorage'] }).catch(() => undefined)
+    }
+    const cookies = await session.cookies.get({ domain: site }).catch(() => [])
+    await Promise.all(cookies.map((c) => session.cookies.remove(`http${c.secure ? 's' : ''}://${(c.domain ?? site).replace(/^\./, '')}${c.path ?? '/'}`, c.name).catch(() => undefined)))
+    log.info('privacy', 'Forgot a closed site', { cookies: cookies.length })
+  }
+
   // ---- the pill's shield (SH-37b) ----
 
   const shieldOf = (tab: Tab): TabShield | null => {
@@ -244,10 +318,13 @@ export function createPrivacyPackFeature(): Feature {
       trackersBlocked: p?.trackers ?? 0,
       blocking,
       cookieBanner: settings().hideCookieBanners ? (p?.banner ?? 'none') : 'off',
+      // Protections down (ads and trackers allowed here) turns fingerprinting protection off too, as Shields down does.
+      fingerprinting: (ctx?.settings.get().fingerprintProtection ?? true) && rule !== 'allow',
+      forget: privacyExceptions.storeFor(wc.session)?.has('forget', siteOfHost(host) ?? host) ?? false,
     }
   }
 
-  const exceptionsOf = (session: Session): PrivacyExceptions => privacyExceptions.storeFor(session)?.list() ?? { https: [], cookieBanners: [] }
+  const exceptionsOf = (session: Session): PrivacyExceptions => privacyExceptions.storeFor(session)?.list() ?? { https: [], cookieBanners: [], forget: [] }
 
   return {
     name: 'privacyPack',
@@ -263,11 +340,55 @@ export function createPrivacyPackFeature(): Feature {
         void lists?.ensure(ids, { download: !app.smoke }).catch((err: unknown) => log.warn('privacy', 'Loading cookie lists failed', { error: err instanceof Error ? err.message : String(err) }))
       }
       ensure(settings().cookieBannerLists)
+      // ---- PV-18: forget a marked site once its last tab closes ----
+      forgetter = new SiteForgetter({
+        forgets: (session, site) => privacyExceptions.storeFor(session as Session)?.has('forget', site) ?? false,
+        clear: (session, site, origins) => clearSite(session as Session, site, origins),
+        // The smoke test checks the clearing itself without waiting half a minute.
+        ...(app.smoke ? { delayMs: 300 } : {}),
+      })
+      // ---- PV-12 to PV-14: the blocker's lists and the dangerous-site lists, kept current on this computer ----
+      filters = new FilterLists({
+        dir: app.dataDir,
+        enginePath: join(app.dataDir, ENGINE_FILE),
+        fetchText: fetchList,
+        build: workerBuild(),
+        swap: (bytes) => adBlocker()?.replace(bytes),
+        active: () => adBlocker()?.enabled ?? false,
+        extraLists: () => app.settings.get().adblockLists,
+        custom: () => app.settings.get().adblockCustomFilters,
+        offline: app.smoke,
+      })
+      filters.start()
+      stops.push(() => filters?.stop())
+      threats = new ThreatLists({ dir: join(app.dataDir, 'threat-lists'), fetchText: fetchList, enabled: () => app.settings.get().dangerousSiteLists, offline: app.smoke })
+      threats.start()
+      setThreatLists(threats)
+      stops.push(() => {
+        threats?.stop()
+        setThreatLists(null)
+      })
+      // PV-17: every page a browsing session opens (tabs, popups, peeks) gets the policy as it is created.
+      const onCreated = (_event: unknown, wc: WebContents): void => applyWebrtc(wc)
+      electronApp.on('web-contents-created', onCreated)
+      stops.push(() => electronApp.off('web-contents-created', onCreated))
+      // A change to the extra lists or your own filters rebuilds the blocker, once typing has settled.
+      let rebuild: ReturnType<typeof setTimeout> | null = null
+      stops.push(() => {
+        if (rebuild) clearTimeout(rebuild)
+      })
       const timer = setInterval(() => ensure(settings().cookieBannerLists), DAY)
       timer.unref?.()
       stops.push(() => clearInterval(timer))
       const onSettings = (next: Settings, previous: Settings): void => {
         if (next.adblock !== previous.adblock) refreshAll() // SH-37b
+        if (JSON.stringify(next.adblockLists) !== JSON.stringify(previous.adblockLists) || next.adblockCustomFilters !== previous.adblockCustomFilters || (next.adblock && !previous.adblock)) {
+          if (rebuild) clearTimeout(rebuild)
+          rebuild = setTimeout(() => void filters?.ensure(), 1500)
+          rebuild.unref?.()
+        }
+        if (next.dangerousSiteLists && !previous.dangerousSiteLists) void threats?.ensure()
+        if (next.webrtcPolicy !== previous.webrtcPolicy) for (const wc of allWebContents.getAllWebContents()) applyWebrtc(wc)
         if (next.hideCookieBanners !== previous.hideCookieBanners) reapply()
         if (JSON.stringify(next.cookieBannerLists) !== JSON.stringify(previous.cookieBannerLists)) {
           ensure(next.cookieBannerLists)
@@ -288,12 +409,21 @@ export function createPrivacyPackFeature(): Feature {
     },
     session(session, info) {
       if (!isWebPartition(info.partition)) return
+      webSessions.add(session)
       const profileId = PROFILE_PARTITION.exec(info.partition)?.[1]
       const dataDir = ctx ? (profileId ? profileDataDir(ctx.dataDir, profileId) : ctx.dataDir) : ''
       privacyExceptions.attach(session, { private: info.private || !ctx, dataDir })
+      // PV-18: marked sites left open at the last quit are forgotten shortly after start, once restored tabs have shown theirs.
+      if (!info.private && ctx && !ctx.smoke) {
+        const sweep = setTimeout(() => void forgetter?.sweep(session, privacyExceptions.storeFor(session)?.list().forget ?? []), FORGET_SWEEP_MS)
+        sweep.unref?.()
+        stops.push(() => clearTimeout(sweep))
+      }
       stops.push(webRequestHooks.add(httpsLayer(session), { sessions: [session] }))
     },
     window(win) {
+      // A sleeping tab's page is replaced (tabs.ts sleep and wake): the new page is wired the same way.
+      win.tabs.on('view-replaced', (tab) => rewire.get(tab.id)?.())
       win.tabs.decorate((tab) => ({ shield: shieldOf(tab) }))
       // A site's ad-blocking switch changes the pill at once: site info doesn't reload the page.
       const store = sites.storeFor(win.session)
@@ -310,13 +440,18 @@ export function createPrivacyPackFeature(): Feature {
           setException: async (kind: PrivacyExceptionKind, host: string, on: boolean) => {
             const store = privacyExceptions.storeFor(win.session)
             if (!store) throw new Error('This window has no profile to save that in.')
-            store.set(kind, host, on)
+            // PV-18: a site is forgotten as a whole (its registrable domain), whichever of its hosts asked.
+            store.set(kind, kind === 'forget' ? (siteOfHost(host) ?? host) : host, on)
             const key = hostKey(host)
             if (kind === 'cookieBanners') reapply((wc) => wc.session === win.session && webHost(wc.getURL()) === key)
             return exceptionsOf(win.session)
           },
           cookieLists: async () => lists?.status(settings().cookieBannerLists) ?? [],
           cleanLink: async (url: string) => cleanLinkForCopy(url),
+          filterLists: async () => (filters ? filters.statusNow() : { updatedAt: null, rules: 0, customRules: 0, state: 'idle' as const }),
+          updateFilterLists: async () => (filters ? filters.update() : { updatedAt: null, rules: 0, customRules: 0, state: 'idle' as const }),
+          threatLists: async () => (threats ? (await threats.load(), threats.status()) : []),
+          updateThreatLists: async () => (threats ? threats.update() : []),
           updateCookieLists: async () => {
             const enabled = settings().cookieBannerLists
             if (lists && !ctx?.smoke) await lists.update(enabled)
@@ -326,31 +461,17 @@ export function createPrivacyPackFeature(): Feature {
       }
     },
     tab(tab: Tab) {
-      const wc = tab.view.webContents
-      const id = wc.id
-      page(wc)
-      const onStart = (details: { isMainFrame: boolean; isSameDocument?: boolean }): void => {
-        if (details.isMainFrame && !details.isSameDocument) httpsUpgrades.started(id)
-      }
-      const onNavigate = (_event: unknown, url: string): void => {
-        httpsUpgrades.committed(id, url)
-        const p = page(wc)
-        p.generation++
-        p.trackers = 0
-        p.banner = 'none'
-        p.cssKeys = []
-      }
-      const onDomReady = (): void => applyBanners(wc)
-      wc.on('did-start-navigation', onStart)
-      wc.on('did-navigate', onNavigate)
-      wc.on('dom-ready', onDomReady)
+      // A tab keeps its session for life; taken now, it is still known when the window's pages are already gone.
+      const session = tab.view.webContents.session
+      let unwire = wirePage(tab)
+      rewire.set(tab.id, () => {
+        unwire()
+        unwire = wirePage(tab)
+      })
       return () => {
-        httpsUpgrades.forget(id)
-        pages.delete(id)
-        if (wc.isDestroyed()) return
-        wc.off('did-start-navigation', onStart)
-        wc.off('did-navigate', onNavigate)
-        wc.off('dom-ready', onDomReady)
+        rewire.delete(tab.id)
+        unwire()
+        forgetter?.closed(session, tab.id)
       }
     },
     dispose() {

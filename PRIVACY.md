@@ -38,7 +38,9 @@ remove everything.
 | **Atelier's own models** on Hugging Face (`huggingface.co/3SENN/atelier-decisions`) | Downloading atelier-mini (new kinds of questions), atelier-step (browser tasks) and atelier-vision (pictures); the small decision model comes with Atelier | Only when you press Download in Settings › Quick decisions › On this computer | Plain downloads of the model files, through your system's proxy. The models then run on this computer: what they decide on, and the pictures atelier-vision looks at, never leave it |
 | **Connectors (MCP servers)** you add | Tools for the companion | Only connectors you add | Tool calls and their results, and the sign-in (OAuth) exchange with the connector. Remote connectors that sign in with a token are called by Anthropic on Atelier's behalf, so that token goes to Anthropic with the request. Local connectors run on your computer and can reach whatever they are built to |
 | **GitHub releases** (`github.com/3SENN/atelier/releases`) | Updates, and the list of versions that are no longer supported | Release builds only: at start, every 4 hours, on wake and when you come back online | Ordinary download requests (the version and file names), no cookies or identifiers |
-| **Ad and tracker blocker lists** (`raw.githubusercontent.com/ghostery/adblocker`) | The blocker's filter lists | At start, while blocking is on (the default), only when no cached copy exists | Plain downloads |
+| **Ad and tracker blocker lists** (`raw.githubusercontent.com/ghostery/adblocker`) | The blocker's filter lists (EasyList, EasyPrivacy, uBlock Origin's and Peter Lowe's) | While blocking is on (the default): at start when there is no copy yet, then once a day | Plain downloads |
+| **Extra filter lists** you turn on (`easylist.to`, `easylist-downloads.adblockplus.org`, `secure.fanboy.co.nz`, `raw.githubusercontent.com/ghostery`) | Regional and annoyance lists for the blocker | Off unless you turn a list on in Settings › Privacy › Filter lists; then once a day with the others | Plain downloads |
+| **Dangerous-site lists** (`malware-filter.gitlab.io`, or its mirrors `curbengh.github.io`, `urlhaus-filter.pages.dev` and `phishing-filter.pages.dev`) | Warning before phishing and malware sites, and marking downloads from them | Every 12 hours while Warn about dangerous sites is on (the default) | Plain downloads. The sites you visit are checked against the lists on this computer and never sent anywhere |
 | **Cookie-banner lists** (`secure.fanboy.co.nz`, `ublockorigin.github.io`) | Hiding cookie banners | Off unless you choose lists; then checked daily, refreshed weekly | Plain downloads |
 | **Search suggestions** from your search engine (Google, DuckDuckGo, Bing, Ecosia or Brave) | Suggestions while you type in the address bar | Off unless you turn them on | What you type, without cookies |
 | **Your search engine** | Searching from the address bar | When you search | Your query, as an ordinary page visit |
@@ -58,7 +60,13 @@ Translation framework; "Translate with your companion" sends the page text to yo
 These follow Brave's defaults, and none of them sends anything anywhere:
 
 - **Ads and trackers** are blocked (Settings › Privacy). The address bar shows how many were stopped on a page, or that
-  blocking is off on a site you allowed.
+  blocking is off on a site you allowed. The lists are fetched again every day; you can add regional and annoyance lists
+  and your own filters, which stay on this computer.
+- **Dangerous sites:** before a site known for phishing or malware opens, Atelier stops and asks. The lists are kept and
+  checked on this computer, so no site you visit is sent anywhere to be checked.
+- **Fingerprinting:** sites that measure your browser to recognise you without cookies get slightly different canvas,
+  audio and device details on each site, and new ones each time Atelier starts, as in Brave. Allowing a site's ads and
+  trackers turns this off there too.
 - **Tracking in links:** a link you open from another site, or from outside Atelier, arrives without the click ids sites
   add to it (`fbclid`, `gclid`, `msclkid` and others), known click-tracking redirects are skipped, and an AMP copy opens
   as the publisher's own page. The rules are Brave's published lists, built into Atelier and never downloaded. A
@@ -70,6 +78,10 @@ These follow Brave's defaults, and none of them sends anything anywhere:
 - **Chromium's ad APIs** (Topics, Protected Audience and fenced frames) are switched off, so sites can't ask Atelier for
   your interests or run ad auctions in it.
 - **Nothing loads ahead of a click:** pages that ask the browser to fetch or prepare other pages in advance get nothing.
+- **No reports about you:** sites can't set up reporting endpoints, so Atelier never sends a site, or the analytics
+  company it names, reports about your connection or your browser.
+- **Forget a site when you close it:** for a site you choose (in its site info), its cookies and site data are deleted once
+  no tab shows it.
 - **Private windows** keep nothing once closed: no history, no cookies or site data, no site settings, and chats in them
   are always private. Each has its own storage, apart from your other windows, and blocks third-party cookies. Files you
   download and bookmarks you add stay. Sites still see your IP address, and your network can still see where you go.
