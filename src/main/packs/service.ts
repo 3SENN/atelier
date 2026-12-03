@@ -229,7 +229,7 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
       ),
       waiting: runtime.waiting(m.id).map(waitText),
       folder: pack.entry.folder,
-      ownBytes: pack.firstParty ? 0 : folderBytes(store.ownDir(m.id)),
+      ownBytes: pack.firstParty ? 0 : store.ownBytes(m.id, folderBytes),
       optional: describeOptional(m, m.optionalPermissions ? permissionsMissing(mergePermissions(m.permissions, pack.entry.granted), m.optionalPermissions) : null),
       granted: describeOptional(m, pack.entry.granted),
       provides: (m.provides ?? []).map((s) => ({ service: s.service, description: s.description, agent: s.agent === true, usedBy: runtime.providerOf(s.service) === m.id ? runtime.usersOf(s.service).map(nameOf) : [] })),
@@ -257,7 +257,7 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
   }
 
   const draftSummary = (id: string): PackDraftSummary => {
-    const d = store.draft(id)
+    const d = store.draftLook(id)
     const m = d.manifest
     return {
       id,
@@ -269,7 +269,7 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
       problems: d.problems,
       permissions: m ? describePackPermissions(m) : [],
       installedVersion: store.get(id)?.manifest.version ?? null,
-      installedSame: Boolean(d.files && store.get(id) && store.get(id)?.entry.hash === packHash(d.files)),
+      installedSame: Boolean(d.hash && store.get(id)?.entry.hash === d.hash),
     }
   }
 

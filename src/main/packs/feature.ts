@@ -173,8 +173,30 @@ export function createPacksFeature(): Feature {
         publish()
       }
       store.on('changed', onChanged)
-      store.on('log', publish)
-      stops.push(() => store.off('changed', onChanged), () => store.off('log', publish))
+      store.on('shown', publish)
+      // A log line changes only that pack's log: its page reads it again (at most twice a second), and the
+      // whole state, which reads every draft and pack, isn't built for it.
+      const logTimers = new Map<string, ReturnType<typeof setTimeout>>()
+      const onLog = (id: string): void => {
+        if (logTimers.has(id)) return
+        logTimers.set(
+          id,
+          setTimeout(() => {
+            logTimers.delete(id)
+            app.broadcast({ type: 'pack-log', packId: id })
+          }, 500),
+        )
+      }
+      store.on('log', onLog)
+      stops.push(
+        () => store.off('changed', onChanged),
+        () => store.off('shown', publish),
+        () => store.off('log', onLog),
+        () => {
+          for (const t of logTimers.values()) clearTimeout(t)
+          logTimers.clear()
+        },
+      )
       runtime.sync()
       afterBind = () => runtime.sync()
       // The organisation's policy, read in the background (never in the way of start-up); nothing happens without one.

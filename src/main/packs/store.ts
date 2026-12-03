@@ -135,6 +135,15 @@ export interface DraftInfo {
   problems: string[]
 }
 
+/** What the Packs page shows of a draft: its DraftInfo without the files, and their hash. */
+export interface DraftLook {
+  updatedAt: number
+  manifest: PackManifest | null
+  problems: string[]
+  /** The draft's pack hash, or null when its files couldn't be read. */
+  hash: string | null
+}
+
 /** The file the keys people enter for their packs are kept in, encrypted (docs/apps.md › Keys). */
 export const PACK_SECRETS_FILE = 'pack-keys.bin'
 /** The tokens of the sign-ins packs' apps run (encrypted like the keys). */
@@ -151,7 +160,12 @@ const NO_CIPHER: SecretCipher = {
   },
 }
 
-export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
+/**
+ * `changed`: what the runtime applies may have changed; `log`: a pack's log has
+ * new lines; `shown`: only something the Packs page shows changed (a key
+ * entered, a sign-in, the person's own files), so there is nothing to apply.
+ */
+export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown: [] }> {
   readonly root: string
   /** The keys people entered for packs' secrets; read only in main. */
   readonly secrets: PackSecrets
@@ -504,6 +518,34 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
     return join(this.root, 'own', id)
   }
 
+  /**
+   * The bytes of the person's own files each pack keeps, measured once (by
+   * `measure`, a walk of the folder) and again only after it keeps more, or
+   * after the pack is installed afresh: walking every own/ folder for each
+   * Packs page update was slow with big ones.
+   */
+  readonly #ownBytes = new Map<string, { installedAt: number; bytes: number }>()
+
+  ownBytes(id: string, measure: (dir: string) => number): number {
+    const installedAt = this.#loaded.get(id)?.entry.installedAt ?? -1
+    const kept = this.#ownBytes.get(id)
+    if (kept && kept.installedAt === installedAt) return kept.bytes
+    const bytes = measure(this.ownDir(id))
+    this.#ownBytes.set(id, { installedAt, bytes })
+    return bytes
+  }
+
+  /** A pack kept more of the person's own files: measured again, and the Packs page told. */
+  ownChanged(id: string): void {
+    this.#ownBytes.delete(id)
+    this.noteShown()
+  }
+
+  /** Something the Packs page shows changed that nothing applies (a key entered, a sign-in): it is published again. */
+  noteShown(): void {
+    this.emit('shown')
+  }
+
   /** The folder a pack may read and write, or null to take it back. */
   setFolder(id: string, folder: string | null): void {
     const entry = this.#entry(id)
@@ -655,11 +697,28 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }
 
+  /**
+   * Reading, checking and hashing every draft was most of the cost of each
+   * Packs page update, so what the page shows of a draft is kept until the
+   * draft is written again through the store.
+   */
+  readonly #draftLooks = new Map<string, DraftLook>()
+
+  draftLook(id: string): DraftLook {
+    const kept = this.#draftLooks.get(id)
+    if (kept) return kept
+    const d = this.draft(id)
+    const look: DraftLook = { updatedAt: d.updatedAt, manifest: d.manifest, problems: d.problems, hash: d.files ? packHash(d.files) : null }
+    this.#draftLooks.set(id, look)
+    return look
+  }
+
   /** Writes a whole draft (Share as pack, Remix), replacing one with the same id. */
   writeDraft(id: string, files: PackFiles): void {
     if (!this.hasDraft(id) && this.draftIds().length >= PACK_LIMITS.drafts) throw new PackFileError(`You can keep up to ${PACK_LIMITS.drafts} drafts. Delete one first.`)
     mkdirSync(this.#dev, { recursive: true })
     writePackFolder(this.draftDir(id), files)
+    this.#draftLooks.delete(id)
     this.emit('changed')
   }
 
@@ -696,17 +755,20 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
     const full = join(this.draftDir(id), ...path.split('/'))
     mkdirSync(dirname(full), { recursive: true })
     writeFileSync(full, content, 'utf8')
+    this.#draftLooks.delete(id)
     this.emit('changed')
   }
 
   deleteDraftFile(id: string, path: string): void {
     if (!isPackPath(path) || path === PACK_MANIFEST_FILE) throw new PackFileError(`${path} can't be deleted.`)
     rmSync(join(this.draftDir(id), ...path.split('/')), { force: true })
+    this.#draftLooks.delete(id)
     this.emit('changed')
   }
 
   removeDraft(id: string): void {
     rmSync(this.draftDir(id), { recursive: true, force: true })
+    this.#draftLooks.delete(id)
     this.emit('changed')
   }
 

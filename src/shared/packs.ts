@@ -1631,6 +1631,8 @@ export interface PacksServices {
 }
 
 export type PacksEvent = { type: 'packs'; state: PacksState }
+/** A pack's log has new lines (its page reads them again); the packs state isn't sent for it. */
+export type PackLogEvent = { type: 'pack-log'; packId: string }
 
 /** atelier://packs[?pack=<id>[&key=<secret>|&open=<app>]|?draft=<id>[&review=1]|?tab=browse[&find=<text>]|?install=<url>]. */
 export function packsPageUrl(target?: { pack?: string; key?: string; open?: string; draft?: string; review?: boolean; tab?: 'installed' | 'drafts' | 'browse'; find?: string; install?: string }): string {

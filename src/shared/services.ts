@@ -58,7 +58,7 @@ import type { UsageServices } from './usage'
 import type { WorkspaceEvent, WorkspaceServices } from './workspace'
 import type { MediaEvent, MediaServices } from './media' // media hub (MD-01)
 import type { TweaksEvent, TweaksServices } from './tweaks' // tweaks (TWK-01)
-import type { PacksEvent, PacksServices, PackStatusEvent } from './packs' // packs (docs/packs.md)
+import type { PackLogEvent, PacksEvent, PacksServices, PackStatusEvent } from './packs' // packs (docs/packs.md)
 import type { DecisionsServices } from './decisions' // quick decisions (docs/decisions.md)
 import type { PrivacyPackServices } from './privacyPack' // privacy pack (HTTPS-First, cookie banners)
 import type { ReaderServices } from './reader' // reader (RD-01)
@@ -582,6 +582,7 @@ export type AppEvent =
   | MediaEvent // media hub (MD-01)
   | TweaksEvent // tweaks (TWK-01)
   | PacksEvent // packs (docs/packs.md)
+  | PackLogEvent // a pack's log grew (its page reads it again)
   | PackStatusEvent // an app's status on its sidebar row (docs/apps.md)
   | { type: 'downloads'; items: DownloadInfo[] }
   | { type: 'find'; result: FindResult }

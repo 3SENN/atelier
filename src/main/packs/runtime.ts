@@ -907,7 +907,12 @@ Say it in ${languageName(language)}.`
           copyFileSync(from, to)
           copied.push(safe)
         }
-        for (const path of picked) copy(path, o.folder ? '' : basename(path), true)
+        try {
+          for (const path of picked) copy(path, o.folder ? '' : basename(path), true)
+        } finally {
+          // Even a copy cut short kept some: the Packs page measures the folder again.
+          this.#store.ownChanged(ctx.packId)
+        }
         this.#store.log(ctx.packId, { level: 'info', source: 'files', message: `own: kept ${copied.length} file(s)` })
         return { files: copied }
       }
@@ -1308,8 +1313,9 @@ Say it in ${languageName(language)}.`
     this.#store.log(packId, { level: 'info', source: 'bridge', message: `auth.signIn: ${authId} at ${auth.issuer}` })
     try {
       const state = await this.#runSignIn(packId, auth, from)
-      // A log line also tells the Packs page, which shows who is signed in.
       this.#store.log(packId, { level: 'info', source: this.#store.policy.audit ? 'audit' : 'bridge', message: `signed in to ${auth.issuer} (${authId})` })
+      // The Packs page shows who is signed in.
+      this.#store.noteShown()
       return state
     } catch (err) {
       if (from) this.#signInPause.set(key, Date.now() + 10_000)
@@ -1349,6 +1355,7 @@ Say it in ${languageName(language)}.`
   signOut(packId: string, authId: string): PackAuthState {
     this.signIns.signOut(packId, authId)
     this.#store.log(packId, { level: 'info', source: this.#store.policy.audit ? 'audit' : 'bridge', message: `signed out (${authId})` })
+    this.#store.noteShown()
     return { signedIn: false, user: null }
   }
 
@@ -1425,6 +1432,8 @@ Say it in ${languageName(language)}.`
   /** The person saved or cleared a key on the pack's page: an app waiting for it hears now. */
   secretChanged(packId: string, id: string): void {
     this.#settleSecret(`${packId}\u0000${id}`, this.#secretValue(packId, 'installed', id) !== null)
+    // The Packs page shows which keys are entered.
+    this.#store.noteShown()
   }
 
   /** Asks the person; replaced in smoke runs, where nobody is there to answer. */
