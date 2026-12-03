@@ -14,7 +14,7 @@ import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { app as electronApp, dialog, safeStorage, shell, type Session } from 'electron'
-import { APP_PACK_LIMITS, DEFAULT_PACK_INDEXES, FEATURED_PACKS, PACK_APP_FILE_EXTENSION, PACK_ARCHIVE_EXTENSIONS, PACK_FILE_EXTENSION, PACK_MANIFEST_FILE, PACK_WORLD_FILE_EXTENSION, packsPageUrl, type PacksServices } from '@shared/packs'
+import { APP_PACK_LIMITS, DEFAULT_PACK_INDEXES, FEATURED_PACKS, acceptsFile, PACK_APP_FILE_EXTENSION, PACK_ARCHIVE_EXTENSIONS, PACK_FILE_EXTENSION, PACK_MANIFEST_FILE, PACK_WORLD_FILE_EXTENSION, packsPageUrl, type PacksServices } from '@shared/packs'
 import { WORLDS_PACK_ID } from '@shared/worlds'
 import type { Services } from '@shared/services'
 import type { AppContext, Feature, ServiceParts, SessionInfo } from '../features/types'
@@ -26,6 +26,7 @@ import { registerResetStep } from '../reset'
 import { registerStorageCategory } from '../storage'
 import { pathSize } from '../coreStorage'
 import { registerPackAgentTools } from './agentTools'
+import { companionHandoff, openForCompanion } from './companionFiles'
 import { DevLinks } from './devLinks'
 import type { CastSource } from './runtime'
 import { registerPackBuilderTools } from './builder'
@@ -160,7 +161,12 @@ export function createPacksFeature(): Feature {
         writeFileSync(target, data)
         return target
       }
-      registerPackAgentTools({ store, runtime })
+      app.featuredFor = (file) =>
+        store
+          .featured()
+          .filter((f) => !f.added && !f.taken && !f.refused && (f.manifest?.contributes?.openWith ?? []).some((o) => acceptsFile(o.accept, file.name, file.type)))
+          .map((f) => f.manifest?.name ?? f.id)
+      registerPackAgentTools({ store, runtime, handoff: (ctx) => companionHandoff(app, ctx), openIn: (ctx, ref, appName) => openForCompanion(app, ctx, ref, appName) })
       registerPackBuilderTools({
         store,
         runtime,
@@ -260,7 +266,8 @@ export function createPacksFeature(): Feature {
           // What storage and the logs still hold back would otherwise be written into the emptied folder.
           if (!secrets) store.dropPending()
           for (const n of names) rmSync(join(store.root, n), { recursive: true, force: true })
-          for (const p of store.all()) if (!p.firstParty) void runtime.sandbox.clear(p.manifest.id)
+          // Featured packs load as the browser's own but keep their storage like any pack: Reset clears theirs too.
+          for (const p of store.all()) if (!p.firstParty || store.isFeatured(p.manifest.id)) void runtime.sandbox.clear(p.manifest.id)
         }
         if (!dryRun && secrets) {
           store.secrets.reload()

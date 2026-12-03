@@ -44,6 +44,8 @@ export interface AppContext {
  firstRunDeps?: import('../guides/deps').FirstRunDeps
   // Built by createMaintenanceRuntime in ./maintenanceRuntime; its features fill the service slots
   maintenance: import('./maintenanceRuntime').MaintenanceRuntime
+  /** PK-20: the featured packs not added yet that would open this file (their names), for the companion's hint. */
+  featuredFor?: (file: { name: string; type: string }) => string[]
   /** The live engine status (the API key, and any other engine set up and signed in), for features that check readiness. */
   engineStatus?: () => import('@shared/engine').EngineStatus
 }

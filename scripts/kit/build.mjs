@@ -17,6 +17,7 @@
 //   companion/                   the companion art the runtime loads
 //   fflate/browser.js            ZIP and gzip (fflate, MIT), for packs that make or open archives
 //   pdfjs/                       pdf.js (Apache-2.0): reading and drawing PDFs, with its worker
+//   pdf-lib/                     pdf-lib (MIT): making and changing PDFs
 //   importmap.json               the import map Atelier adds to a kit app's pages
 //
 // Run by `npm run build` and `npm run smoke`; the output is generated, not committed.
@@ -107,6 +108,12 @@ cpSync(join(root, 'node_modules', 'fflate', 'LICENSE'), join(out, 'fflate', 'LIC
 mkdirSync(join(out, 'pdfjs'), { recursive: true })
 for (const file of ['pdf.min.mjs', 'pdf.worker.min.mjs']) cpSync(join(root, 'node_modules', 'pdfjs-dist', 'build', file), join(out, 'pdfjs', file))
 cpSync(join(root, 'node_modules', 'pdfjs-dist', 'LICENSE'), join(out, 'pdfjs', 'LICENSE'))
+// pdf-lib (MIT): making and changing PDFs (merge, split, rotate, reorder, stamp), one self-contained module.
+mkdirSync(join(out, 'pdf-lib'), { recursive: true })
+// Without its source-map comment: the map isn't shipped, so devtools would only ask for it and fail.
+const pdfLib = readFileSync(join(root, 'node_modules', 'pdf-lib', 'dist', 'pdf-lib.esm.min.js'), 'utf8')
+writeFileSync(join(out, 'pdf-lib', 'pdf-lib.esm.min.js'), pdfLib.replace(/\/\/# sourceMappingURL=\S*\s*$/, ''))
+cpSync(join(root, 'node_modules', 'pdf-lib', 'LICENSE.md'), join(out, 'pdf-lib', 'LICENSE.md'))
 
 const importMap = {
   imports: {
@@ -117,6 +124,7 @@ const importMap = {
     fflate: `${base}/fflate/browser.js`,
     'pdfjs-dist': `${base}/pdfjs/pdf.min.mjs`,
     'pdfjs-dist/worker': `${base}/pdfjs/pdf.worker.min.mjs`,
+    'pdf-lib': `${base}/pdf-lib/pdf-lib.esm.min.js`,
   },
 }
 writeFileSync(join(out, 'importmap.json'), `${JSON.stringify(importMap, null, 2)}\n`)
@@ -127,4 +135,4 @@ const featuredSrc = join(root, 'src', 'firstParty', 'featured')
 const featuredOut = join(root, 'out', 'featured')
 rmSync(featuredOut, { recursive: true, force: true })
 if (existsSync(featuredSrc)) cpSync(featuredSrc, featuredOut, { recursive: true })
-console.log(`Atelier kit ${MAJOR} built in ${relative(root, out)}: three ${JSON.parse(readFileSync(join(three, 'package.json'), 'utf8')).version}, ${seen.size} addon files, the companion art, atelier-kit (character, guide, props, world, ui.css), fflate and pdf.js.`)
+console.log(`Atelier kit ${MAJOR} built in ${relative(root, out)}: three ${JSON.parse(readFileSync(join(three, 'package.json'), 'utf8')).version}, ${seen.size} addon files, the companion art, atelier-kit (character, guide, props, world, ui.css), fflate, pdf.js and pdf-lib.`)

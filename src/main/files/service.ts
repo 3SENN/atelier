@@ -135,6 +135,7 @@ export function setupFiles(deps: FilesDeps): Files {
     listByChat: (chatId) => store.listByChat(chatId),
     sizes: () => store.sizes(),
     get: (id) => store.get(id),
+    pathOf: (id) => store.pathOf(id),
     forgetChat: (chatId) => store.forgetChat(chatId),
     saveArtifact: ({ chatId, companionId, title, format, content }) => built(store.saveArtifact({ chatId, companionId, name: artifactFileName(title, format), mediaType: MEDIA[format], content })),
     onArtifactBuilt: (fn) => {

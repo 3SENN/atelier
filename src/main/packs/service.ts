@@ -76,6 +76,7 @@ import type { MessageKey } from '@shared/i18n/en'
 const FEATURED_TEXT: Record<string, { name: MessageKey; description: MessageKey }> = {
   'image-tools': { name: 'packs.featured.imageTools.name', description: 'packs.featured.imageTools.description' },
   'data-tools': { name: 'packs.featured.dataTools.name', description: 'packs.featured.dataTools.description' },
+  'pdf-tools': { name: 'packs.featured.pdfTools.name', description: 'packs.featured.pdfTools.description' },
 }
 import { SecretsUnavailable } from './secrets'
 import { INDEX_SIGNINS, indexAuth, type EffectiveAuth } from './signIns'
@@ -964,7 +965,8 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
       return FEATURED_PACKS.flatMap((info) => {
         const found = store.featured().find((f) => f.id === info.id)
         const m = found?.manifest
-        if (!found || !m) return []
+        // Not offered when a pack someone installed has its id, or when the organisation's policy keeps it out.
+        if (!found || !m || found.taken || found.refused) return []
         const loaded = store.get(info.id)
         return [
           {

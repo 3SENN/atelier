@@ -210,6 +210,14 @@
   color: var(--text-secondary);
 }
 
+/* PK-19: Open with <app> under a finished file an app takes. */
+.dl-row__with {
+  align-self: flex-start;
+  margin-top: 2px;
+  font-size: var(--text-sm);
+  line-height: 16px;
+}
+
 .dl-row__status {
   color: var(--text-tertiary);
   font-size: var(--text-sm);

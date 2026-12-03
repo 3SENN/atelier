@@ -172,6 +172,12 @@ services only.
   call between the two sandboxes, checks both manifests, and validates the
   input and the result against the schemas. Neither side sees the other's
   code or storage.
+- **Files go by placeholder** (PK-22): a method marks a file field
+  `"x-atelier-file": true`; the caller passes `{ "$file": "<ref>" }` and the
+  method gets `{ name, type, size, url }`, read-only in its own origin. It
+  hands files back with `atelier.files.output(name, bytes, type)`, which the
+  caller gets as a file: a Library file with a card in the chat for a
+  companion, an opened file in its own origin for another pack.
 - Atelier's built-in capabilities share the namespace (`ai`, `cast`, `guide`,
   `files`, `notify`, `kit`; `rooms` and `pad` planned), so no pack can provide
   a service by those names. Each is a *capability seam* (a definition, a

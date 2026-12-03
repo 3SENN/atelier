@@ -110,7 +110,8 @@ For phones as controllers, a second screen, local multiplayer, a tool other devi
 - agent: true offers the service to the person's companions through use_app (shown on the review).
 - events: { emits: ["chapter-done"], on: ["other-pack/achievement", "atelier.theme"] } — atelier.events.emit('chapter-done', data); atelier.events.on('other-pack/achievement', (data) => …). Listening only, 50 events a second, 64 KB each.
 - requires: { packs: { "other-pack": ">=1.2.0" } } — waits until that pack (at that version or newer) is on.
-- Service names ${BRAND_NAME} keeps for itself (ai, cast, files, …) can't be provided.`,
+- Service names ${BRAND_NAME} keeps for itself (ai, cast, files, …) can't be provided.
+- Files (PK-22): mark a file field { "type": "object", "x-atelier-file": true } in a method's input. Callers pass { "$file": ref } and your method gets { name, type, size, url } (fetch the url). Answer with files: const out = await atelier.files.output(name, bytes, type), then return { file: out } — the companion's land in the Library, another pack's in its own origin. To call a service with a file of your own, pass an opened file's url or an output as { "$file": … }.`,
 
   files: `FILES (permissions.files: true)
 - const files = await atelier.files.open({ accept: ['.txt', '.md'], multiple: true })  // [{ name, size, data: Uint8Array }], 50 MB each

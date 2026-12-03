@@ -143,6 +143,7 @@ export interface FeaturedPackInfo {
 export const FEATURED_PACKS: readonly FeaturedPackInfo[] = [
   { id: 'image-tools', color: '#3f8f7a', category: 'tools' },
   { id: 'data-tools', color: '#4a6fd1', category: 'tools' },
+  { id: 'pdf-tools', color: '#c0583e', category: 'tools' },
 ]
 
 /** A featured pack as Browse shows it. */
@@ -812,6 +813,7 @@ export const PACK_API: readonly PackApiEntry[] = [
   { call: 'atelier.guide.say(text, { mood })', op: 'guide.say', needs: '–', status: 'planned' },
   { call: 'atelier.files.open({ accept, multiple }) → [{ name, size, data }]', op: 'files.open', needs: 'permissions.files', status: 'available' },
   { call: 'atelier.files.save(name, data)', op: 'files.save', needs: 'permissions.files', status: 'available' },
+  { call: 'atelier.files.output(name, bytes, type) → { $file } placeholder for a service or tool answer', op: 'files.output', needs: '– (the caller of the call being answered gets the file: a file in the chat for a companion, an opened file for another pack; PK-22)', status: 'available' },
   { call: 'atelier.files.onOpen(fn) → stop; fn([{ name, type, size, url }])', op: 'files.opened', needs: 'contributes.openWith on the app (files the person sends it; url is read-only, in the app’s own origin)', status: 'available' },
   { call: 'atelier.files.folder() then list(path) / read(path) / write(path, data)', op: 'files.folder', needs: 'permissions.files (one folder the person picks, until taken back)', status: 'available' },
   { call: 'atelier.files.list(path)', op: 'files.list', needs: 'permissions.files and a picked folder', status: 'available' },

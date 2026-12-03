@@ -148,6 +148,25 @@ async function opensWith(ctx: SmokeContext): Promise<void> {
 async function opensItsFile(ctx: SmokeContext, id: string): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), `atelier-smoke-${id}-`))
   const isData = id === 'data-tools'
+  if (id === 'pdf-tools') {
+    // A two-page PDF, made here; the app draws its pages as thumbnails (pdf.js, in the app's own origin).
+    const { PDFDocument } = await import('pdf-lib')
+    const doc = await PDFDocument.create()
+    doc.addPage([300, 400])
+    doc.addPage([300, 400])
+    const pdf = join(dir, 'two-pages.pdf')
+    writeFileSync(pdf, await doc.save())
+    const { statSync } = await import('node:fs')
+    assert(await openWithTargetId(`pack:${id}/pdfs`, [{ name: 'two-pages.pdf', type: 'application/pdf', size: statSync(pdf).size, path: pdf }], null), 'Open with did not reach PDF tools')
+    let tab: Tab | undefined
+    await waitFor(() => {
+      tab = ctx.tabs.all().find((t) => t.requestedUrl.startsWith(`atelier-pack://${id}/app/`))
+      return Boolean(tab)
+    }, 5000, 'PDF tools’ tab')
+    const wc = (tab as Tab).view.webContents
+    await waitFor(() => js<number>(wc, "document.querySelectorAll('#pages .tile__img:not([hidden])').length").then((n) => n >= 2).catch(() => false), 20_000, 'PDF tools to draw both pages')
+    return
+  }
   const path = join(dir, isData ? 'scores.csv' : 'gradient.png')
   if (isData) writeFileSync(path, ['name,points', 'Pipsqueak,7', 'Mo,3', ''].join('\n'))
   else {
@@ -175,6 +194,62 @@ async function opensItsFile(ctx: SmokeContext, id: string): Promise<void> {
   assert(worker === 'ok', 'a module worker does not load in a pack app’s origin')
 }
 
+/** A featured pack's service, as the companion calls it (PK-22): a file in through a ref, files and answers back. */
+async function servesTheCompanion(id: string): Promise<void> {
+  const { runtime } = need()
+  const delivered: Array<{ name: string; type: string; bytes: Uint8Array }> = []
+  const files: Record<string, { name: string; type: string; bytes: Uint8Array }> = {}
+  const handoff = {
+    resolve: async (ref: string) => {
+      const f = files[ref]
+      if (!f) throw new Error(`no fixture ${ref}`)
+      return { name: f.name, type: f.type, size: f.bytes.length, bytes: f.bytes }
+    },
+    deliver: async (file: { name: string; type: string; bytes: Uint8Array }) => {
+      delivered.push(file)
+      return { saved: file.name }
+    },
+  }
+  if (id === 'image-tools') {
+    const pixels = Buffer.alloc(200 * 100 * 4)
+    for (let i = 0; i < pixels.length; i += 4) pixels.set([200, (i / 4) % 255, 40, 255], i)
+    files.pic = { name: 'banner.png', type: 'image/png', bytes: new Uint8Array(nativeImage.createFromBitmap(pixels, { width: 200, height: 100 }).toPNG()) }
+    const info = (await runtime.callService('companion', 'image-tools', 'info', { files: [{ $file: 'pic' }] }, handoff)) as { results: Array<{ width?: number; height?: number }> }
+    assert(info.results[0]?.width === 200 && info.results[0].height === 100, `image-tools.info: ${JSON.stringify(info)}`)
+    const done = (await runtime.callService('companion', 'image-tools', 'convert', { files: [{ $file: 'pic' }], format: 'webp', percent: 50 }, handoff)) as { results: Array<{ width: number; height: number }> }
+    assert(done.results[0]?.width === 100 && done.results[0].height === 50, `image-tools.convert: ${JSON.stringify(done).slice(0, 300)}`)
+    assert(delivered.length === 1 && sniffImageType(delivered[0]?.bytes ?? new Uint8Array()) === 'image/webp', `image-tools.convert handed back ${delivered.map((d) => d.name).join(', ')}`)
+    return
+  }
+  if (id === 'data-tools') {
+    files.csv = { name: 'scores.csv', type: 'text/csv', bytes: new TextEncoder().encode(['name,points', 'Pip,7', 'Mo,3', 'Ada,12', ''].join('\n')) }
+    const described = (await runtime.callService('companion', 'data-tools', 'describe', { file: { $file: 'csv' } }, handoff)) as { rows: number; columns: Array<{ name: string; type: string; max?: unknown }> }
+    assert(described.rows === 3 && described.columns.some((c) => c.name === 'points' && c.type === 'number'), `data-tools.describe: ${JSON.stringify(described).slice(0, 300)}`)
+    const top = (await runtime.callService('companion', 'data-tools', 'query', { file: { $file: 'csv' }, sort: { column: 'points', desc: true }, limit: 1 }, handoff)) as { rows: Array<Record<string, unknown>> }
+    assert(JSON.stringify(top.rows[0] ?? {}).includes('Ada'), `data-tools.query: ${JSON.stringify(top).slice(0, 300)}`)
+    await runtime.callService('companion', 'data-tools', 'convert', { file: { $file: 'csv' }, to: 'json' }, handoff)
+    const json = JSON.parse(new TextDecoder().decode(delivered[0]?.bytes ?? new Uint8Array())) as Array<Record<string, unknown>>
+    assert(Array.isArray(json) && json.length === 3, `data-tools.convert handed back ${delivered[0]?.name}: ${JSON.stringify(json).slice(0, 200)}`)
+    return
+  }
+  if (id === 'pdf-tools') {
+    const { PDFDocument } = await import('pdf-lib')
+    const make = async (pages: number): Promise<Uint8Array> => {
+      const doc = await PDFDocument.create()
+      for (let i = 0; i < pages; i++) doc.addPage([200, 200])
+      return doc.save()
+    }
+    files.a = { name: 'a.pdf', type: 'application/pdf', bytes: await make(2) }
+    files.b = { name: 'b.pdf', type: 'application/pdf', bytes: await make(3) }
+    const merged = (await runtime.callService('companion', 'pdf-tools', 'merge', { files: [{ $file: 'a' }, { $file: 'b' }] }, handoff)) as { pages: number }
+    assert(merged.pages === 5 && delivered.length === 1, `pdf-tools.merge: ${JSON.stringify(merged)}`)
+    const out = await PDFDocument.load(delivered[0]?.bytes ?? new Uint8Array())
+    assert(out.getPageCount() === 5, `the merged PDF has ${out.getPageCount()} pages`)
+    const info = (await runtime.callService('companion', 'pdf-tools', 'info', { file: { $file: 'b' } }, handoff)) as { pages: number }
+    assert(info.pages === 3, `pdf-tools.info: ${JSON.stringify(info)}`)
+  }
+}
+
 async function featuredAdd(ctx: SmokeContext): Promise<void> {
   const { service, runtime, store } = need()
   const featured = service.featured()
@@ -187,13 +262,122 @@ async function featuredAdd(ctx: SmokeContext): Promise<void> {
       await waitFor(() => runtime.isRunning(f.id), 5000, `${f.id} to run`)
       assert(service.featured().find((x) => x.id === f.id)?.added === true, `${f.id} doesn’t read as added`)
       assert(store.file(f.id, 'app/index.html') === null && store.diskPath(f.id, 'app/index.html') !== null, `${f.id}’s app files are held in memory`)
-      assert(f.opens.length > 0 && openWithTargets([{ name: f.id === 'data-tools' ? 'a.csv' : 'a.png', type: f.id === 'data-tools' ? 'text/csv' : 'image/png' }]).some((t) => t.id.startsWith(`pack:${f.id}/`)), `${f.id} isn’t offered for its files`)
+      const sample = f.id === 'data-tools' ? { name: 'a.csv', type: 'text/csv' } : f.id === 'pdf-tools' ? { name: 'a.pdf', type: 'application/pdf' } : { name: 'a.png', type: 'image/png' }
+      assert(f.opens.length > 0 && openWithTargets([sample]).some((t) => t.id.startsWith(`pack:${f.id}/`)), `${f.id} isn’t offered for its files`)
       await opensItsFile(ctx, f.id)
+      await servesTheCompanion(f.id)
     } finally {
       for (const t of ctx.tabs.all()) if (t.requestedUrl.startsWith(`atelier-pack://${f.id}/`)) ctx.tabs.close(t.id)
       service.remove(f.id)
     }
     assert(service.featured().find((x) => x.id === f.id)?.added === false, `${f.id} didn’t go back to Featured`)
+  }
+}
+
+const SERVICE_ID = 'smoke-files'
+const CALLER_ID = 'smoke-caller'
+
+/** A service that takes a file and hands back a new one (PK-22), and a pack that uses it. */
+function fileServiceFixtures(): { provider: PackFiles; caller: PackFiles } {
+  const provider: PackManifest = {
+    format: 'atelier-pack',
+    manifestVersion: 2,
+    id: SERVICE_ID,
+    name: 'Smoke files',
+    version: '1.0.0',
+    description: 'Doubles a text file for the smoke test.',
+    contributes: {},
+    permissions: { ...NO_PACK_PERMISSIONS },
+    provides: [{ service: 'smoke-files', description: 'Doubles text files.', module: 'svc/files.js', agent: true, methods: { double: { description: 'Doubles a text file.', input: { type: 'object', properties: { file: { type: 'object', 'x-atelier-file': true } }, required: ['file'] } } } }],
+  }
+  const caller: PackManifest = {
+    format: 'atelier-pack',
+    manifestVersion: 2,
+    id: CALLER_ID,
+    name: 'Smoke caller',
+    version: '1.0.0',
+    description: 'Uses smoke-files with a file of its own.',
+    contributes: { tools: [{ name: 'relay', description: 'Doubles a file through smoke-files.', inputSchema: { type: 'object' }, module: 'tools/relay.js' }] },
+    permissions: { ...NO_PACK_PERMISSIONS },
+    uses: ['smoke-files'],
+  }
+  return {
+    provider: new Map([
+      [PACK_MANIFEST_FILE, Buffer.from(JSON.stringify(provider, null, 2))],
+      [
+        'svc/files.js',
+        Buffer.from(
+          [
+            'export async function double(input) {',
+            '  const text = await (await fetch(input.file.url)).text()',
+            "  const out = await atelier.files.output('doubled-' + input.file.name, new TextEncoder().encode(text + text), 'text/plain')",
+            '  return { file: out, from: input.file.name, size: input.file.size }',
+            '}',
+            '',
+          ].join('\n'),
+        ),
+      ],
+    ]),
+    caller: new Map([
+      [PACK_MANIFEST_FILE, Buffer.from(JSON.stringify(caller, null, 2))],
+      [
+        'tools/relay.js',
+        Buffer.from(
+          [
+            '// Makes a file of its own, sends it on, and reads what comes back in its own origin.',
+            'export async function run() {',
+            "  const mine = await atelier.files.output('mine.txt', new TextEncoder().encode('ab'), 'text/plain')",
+            "  const answer = await atelier.services.call('smoke-files', 'double', { file: mine })",
+            '  const back = await (await fetch(answer.file.url)).text()',
+            '  return { back, url: answer.file.url }',
+            '}',
+            '',
+          ].join('\n'),
+        ),
+      ],
+    ]),
+  }
+}
+
+async function filesThroughServices(): Promise<void> {
+  const { service, runtime } = need()
+  const install = (files: PackFiles): void => {
+    const review = service.reviewArchive(encodeArchive(files, null), { kind: 'file' })
+    assert(review.problems.length === 0, `a fixture has problems: ${review.problems.join('; ')}`)
+    service.confirmInstall(review.token)
+  }
+  const fixtures = fileServiceFixtures()
+  install(fixtures.provider)
+  install(fixtures.caller)
+  try {
+    await waitFor(() => runtime.isRunning(SERVICE_ID) && runtime.isRunning(CALLER_ID), 5000, 'both fixtures to run')
+    // As the companion: a ref in, a file out, through a handoff (the companion's saves to the Library).
+    const delivered: Array<{ name: string; text: string }> = []
+    const answer = (await runtime.callService(
+      'companion',
+      'smoke-files',
+      'double',
+      { file: { $file: 'note' } },
+      {
+        resolve: async (ref) => ({ name: `${ref}.txt`, type: 'text/plain', size: 3, bytes: new TextEncoder().encode('hi!') }),
+        deliver: async (file) => {
+          delivered.push({ name: file.name, text: new TextDecoder().decode(file.bytes) })
+          return { saved: file.name }
+        },
+      },
+    )) as { file: unknown; from: string; size: number }
+    assert(answer.from === 'note.txt' && answer.size === 3, `the service didn’t get the file: ${JSON.stringify(answer)}`)
+    assert(delivered.length === 1 && delivered[0]?.name === 'doubled-note.txt' && delivered[0].text === 'hi!hi!', `the output didn’t come back: ${JSON.stringify(delivered)}`)
+    assert(JSON.stringify(answer.file) === JSON.stringify({ saved: 'doubled-note.txt' }), `the placeholder wasn’t swapped: ${JSON.stringify(answer.file)}`)
+    // From another pack: its own output goes in, the answer's file comes back as an opened file in its origin.
+    const relayed = (await runtime.callTool(CALLER_ID, 'installed', 'relay', {}, { chatId: null, companionId: null, target: null })) as { ok: boolean; value?: { back: string; url: string }; error?: string }
+    assert(relayed.ok && relayed.value?.back === 'abab' && relayed.value.url.startsWith(`atelier-pack://${CALLER_ID}/__atelier/opened/`), `pack to pack: ${JSON.stringify(relayed)}`)
+    // A caller that can't take files gets null in their place, and can't send them.
+    const refused = await runtime.callService('companion', 'smoke-files', 'double', { file: { $file: 'note' } }).then(() => 'sent', (err: Error) => err.message)
+    assert(/can’t send files/.test(refused), `a caller without a handoff sent a file: ${refused}`)
+  } finally {
+    service.remove(CALLER_ID)
+    service.remove(SERVICE_ID)
   }
 }
 
@@ -203,7 +387,8 @@ export const pageToolsSmoke: SmokeGroup = {
     { name: 'Save image as converts in the sandboxed renderer to WebP, PNG and JPEG, without the picture’s metadata', run: () => convertsPictures() },
     { name: 'a full-page screenshot reaches past what the tab shows', run: (ctx) => capturesWholePage(ctx) },
     { name: 'Open with: a pack app is offered after the viewer, gets the file in its tab and more while open, with the browser’s look', run: (ctx) => opensWith(ctx) },
-    { name: 'featured packs add with one click, load from their folder, open their files (a picture converted in a worker, a CSV as a table) and go back to Featured when removed', run: (ctx) => featuredAdd(ctx) },
+    { name: 'featured packs add with one click, load from their folder, open their files (a picture converted in a worker, a CSV as a table, a PDF’s pages drawn), serve the companion (convert pictures, describe and convert a CSV, merge PDFs) and go back to Featured when removed', run: (ctx) => featuredAdd(ctx) },
+    { name: 'files through services: a service takes a file and hands one back, to the companion and to another pack, and a caller that can’t take files can’t send them', run: () => filesThroughServices() },
   ],
   shots: [],
 }

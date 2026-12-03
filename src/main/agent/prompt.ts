@@ -85,6 +85,7 @@ const GROUP_LINES: Record<string, string> = {
   activity: 'search_activity searches what the user browsed recently, from their opt-in activity memory.',
   connectors: 'Connector tools act in the services the user connected.',
   tabs: 'organize_tabs sees the user’s tabs and tab groups and arranges them: group, name, colour, fold, or group automatically. Its "tidy" also closes duplicate tabs, so use it only when the user asked to clean up.',
+  packs: `The user's installed apps can work on files for you: open_in_app shows a file in an app that takes it; use_app runs an app's service, where files go in as {"$file": "<ref>"} and come back to the Library with a card in the chat.`,
 }
 
 /** Usage lines for the frozen client tools, grouped; `groupOf` comes from the registry. */

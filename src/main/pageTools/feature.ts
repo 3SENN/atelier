@@ -44,6 +44,13 @@ function fileOf(ctx: AppContext, subject: OpenWithSubject): OpenWithFile {
     const type = !d.mime || d.mime === 'application/octet-stream' ? mediaTypeOf(d.filename) : d.mime
     return { name: d.filename, type, size: statSync(d.path).size, path: d.path }
   }
+  if (subject.kind === 'library') {
+    const ref = ctx.content.libraryFiles.get(subject.id)
+    if (!ref || ref.state !== 'ready') throw new Error(mainT('pageTools.openWith.gone'))
+    const path = ctx.content.libraryFiles.pathOf(ref.id)
+    if (!existsSync(path)) throw new Error(mainT('pageTools.openWith.gone'))
+    return { name: ref.name, type: ref.mediaType || mediaTypeOf(ref.name), size: statSync(path).size, path }
+  }
   const served = ctx.content.viewer.served(subject.token)
   if (!served) throw new Error(mainT('pageTools.openWith.gone'))
   if (served.path) {
@@ -184,11 +191,12 @@ export function createPageToolsFeature(): Feature {
     window(win): ServiceParts {
       return {
         openWith: {
-          targets: (subject) => (appCtx ? targetsFor(appCtx, subject) : []),
+          // A private window keeps nothing, while a pack's app keeps what it's sent: only the browser's own viewer there.
+          targets: (subject) => (appCtx ? targetsFor(appCtx, subject).filter((t) => win.kind !== 'private' || t.owner === null) : []),
           async open(subject, targetId) {
             if (!appCtx) throw new Error(mainT('pageTools.openWith.failed'))
             const target = openWithTarget(targetId)
-            if (!target) throw new Error(mainT('pageTools.openWith.failed'))
+            if (!target || (win.kind === 'private' && target.owner !== null)) throw new Error(mainT('pageTools.openWith.failed'))
             const file = fileOf(appCtx, subject)
             try {
               await target.open([file], win)

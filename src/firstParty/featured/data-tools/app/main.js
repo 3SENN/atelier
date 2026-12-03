@@ -17,7 +17,7 @@ import { renderColumns, markColumn } from './columns.js'
 import { createConverter } from './convert.js'
 import { createGrid } from './grid.js'
 import { formatBytes, formatNumber, formatValue, locale, t, translatePage } from './i18n.js'
-import { MAX_BYTES, applyMask, columnWidths, directedOrder, filterMask } from './logic.js'
+import { MAX_BYTES, applyMask, columnWidths, directedOrder, filterMask, rememberRead } from './logic.js'
 import { createTree } from './tree.js'
 import { el, errorText, placeIcons, segmented } from './ui.js'
 import { createWork } from './work.js'
@@ -234,16 +234,20 @@ function renderDocList() {
 
 const fromBytes = (data) => async () => (data.byteOffset === 0 && data.byteLength === data.buffer.byteLength ? data.buffer.slice(0) : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength))
 
-/** A file Atelier opened the app with: read from its same-origin, read-only address. */
+/**
+ * A file Atelier opened the app with: read once from its same-origin,
+ * read-only address and kept, since that address stops working after a while
+ * and the list of open files can open it again later.
+ */
 const fromOpened = (file) => ({
   name: String(file.name ?? ''),
   type: String(file.type ?? ''),
   size: Number(file.size) || 0,
-  read: async () => {
+  read: rememberRead(async () => {
     const res = await fetch(file.url)
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`.trim())
     return res.arrayBuffer()
-  },
+  }),
 })
 
 const fromFile = (file) => ({ name: file.name, type: file.type, size: file.size, read: () => file.arrayBuffer() })

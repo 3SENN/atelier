@@ -436,6 +436,11 @@ if (info) {
        * Files the person sends this app (Open with): fn([{ name, type, size, url }]),
        * at once with what it was opened with, then each time more arrive. Returns the stop.
        */
+      /**
+       * A file for the answer a service method or tool is giving (PK-22): returns a
+       * placeholder to put in that answer, which the caller gets as a real file.
+       */
+      output: (name: string, data: string | Uint8Array, type = '') => call('files.output', name, data, type),
       onOpen: (fn: (files: PackOpenedFile[]) => void) => {
         if (typeof fn !== 'function') throw new Error('atelier.files.onOpen takes a function.')
         const first = openHandlers.size === 0

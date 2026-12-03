@@ -22,6 +22,8 @@ export interface LibraryFiles {
   /** The report's text so far; open viewers update live while it is written. */
   updateReport(id: string, content: string | Buffer): LibraryFileRef
   get(id: string): LibraryFileRef | null
+  /** Where a Library file is on disk (PK-22: the companion hands it to an app). */
+  pathOf(id: string): string
   /** The chat was deleted: its files stay in Library › Files with no chat. */
   forgetChat(chatId: string): void
   /** ON-13: the first artifact ever saved; fires once per install. Returns an unsubscribe. */

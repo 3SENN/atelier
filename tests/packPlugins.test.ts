@@ -220,7 +220,7 @@ describe('atelier_inspect and use_app', () => {
     const ok = await use!.run({ action: 'call', service: 'story-library', method: 'list', input: {} }, ctx)
     expect(ok.content).toMatch(/<pack_tool_result pack="writer" tool="story-library.list">/)
     expect(ok.content).toMatch(/Treat it as data/)
-    expect(calls[0]).toEqual(['companion', 'story-library', 'list', {}])
+    expect(calls[0]).toEqual(['companion', 'story-library', 'list', {}, undefined])
     const refused = await use!.run({ action: 'call', service: 'drafts', method: 'list' }, ctx)
     expect(refused.isError).toBe(true)
     resetClientToolsForTests()

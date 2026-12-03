@@ -46,6 +46,20 @@ const cap = (text: string): string => (text.length <= CLIENT_TOOL_RESULT_MAX ? t
 const json = (value: unknown): string => cap(JSON.stringify(value, null, 1))
 const error = (message: string): { content: string; isError: true } => ({ content: message, isError: true })
 
+/** The deps the tools were registered with, for sharedFolderFile. */
+let registered: WorkspaceToolDeps | null = null
+
+/**
+ * A file in a folder shared with this chat (or the companion's own), as a path
+ * (PK-22: the companion hands it to an app). The same rule as read_file: only
+ * folders this chat may read; throws in words the model can act on.
+ */
+export function sharedFolderFile(ctx: Pick<ClientToolContext, 'chatId' | 'companionId'>, folder: string, path: string): string {
+  if (!registered) throw new Error('No folders are shared with this chat. Ask the user to give access to a folder.')
+  const root = pickRoot(rootsFor(registered, ctx), folder)
+  return root.kind === 'companion' ? registered.companionFiles.resolve(ctx.companionId, path) : registered.folders.resolve(root.id, path)
+}
+
 function rootsFor(deps: WorkspaceToolDeps, ctx: Pick<ClientToolContext, 'chatId' | 'companionId'>): Root[] {
   const roots: Root[] = deps.folders.accessible(ctx.chatId, ctx.companionId).map((f) => ({ id: f.id, name: f.name, mode: f.mode, kind: 'folder' }))
   if (deps.companionFiles.files(ctx.companionId).length > 0) roots.push({ id: COMPANION_ROOT, name: `${deps.companionName(ctx.companionId)}’s files`, mode: 'read', kind: 'companion' })
@@ -254,4 +268,5 @@ export function workspaceTools(deps: WorkspaceToolDeps): ClientTool<any>[] {
 /** Registers the five tools once (the feature module calls it at start-up). */
 export function registerWorkspaceClientTools(deps: WorkspaceToolDeps): void {
   for (const tool of workspaceTools(deps)) registerClientTool(tool)
+  registered = deps
 }

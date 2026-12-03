@@ -126,6 +126,8 @@ export interface BridgeDeps {
     files(sender: WebContents, ctx: PackContext, op: FilesOp, args: unknown[]): Promise<unknown>
     /** atelier.files.onOpen: the files waiting for the sender's app (PK-19); the page listens from now on. */
     opened(sender: WebContents, ctx: PackContext): unknown
+    /** atelier.files.output: a file for the answer the pack is giving (PK-22); the placeholder to return in it. */
+    output(ctx: PackContext, name: string, data: string | Uint8Array, type: string): unknown
     /** atelier.worlds (the world viewer) and atelier.world.context (an app opened from a world's place). */
     worlds?(sender: WebContents, ctx: PackContext, op: WorldsOp, args: unknown[]): Promise<unknown>
     /** atelier.server (docs/packs.md › A web server of its own): the app page's own web server, run by Atelier. */
@@ -221,6 +223,7 @@ const ARGS = {
   'files.write': z.tuple([relPath, fileData]),
   'files.own': z.tuple([z.object({ accept, multiple: z.boolean().optional(), folder: z.boolean().optional(), note: z.string().max(300).optional() }).strict()]),
   'files.opened': z.tuple([]),
+  'files.output': z.tuple([z.string().trim().min(1).max(200), fileData, z.string().max(100).regex(/^$|^[\w.+-]+\/[\w.+-]+$/)]),
   'ai.ask': z.tuple([z.string().trim().min(1).max(50_000), aiOptions]),
   'ai.json': z.tuple([z.string().trim().min(1).max(50_000), aiOptions.extend({ schema: z.record(z.string(), z.unknown()) })]),
   'ai.stream': z.tuple([z.string().trim().min(1).max(50_000), aiOptions, aiId]),
@@ -569,6 +572,10 @@ export function createBridge(deps: BridgeDeps): Bridge {
       case 'files.opened':
         if (ctx.mode === 'test') return []
         return deps.plugin.opened(sender, ctx)
+      // PK-22: a file for a service's or tool's answer. Nothing leaves the pack by it on its own: only the caller of
+      // the call it answers gets the file, so it needs no permission.
+      case 'files.output':
+        return deps.plugin.output(ctx, args[0] as string, args[1] as string | Uint8Array, args[2] as string)
       case 'assets.active':
         return deps.plugin.assets(sender, ctx, args[0] as string)
       case 'permissions.request':

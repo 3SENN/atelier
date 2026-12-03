@@ -3,95 +3,86 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
-import { CompanionFiles, cleanFileName, isReadableFile, uniqueFileName } from '../src/main/companionFiles'
-import { linkFolder } from './helpers/links'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const tmp = (): string => mkdtempSync(join(tmpdir(), 'atelier-files-'))
+vi.mock('electron', () => ({
+  app: { getPath: () => tmpdir(), isPackaged: false, on: () => undefined },
+  safeStorage: { isEncryptionAvailable: () => false },
+  session: { fromPartition: () => ({}) },
+  shell: {},
+  dialog: {},
+  BrowserWindow: { getFocusedWindow: () => null },
+}))
 
-describe('companion files', () => {
-  it('adds, lists and removes files in the companion’s own folder', async () => {
-    const dir = tmp()
-    const files = new CompanionFiles(dir)
-    const changed = vi.fn()
-    files.on('changed', changed)
-    expect(files.list('companion-1')).toEqual([])
-    const entry = files.add('companion-1', '', 'plan.md', Buffer.from('# Plan'))
-    expect(entry).toMatchObject({ path: 'plan.md', name: 'plan.md', kind: 'file', size: 6, readable: true })
-    expect(readFileSync(join(dir, 'companion-files', 'companion-1', 'plan.md'), 'utf8')).toBe('# Plan')
-    // A clash gets a number instead of overwriting.
-    expect(files.add('companion-1', '', 'plan.md', Buffer.from('two')).name).toBe('plan 2.md')
-    expect(files.add('companion-1', 'trips', 'map.bin', Buffer.from([1, 2, 3]))).toMatchObject({ path: 'trips/map.bin', readable: false })
-    expect(files.list('companion-1').map((e) => `${e.kind}:${e.name}`)).toEqual(['folder:trips', 'file:plan 2.md', 'file:plan.md'])
-    expect(files.list('companion-1', 'trips').map((e) => e.path)).toEqual(['trips/map.bin'])
-    await files.remove('companion-1', 'plan.md')
-    expect(files.list('companion-1').map((e) => e.name)).toEqual(['trips', 'plan 2.md'])
-    // The event also names the path that changed.
-    expect(changed).toHaveBeenCalledWith('companion-1', 'plan.md')
-    // Other companions don't see these files.
-    expect(files.list('companion-2')).toEqual([])
+import { companionFile, companionHandoff } from '../src/main/packs/companionFiles'
+import type { AppContext } from '../src/main/features/types'
+
+// The companion's file refs (PK-22): only files it can already reach, named the
+// way its tools name them, and what an app hands back saved to the Library.
+
+const dirs: string[] = []
+const tmp = (): string => {
+  const d = mkdtempSync(join(tmpdir(), 'atelier-companion-files-'))
+  dirs.push(d)
+  return d
+}
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
+})
+
+function appWith(dir: string): { app: AppContext; added: Array<{ name: string; mediaType: string; bytes: Buffer }> } {
+  writeFileSync(join(dir, 'report.pdf'), '%PDF-1.7 x')
+  writeFileSync(join(dir, 'photo.jpg'), 'jpeg')
+  const added: Array<{ name: string; mediaType: string; bytes: Buffer }> = []
+  const library = {
+    get: (id: string) => (id === 'lib1' ? { id: 'lib1', name: 'report.pdf', mediaType: 'application/pdf', size: 10, state: 'ready' } : null),
+    listByChat: () => [{ id: 'lib1', name: 'report.pdf', mediaType: 'application/pdf', size: 10, state: 'ready' }],
+    pathOf: () => join(dir, 'report.pdf'),
+    addGenerated: (input: { name: string; mediaType: string; bytes: Buffer }) => {
+      added.push(input)
+      return { id: 'lib2', name: input.name, mediaType: input.mediaType, size: input.bytes.length, state: 'ready' }
+    },
+  }
+  const chatFiles = {
+    list: () => [{ path: 'attachments/a1', name: 'photo.jpg', folder: 'attachments', kind: 'file', size: 4, chars: null, mediaType: 'image/jpeg', previewable: 'image' }],
+    physicalPath: () => join(dir, 'photo.jpg'),
+  }
+  const app = { content: { libraryFiles: library, chatFiles, attachments: { file: () => null } }, windows: { focused: () => null, all: () => [] } } as unknown as AppContext
+  return { app, added }
+}
+
+const ctx = { chatId: 'c1', companionId: 'pip', emit: vi.fn() }
+
+describe('the companion’s file refs (PK-22)', () => {
+  it('finds Library files by id or name, and attachments by name', () => {
+    const { app } = appWith(tmp())
+    expect(companionFile(app, ctx, 'library:lib1')).toMatchObject({ name: 'report.pdf', type: 'application/pdf', size: 10 })
+    expect(companionFile(app, ctx, 'library:Report.PDF')).toMatchObject({ name: 'report.pdf' })
+    expect(companionFile(app, ctx, 'attachment:photo.jpg')).toMatchObject({ name: 'photo.jpg', type: 'image/jpeg', size: 4 })
   })
 
-  it('keeps every path inside the folder', () => {
-    const dir = tmp()
-    const files = new CompanionFiles(dir)
-    files.add('c1', '', 'a.txt', Buffer.from('a'))
-    expect(() => files.list('c1', '../c2')).toThrow('Invalid file path.')
-    expect(() => files.resolve('c1', '/etc/passwd')).toThrow('Invalid file path.')
-    expect(() => files.resolve('c1', 'a\0b')).toThrow('Invalid file path.')
-    expect(() => files.folderFor('../x')).toThrow('Unknown companion.')
-    // A symlink that points out of the folder is refused.
-    const outside = join(dir, 'outside')
-    mkdirSync(outside)
-    linkFolder(outside, join(dir, 'companion-files', 'c1', 'link'))
-    expect(() => files.add('c1', 'link', 'x.txt', Buffer.from('x'))).toThrow('Invalid file path.')
-    expect(existsSync(join(outside, 'x.txt'))).toBe(false)
+  it('refuses anything else in words the model can act on', () => {
+    const { app } = appWith(tmp())
+    expect(() => companionFile(app, ctx, 'library:missing')).toThrow(/no Library file/)
+    expect(() => companionFile(app, ctx, 'attachment:other.png')).toThrow(/attached to this chat/)
+    expect(() => companionFile(app, ctx, 'download:nothing')).toThrow(/no download/)
+    expect(() => companionFile(app, ctx, 'folder:Docs/a.txt')).toThrow(/No folders are shared/)
+    expect(() => companionFile(app, ctx, 'folder:nopath')).toThrow(/folder:<folder id or name>\/<path/)
+    expect(() => companionFile(app, ctx, '/etc/passwd')).toThrow(/isn’t a file ref/)
+    expect(() => companionFile(app, ctx, 'file:///etc/passwd')).toThrow(/isn’t a file ref/)
   })
 
-  it('refuses large files and the folder itself', async () => {
-    const files = new CompanionFiles(tmp())
-    expect(() => files.add('c1', '', 'big.bin', Buffer.alloc(25 * 1024 * 1024 + 1))).toThrow('25 MB')
-    await expect(files.remove('c1', '')).rejects.toThrow('Choose a file')
-    await expect(files.remove('c1', 'missing.txt')).rejects.toThrow('no longer exists')
-  })
-
-  it('copies on duplicate and goes to the Trash on delete', async () => {
-    const dir = tmp()
-    const trash = vi.fn(async () => undefined)
-    const files = new CompanionFiles(dir, { trash })
-    files.add('c1', 'docs', 'a.txt', Buffer.from('a'))
-    files.copyOwner('c1', 'c2')
-    expect(files.list('c2', 'docs').map((e) => e.name)).toEqual(['a.txt'])
-    await files.removeOwner('c1')
-    expect(trash).toHaveBeenCalledWith(join(dir, 'companion-files', 'c1'))
-    // Without a folder there is nothing to do.
-    await files.removeOwner('nobody')
-    expect(trash).toHaveBeenCalledTimes(1)
-  })
-
-  it('deletes when the Trash fails', async () => {
-    const dir = tmp()
-    const files = new CompanionFiles(dir, { trash: async () => Promise.reject(new Error('no trash')) })
-    files.add('c1', '', 'a.txt', Buffer.from('a'))
-    await files.remove('c1', 'a.txt')
-    expect(files.list('c1')).toEqual([])
-  })
-
-  it('cleans names and skips hidden files', () => {
-    expect(cleanFileName('../../x/y.txt')).toBe('x y.txt')
-    expect(cleanFileName('.hidden')).toBe('hidden')
-    expect(() => cleanFileName('...')).toThrow()
-    expect(cleanFileName(`${'n'.repeat(200)}.pdf`)).toHaveLength(120)
-    expect(uniqueFileName('a.txt', new Set(['A.txt', 'a 2.txt']))).toBe('a 3.txt')
-    expect(isReadableFile('Report.PDF')).toBe(true)
-    expect(isReadableFile('song.mp3')).toBe(false)
-    const dir = tmp()
-    const files = new CompanionFiles(dir)
-    files.add('c1', '', 'seen.txt', Buffer.from('x'))
-    writeFileSync(join(dir, 'companion-files', 'c1', '.DS_Store'), 'x')
-    expect(files.list('c1').map((e) => e.name)).toEqual(['seen.txt'])
+  it('saves what an app hands back to the Library, with a card in the chat, as a ref to pass on', async () => {
+    const { app, added } = appWith(tmp())
+    const emit = vi.fn()
+    const handoff = companionHandoff(app, { chatId: 'c1', companionId: 'pip', emit })
+    const out = (await handoff.deliver({ name: 'merged.pdf', type: 'application/pdf', bytes: new Uint8Array([1, 2]) })) as { ref: string; file: string }
+    expect(added[0]).toMatchObject({ name: 'merged.pdf', mediaType: 'application/pdf' })
+    expect(out).toMatchObject({ file: 'merged.pdf', ref: 'library:lib2' })
+    expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'file-produced', file: expect.objectContaining({ id: 'lib2' }) }))
+    expect(await handoff.resolve('library:lib1')).toMatchObject({ name: 'report.pdf' })
   })
 })
