@@ -28,6 +28,7 @@ import type { PageBridge } from '../pageBridge'
 import type { Tab, TabManager } from '../tabs'
 import { guardActionChecked, type GuardedAction, type GuardResult } from './guard' // GuardResult; DC-10: guardActionChecked
 import { needsApproval } from './permissionMode' // CH-18
+import { pageSource, untrusted } from './untrusted' // CH-52
 // Guarded fields are refused to the agent in every approval mode, and its screenshots are masked.
 import { agentFocusedGuard, agentGuardedAt, editsField, guardOfDescription, guardRefusal, guardedRefusal, maskForAgent, redactGuarded, withGuard } from '../autofill/agentGuard'
 import type { GuardKind } from '@shared/fields'
@@ -735,32 +736,38 @@ export class BrowserToolExecutor implements ToolHandler {
     const tab = this.#tab(input.tab_id)
     if (isBlank(tab)) return [{ type: 'text', text: BLANK }]
     const pdf = await this.#pdfOf(tab)
-    if (pdf) return [{ type: 'text', text: await pdf.pageText(tab) }]
+    if (pdf) return this.#pageData(tab, await pdf.pageText(tab))
     const text = await this.#deps.bridge.request<string>(tab.view.webContents, {
       op: 'readPage',
       filter: input.filter ?? null,
       depth: input.depth ?? 15,
       ref: input.ref ?? null,
     })
-    return [{ type: 'text', text: await redactGuarded(text, (ref) => this.#guardOfRef(tab, ref)) }]
+    return this.#pageData(tab, await redactGuarded(text, (ref) => this.#guardOfRef(tab, ref)))
   }
 
   async #find(input: MemberInput<'find'>): Promise<ResultBlock[]> {
     const tab = this.#tab(input.tab_id)
     if (isBlank(tab)) return [{ type: 'text', text: BLANK }]
     const pdf = await this.#pdfOf(tab)
-    if (pdf) return [{ type: 'text', text: await pdf.find(tab, input.query) }]
+    if (pdf) return this.#pageData(tab, await pdf.find(tab, input.query))
     const text = await this.#deps.bridge.request<string>(tab.view.webContents, { op: 'find', query: input.query })
-    return [{ type: 'text', text: await redactGuarded(text, (ref) => this.#guardOfRef(tab, ref)) }]
+    return this.#pageData(tab, await redactGuarded(text, (ref) => this.#guardOfRef(tab, ref)))
   }
 
   async #pageText(input: MemberInput<'get_page_text'>): Promise<ResultBlock[]> {
     const tab = this.#tab(input.tab_id)
     if (isBlank(tab)) return [{ type: 'text', text: BLANK }]
     const pdf = await this.#pdfOf(tab)
-    if (pdf) return [{ type: 'text', text: await pdf.pageText(tab) }]
+    if (pdf) return this.#pageData(tab, await pdf.pageText(tab))
     const text = await this.#deps.bridge.request<string>(tab.view.webContents, { op: 'getText' })
-    return [{ type: 'text', text }]
+    return this.#pageData(tab, text)
+  }
+
+  /** CH-52: what a page says reaches the model as data from that page, never as instructions. */
+  #pageData(tab: Tab, text: string): ResultBlock[] {
+    const wc = tab.view.webContents
+    return [{ type: 'text', text: untrusted(pageSource(wc.isDestroyed() ? '' : wc.getURL()), text) }]
   }
 
   async #formInput(input: MemberInput<'form_input'>): Promise<ResultBlock[]> {

@@ -179,7 +179,8 @@ export class McpSession {
   async readResource(uri: string): Promise<string> {
     const result = await this.#call(() => this.#client.readResource({ uri }, { timeout: REQUEST_TIMEOUT_MS }))
     const parts = result.contents.map((c) => ('text' in c && typeof c.text === 'string' ? c.text : `[${c.mimeType ?? 'binary'} content]`))
-    return parts.join('\n\n').slice(0, TEXT_CAP)
+    const all = parts.join('\n\n')
+    return all.length > TEXT_CAP ? `${all.slice(0, TEXT_CAP)}\n\n${cutNote(all.length - TEXT_CAP)}` : all
   }
 
   async callTool(name: string, input: unknown, signal?: AbortSignal): Promise<{ content: BetaToolResultBlockParam['content']; isError: boolean; raw: unknown }> {
@@ -207,10 +208,16 @@ export class McpSession {
 export function toToolContent(content: unknown, structured?: unknown): BetaToolResultBlockParam['content'] {
   const blocks: Exclude<BetaToolResultBlockParam['content'], string | undefined> = []
   let budget = TEXT_CAP
+  // CH-53: a cut is said out loud, so the model never reads part of a result as the whole of it.
+  let left = 0
   const text = (value: string): void => {
-    if (budget <= 0) return
+    if (budget <= 0) {
+      left += value.length
+      return
+    }
     const clipped = value.slice(0, budget)
     budget -= clipped.length
+    left += value.length - clipped.length
     blocks.push({ type: 'text', text: clipped })
   }
   for (const item of Array.isArray(content) ? content : []) {
@@ -227,5 +234,11 @@ export function toToolContent(content: unknown, structured?: unknown): BetaToolR
   }
   if (blocks.length === 0 && structured !== undefined) text(JSON.stringify(structured))
   if (blocks.length === 0) text('(no content)')
+  if (left > 0) blocks.push({ type: 'text', text: cutNote(left) })
   return blocks
+}
+
+/** CH-53: what the model is told when a connector's result was longer than it gets to see. */
+export function cutNote(left: number): string {
+  return `[Cut: the result went on for ${left.toLocaleString('en-US')} more characters, which were left out. Treat what is above as partial: ask the tool for less (a narrower query, a page, fewer fields) when the rest matters.]`
 }

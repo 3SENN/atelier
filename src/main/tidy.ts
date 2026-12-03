@@ -19,7 +19,7 @@ import { isTidyDue, nextTidyAt, type TidyPass, type TidySchedule, type TidySetti
 import type { ChatSummary } from '@shared/chats'
 import type { AgentEvent } from '@shared/ipc'
 import type { MemoryFile, Owner } from '@shared/services'
-import type { AgentHostApi } from './agent/hostApi'
+import { BudgetReachedError, type AgentHostApi } from './agent/hostApi'
 import { decider } from './decisions/service'
 import { log } from './log'
 import { chatTranscript, eligibleChats, nothingToRemember, type Transcript } from './memoryJobs'
@@ -273,6 +273,8 @@ export class TidyMemory {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       if (isRateLimit(message)) return { ...base, status: 'skipped', reason: mainT('chat.mainTidy.yourProviderSRate'), notesChanged: 0 }
+      // ST-62: past the monthly budget the nightly pass waits, like a provider limit.
+      if (err instanceof BudgetReachedError) return { ...base, status: 'skipped', reason: message, notesChanged: 0 }
       return { ...base, status: 'error', reason: message, notesChanged: changed.size }
     } finally {
       this.#deps.memory.off('changed', listener)

@@ -22,7 +22,8 @@ import type { AgentRequestResponse, DelegationStatus, SystemPromptView } from '@
 import type { ChatStatus } from '@shared/chats'
 import type { UsageKind } from '@shared/usage'
 import type { ChildOutcome, ChildRun, DelegationHost } from './delegation'
-import type { AgentHostApi, BackgroundRunInput, CompleteInput, StartChatOptions } from './hostApi'
+import { BudgetReachedError, type AgentHostApi, type BackgroundRunInput, type CompleteInput, type StartChatOptions } from './hostApi'
+import { budgetReached } from '@shared/pricing'
 import { answers, requestIdOf, unresolved } from './requests'
 import { toolNames, type AgentToolsRuntime, type DraftSetup } from './sessionAgentTools'
 import { buildTools } from './session'
@@ -89,8 +90,22 @@ export class AgentHost implements AgentHostApi {
     this.#open = extras.open ?? null
   }
 
+  /**
+   * ST-62: this month's spend on your own key has reached the budget you set.
+   * Spend is counted on the API key only, so another engine is never stopped
+   * by it. Background work checks this before each model call it starts;
+   * chats you start, and a routine's Run now, go on.
+   */
+  budgetReached(): boolean {
+    const settings = this.#deps.settings.get()
+    if ((settings.engine ?? 'api-key') !== 'api-key') return false
+    const usd = this.#deps.spend?.view?.().usd
+    return usd !== undefined && budgetReached({ usd, budgetUsd: settings.monthlyBudgetUsd ?? null })
+  }
+
   /** A background chat without browser control (routines, tidy, imports); resolves when its run ends. */
   async runBackground(input: BackgroundRunInput): Promise<{ ok: boolean; chatId: string | null; status: ChatStatus }> {
+    if (!input.userStarted && this.budgetReached()) throw new BudgetReachedError()
     if (input.appendTo) {
       // A routine's `append` destination: the run goes into that chat, which must be saved and yours to write.
       if (this.#sessions.get(input.appendTo)?.agentTools.isPrivate) throw new Error('A routine can’t add to a private chat.')
@@ -113,6 +128,7 @@ export class AgentHost implements AgentHostApi {
 
   /** One model call outside any chat, on the person's own engine, recorded under `kind`. */
   async complete(input: CompleteInput): Promise<string> {
+    if (input.background && this.budgetReached()) throw new BudgetReachedError()
     if (!this.#quick) throw new Error(`${BRAND_NAME} can’t reach a model right now. Check Settings › Model and key.`)
     const who = (input.companionId ? this.#deps.companions.find(input.companionId) : undefined) ?? this.#deps.companions.active()
     return this.#quick.text({

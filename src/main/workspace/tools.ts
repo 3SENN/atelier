@@ -75,6 +75,7 @@ export function workspaceTools(deps: WorkspaceToolDeps): ClientTool<any>[] {
 
   const searchEverything: ClientTool<{ query: string; sources?: SearchSource[]; limit?: number }> = {
     name: 'search_everything',
+    untrusted: 'your chats, files, pages and notes',
     group: 'workspace',
     description:
       `Search everything the user keeps in ${BRAND_NAME}: past chats, memory notes, browsing history, bookmarks and files in shared folders. Returns the best matches with a short snippet, newest and most relevant first. Use it to find something the user did, read or saved before.`,
@@ -136,6 +137,7 @@ export function workspaceTools(deps: WorkspaceToolDeps): ClientTool<any>[] {
 
   const readFile: ClientTool<{ folder: string; path: string; offset?: number }> = {
     name: 'read_file',
+    untrusted: 'a file in your shared folders',
     group: 'files',
     description: 'Read a text file in a shared folder (Markdown, code, CSV, JSON and other text, up to 2 MB). Long files come in parts: pass offset to read on.',
     inputSchema: {
@@ -176,6 +178,7 @@ export function workspaceTools(deps: WorkspaceToolDeps): ClientTool<any>[] {
 
   const searchFiles: ClientTool<{ query: string; folder?: string }> = {
     name: 'search_files',
+    untrusted: 'the files in your shared folders',
     group: 'files',
     description: 'Search the text and names of files in the shared folders (or one of them). Returns matching files with a snippet.',
     inputSchema: {

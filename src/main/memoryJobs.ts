@@ -319,6 +319,8 @@ export class MemoryJobs {
           companionId,
           prompt: prompts[i] as string,
           kind: 'tidy',
+          // ST-62: you started the job, with its estimate in front of you, so the budget doesn't stop it.
+          userStarted: true,
           title: kind === 'build' ? 'Building memory from past chats' : 'Reorganizing memory',
           appendTo: current?.chatId ?? undefined,
           capabilities: { memory: true, webTools: false, connectors: false },

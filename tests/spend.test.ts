@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { formatUsd, gaugeFraction, MODEL_RATES, spendMonth, turnCostUsd } from '../src/shared/pricing'
+import { budgetReached, formatUsd, gaugeFraction, MODEL_RATES, spendMonth, turnCostUsd } from '../src/shared/pricing'
 import { MODELS } from '../src/main/settings'
 import { SpendStore } from '../src/main/spend'
 
@@ -34,6 +34,12 @@ describe('turn cost (DS-18)', () => {
     expect(gaugeFraction({ usd: 5, budgetUsd: null })).toBe(1)
     expect(formatUsd(0.004)).toBe('< $0.01')
     expect(formatUsd(12.3)).toBe('$12.30')
+  })
+
+  it('says the budget is reached only with a budget, at or past it (ST-62)', () => {
+    expect(budgetReached({ usd: 19.99, budgetUsd: 20 })).toBe(false)
+    expect(budgetReached({ usd: 20, budgetUsd: 20 })).toBe(true)
+    expect(budgetReached({ usd: 500, budgetUsd: null })).toBe(false)
   })
 })
 

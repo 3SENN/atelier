@@ -473,6 +473,8 @@ export const settings = {
   'settings.notify.routine.ready': '{name} is ready',
   'settings.notify.routine.failed': '{name} didn’t finish',
   'settings.notify.routine.body': 'Click to open the result.',
+  'settings.notify.budget.title': 'This month’s budget is reached',
+  'settings.notify.budget.body': '{name} and other scheduled work will wait until next month. Chats you start still work. Click to change the budget.',
   'settings.tip.firstDone': 'Finished chats stay in your sidebar until you archive them. All chats keeps every one.',
   'settings.tip.firstNotification': '{brand} sends notifications when a chat needs you. Choose which in Settings › Notifications.',
   // Settings › Model and key › Abilities, true on both engines.
@@ -684,7 +686,7 @@ export const settings = {
   'settings.you.choose': 'Choose…',
   'settings.you.enterAnAmountFrom': 'Enter an amount from $1 to $100,000, or leave it empty.',
   'settings.you.howAtelierRefersTo': 'How {brand} refers to you on this computer. There is no account and nothing here is uploaded.',
-  'settings.you.inUsDollarsLeave': 'In US dollars. Leave it empty for no budget.',
+  'settings.you.inUsDollarsLeave': 'In US dollars, for your own API key. Once it’s reached, scheduled routines and other background work wait until next month; chats you start still work. Leave it empty for no budget.',
   'settings.you.monthlyBudget': 'Monthly budget',
   'settings.you.name': 'Name',
   'settings.you.details': 'Your details',

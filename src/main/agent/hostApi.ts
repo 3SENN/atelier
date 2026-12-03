@@ -14,6 +14,14 @@ import type { UsageKind } from '@shared/usage'
 
 export type { UsageKind } from '@shared/usage'
 
+/** ST-62: background work was refused because this month's budget is reached; its message says so in plain words. */
+export class BudgetReachedError extends Error {
+  constructor() {
+    super('This month’s budget is reached, so background work is paused until next month. Raise or clear the budget in Settings › You to go on.')
+    this.name = 'BudgetReachedError'
+  }
+}
+
 export interface BackgroundRunInput {
   companionId: string
   prompt: string
@@ -25,6 +33,8 @@ export interface BackgroundRunInput {
   /** The routine this run belongs to, so chat lists show it as a routine run. */
   routineId?: string
   capabilities?: Partial<{ webTools: boolean; memory: boolean; connectors: boolean }>
+  /** ST-62: you started it (Run now), so it runs past the monthly budget as a chat you start does; background work stops there. */
+  userStarted?: boolean
 }
 
 export interface CompleteInput {
@@ -33,6 +43,8 @@ export interface CompleteInput {
   prompt: string
   maxTokens?: number
   kind: UsageKind
+  /** ST-62: background work nobody is waiting on (the hourly activity note): refused once the monthly budget is reached. */
+  background?: boolean
 }
 
 export type StartChatOptions = NewChatOptions & {

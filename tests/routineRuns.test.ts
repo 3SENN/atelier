@@ -81,6 +81,45 @@ describe('the runner', () => {
     return { store, host, runner, notified }
   }
 
+  it('past the monthly budget, a scheduled run waits for its next time with one notice a month, and Run now still runs (ST-62)', async () => {
+    const now = { t: Date.parse('2026-11-02T08:00:00Z') }
+    const store = new RoutineStore(dir)
+    const host = new FakeHost()
+    const notified: string[] = []
+    let over = true
+    const paused: string[] = []
+    const runner = new RoutineRunner({
+      store,
+      run: () => Promise.reject(new Error('legacy path not used')),
+      notify: (r) => void notified.push(r.id),
+      now: () => now.t,
+      budgetReached: () => over,
+      budgetPaused: (r) => void paused.push(r.id),
+    })
+    runner.attach({ host, runs, activeCompanionId: () => 'ava', skillName: () => null, canAppend: () => true, patchChat: () => undefined })
+    const a = store.save({ name: 'Brief', prompt: 'Brief me', schedule: { kind: 'interval', minutes: 60 }, enabled: true }, now.t - 3_600_000)
+    const b = store.save({ name: 'Prices', prompt: 'Check prices', schedule: { kind: 'interval', minutes: 60 }, enabled: true }, now.t - 3_600_000)
+    await runner.tick()
+    expect(host.backgroundRuns).toHaveLength(0)
+    expect(runs.list({ routineId: a.id }).total).toBe(0)
+    expect(store.get(a.id)?.nextRunAt).toBeGreaterThan(now.t)
+    // One notice for the month, naming the first routine that waited.
+    expect(paused).toEqual([a.id])
+    now.t += 3_600_000
+    await runner.tick()
+    expect(paused).toHaveLength(1)
+    // Run now is yours: it runs, and tells the host it was you.
+    await runner.runNow(b.id)
+    expect(host.backgroundRuns).toHaveLength(1)
+    expect(host.backgroundRuns[0]).toMatchObject({ userStarted: true })
+    over = false
+    now.t += 3_600_000
+    await runner.tick()
+    expect(host.backgroundRuns.length).toBeGreaterThan(1)
+    expect(host.backgroundRuns.at(-1)?.userStarted).toBeUndefined()
+    expect(notified.length).toBeGreaterThan(0)
+  })
+
   it('runs a due routine through runBackground with its run record', async () => {
     const now = { t: Date.parse('2026-11-02T08:00:00Z') }
     const { store, host, runner, notified } = setup(now)

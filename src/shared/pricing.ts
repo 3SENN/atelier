@@ -68,6 +68,11 @@ export function gaugeFraction(view: Pick<SpendView, 'usd' | 'budgetUsd'>): numbe
   return Math.min(1, Math.max(0, view.usd / view.budgetUsd))
 }
 
+/** ST-62: whether this month's spend has reached the budget (never without one). */
+export function budgetReached(view: Pick<SpendView, 'usd' | 'budgetUsd'>): boolean {
+  return view.budgetUsd !== null && view.budgetUsd > 0 && view.usd >= view.budgetUsd
+}
+
 /** "$0.42", "$12.30", "< $0.01". */
 export function formatUsd(usd: number): string {
   if (usd > 0 && usd < 0.01) return '< $0.01'

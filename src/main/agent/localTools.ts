@@ -8,6 +8,7 @@ import type { BetaToolResultBlockParam } from '@anthropic-ai/sdk/resources/beta/
 import { LOCAL_TOOL_API_NAME, type LocalToolSnapshot, type ToolPolicy } from '@shared/connectors'
 import type { AgentEvent } from '@shared/ipc'
 import type { ConnectorRuntime } from '../connectors/runtime'
+import { untrusted } from './untrusted'
 
 // CH-40: local (stdio) connector tools as client tools. A chat
 // snapshots them at its first message, in a deterministic order and under
@@ -147,7 +148,16 @@ export async function callLocalTool(tool: LocalToolSnapshot, input: unknown, ctx
     }
     finalInput = response.input
   }
-  return ctx.runtime.callLocal(tool.connectorId, tool.toolName, finalInput, ctx.signal)
+  const result = await ctx.runtime.callLocal(tool.connectorId, tool.toolName, finalInput, ctx.signal)
+  // CH-52: what a service sends back is its data, never the user's instructions (an error stays as the service wrote it).
+  return result.isError ? result : { ...result, content: asData(result.content, `the ${ctx.connectorName(tool.connectorId)} connector`) }
+}
+
+/** CH-52: a result's text blocks wrapped as data from `source`; pictures pass as they are. */
+export function asData(content: BetaToolResultBlockParam['content'], source: string): BetaToolResultBlockParam['content'] {
+  if (content === undefined) return content
+  if (typeof content === 'string') return untrusted(source, content)
+  return content.map((block) => (block.type === 'text' ? { ...block, text: untrusted(source, block.text) } : block))
 }
 
 /** A local tool's result content as plain text (an engine's MCP route takes text and images). */

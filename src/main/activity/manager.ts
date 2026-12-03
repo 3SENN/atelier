@@ -282,7 +282,7 @@ export class ActivityManager {
           continue
         }
         try {
-          const note = (await this.#deps.complete({ companionId, system: NOTES_SYSTEM, prompt: notesPrompt(items), maxTokens: 700, kind: 'activity' })).trim()
+          const note = (await this.#deps.complete({ companionId, system: NOTES_SYSTEM, prompt: notesPrompt(items), maxTokens: 700, kind: 'activity', background: true })).trim()
           p.store.saveState({ notesThrough: now })
           if (!note) continue
           const path = activityNotePath(now)

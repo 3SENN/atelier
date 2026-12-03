@@ -14,6 +14,7 @@
 import type { z } from 'zod'
 import type { AgentRequestResponse } from '@shared/agentTools'
 import type { AgentEvent } from '@shared/ipc'
+import { isUntrusted, untrusted } from '../untrusted'
 
 export type ClientToolGroup = 'chat' | 'routines' | 'skills' | 'workspace' | 'files' | 'tables' | 'apps' | 'calendar' | 'activity' | 'connectors' | /* docs/packs.md: the builder tools and each pack's own tools */ 'packs'
 
@@ -79,6 +80,8 @@ export interface ClientTool<I = unknown> {
   parse: z.ZodType<I>
   enabled(setup: ToolSetup): boolean
   run(input: I, ctx: ClientToolContext): Promise<ClientToolResult>
+  /** CH-52: where its results come from when that is outside content (pages, files, a calendar): runClientTool hands them to the model as data from there. */
+  untrusted?: string
 }
 
 export const CLIENT_TOOL_RESULT_MAX = 50_000
@@ -206,7 +209,9 @@ export async function runClientTool(name: string, input: unknown, ctx: ClientToo
   try {
     const result = await tool.run(parsed.data, ctx)
     const images = (result.images ?? []).filter((i) => (i.mediaType === 'image/png' || i.mediaType === 'image/jpeg') && /^[A-Za-z0-9+/=]+$/.test(i.data)).slice(0, CLIENT_TOOL_IMAGES_MAX)
-    return { content: capResult(result.content), ...(result.isError ? { isError: true } : {}), ...(images.length > 0 && !result.isError ? { images } : {}), ...(result.setup && !result.isError ? { setup: { ...(result.setup.creator === true ? { creator: true } : {}) } } : {}) }
+    // Capped first, so a cut never takes the block's closing tag with it.
+    const content = tool.untrusted && !result.isError && !isUntrusted(result.content) ? untrusted(tool.untrusted, capResult(result.content)) : capResult(result.content)
+    return { content, ...(result.isError ? { isError: true } : {}), ...(images.length > 0 && !result.isError ? { images } : {}), ...(result.setup && !result.isError ? { setup: { ...(result.setup.creator === true ? { creator: true } : {}) } } : {}) }
   } catch (err) {
     if (ctx.signal.aborted) throw err
     return { content: err instanceof Error ? err.message : String(err), isError: true }
