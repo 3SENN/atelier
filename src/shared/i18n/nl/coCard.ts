@@ -304,6 +304,7 @@ export const coCard = {
   'coCard.sheets.name': 'Naam',
   'coCard.sheets.newCompanion': 'Nieuwe companion',
   'coCard.sheets.noPersonalityPreset': 'Geen persoonlijkheidspreset',
+  'coCard.sheets.personalityTagline': 'Persoonlijkheid van {name}: {tagline}',
   'coCard.sheets.presetCompanions': 'Preset-companions',
   'coCard.sheets.routines': 'Routines ({length})',
   'coCard.sheets.shuffleStyle': 'Schud stijl',

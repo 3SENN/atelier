@@ -11,6 +11,7 @@ import { DEFAULT_LOOK, type CompanionPreset } from '@shared/companion'
 import type { ChatAgentEvent, QueuedMessage } from '@shared/chats'
 import type { AgentEvent, Effort } from '@shared/ipc'
 import { AgentHost } from '../src/main/agent/host'
+import { BudgetReachedError } from '../src/main/agent/hostApi'
 import { asksForInput, cutPoint, isTypedMessage } from '../src/main/agent/session'
 import { ChatStore } from '../src/main/chats'
 import { CompanionStore, FIRST_COMPANION_ID } from '../src/main/companions'
@@ -544,5 +545,39 @@ describe('agent host: local connectors, continue and duplicate', () => {
     expect(failed).toBe(1)
     expect(c.copies.at(-1)).toEqual([id, summary.id, undefined])
     expect(c.deps.remoteFiles.get(summary.id, 'a1', 'fp')).toBe('file_1')
+  })
+})
+
+describe('the monthly budget (ST-62)', () => {
+  const hostWith = (engine: string, usd: number, notices: Array<string | null>): AgentHost => {
+    const host = new AgentHost({
+      settings: { get: () => ({ model: 'claude-opus-5-5', effort: 'high', webTools: true, memory: true, confirmConsequentialActions: true, engine, monthlyBudgetUsd: 10 }), view: () => ({ hasApiKey: true }), apiKey: () => 'test-key' },
+      spend: { add: () => undefined, view: () => ({ usd }) },
+      companions: { find: () => undefined, active: () => ({ id: 'nova', model: null }) },
+      notifyBudgetPaused: (name?: string) => void notices.push(name ?? null),
+    } as never)
+    host.installAgentTools({} as never, { quick: { text: async () => 'A note.' } as never })
+    return host
+  }
+
+  it('pauses background work on your own key past the budget, with one notice a month for whatever paused first', async () => {
+    const notices: Array<string | null> = []
+    const host = hostWith('api-key', 12, notices)
+    expect(host.budgetReached()).toBe(true)
+    await expect(host.complete({ system: 's', prompt: 'p', kind: 'activity', background: true })).rejects.toBeInstanceOf(BudgetReachedError)
+    await expect(host.runBackground({ companionId: 'nova', prompt: 'p', kind: 'tidy' })).rejects.toBeInstanceOf(BudgetReachedError)
+    host.budgetPaused('Morning brief')
+    expect(notices).toEqual([null])
+    // A call someone waits on still runs.
+    await expect(host.complete({ system: 's', prompt: 'p', kind: 'activity' })).resolves.toBe('A note.')
+    expect(hostWith('api-key', 9.99, []).budgetReached()).toBe(false)
+  })
+
+  it('never stops another engine', async () => {
+    const notices: Array<string | null> = []
+    const host = hostWith('claude-code', 500, notices)
+    expect(host.budgetReached()).toBe(false)
+    await expect(host.complete({ system: 's', prompt: 'p', kind: 'activity', background: true })).resolves.toBe('A note.')
+    expect(notices).toEqual([])
   })
 })

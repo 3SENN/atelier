@@ -32,6 +32,7 @@ import { appendNote, activityNotePath, notesPrompt } from '../src/main/activity/
 import { ActivityStore } from '../src/main/activity/store'
 import { activityOffered, bindActivitySearch, formatResults, registerSearchActivity, searchActivityTool } from '../src/main/activity/tool'
 import { workspaceSetup, type ToolSetup } from '../src/main/agent/tools/registry'
+import { BudgetReachedError, type CompleteInput } from '../src/main/agent/hostApi'
 
 // Local-time maths runs in a fixed zone with DST, so the tests mean the same everywhere.
 const previousTz = process.env.TZ
@@ -410,6 +411,49 @@ describe('ActivityManager capture', () => {
     vi.setSystemTime(Date.now() + 61 * 60_000)
     expect(await manager.writeHourlyNotes()).toBe(0)
     expect(completions).toBe(1)
+  })
+
+  it('past the monthly budget, lets the hour go unnoted, quietly, and the next note covers only its own hour (ST-62)', async () => {
+    let over = true
+    const asked: CompleteInput[] = []
+    const written: string[] = []
+    const budgeted = new ActivityManager({
+      dataDirFor: () => join(base, 'budget'),
+      currentProfile: () => 'default',
+      flags: () => ({}),
+      complete: async (input) => {
+        asked.push(input)
+        // As AgentHost.complete does: background work is refused past the budget.
+        if (over && input.background) throw new BudgetReachedError()
+        return '- You read about Nara.'
+      },
+      activeCompanion: () => 'pip',
+      memory: { read: () => '', write: (_path, text) => void written.push(text) },
+      broadcast: () => undefined,
+      now: () => Date.now(),
+    })
+    try {
+      budgeted.service().update({ enabled: true })
+      budgeted.onVisit(visit('https://example.com/osaka'), page('https://example.com/osaka'))
+      await vi.advanceTimersByTimeAsync(21_000)
+      expect(await budgeted.writeHourlyNotes()).toBe(0)
+      vi.setSystemTime(Date.now() + 61 * 60_000)
+      expect(await budgeted.writeHourlyNotes()).toBe(0)
+      expect(asked).toEqual([expect.objectContaining({ kind: 'activity', background: true })])
+      expect(written).toEqual([])
+      expect(budgeted.service().items({ kind: 'note' }).total).toBe(0)
+      // The budget allows it again: the paused hour stays unnoted, so no note claims it.
+      over = false
+      budgeted.onVisit(visit('https://example.com/nara', { tabId: 't2', at: Date.now() }), page('https://example.com/nara'))
+      await vi.advanceTimersByTimeAsync(21_000)
+      vi.setSystemTime(Date.now() + 61 * 60_000)
+      expect(await budgeted.writeHourlyNotes()).toBe(1)
+      expect(asked[1]?.prompt).toContain('example.com/nara')
+      expect(asked[1]?.prompt).not.toContain('example.com/osaka')
+      expect(written[0]).toContain('- You read about Nara.')
+    } finally {
+      budgeted.dispose()
+    }
   })
 
   it('serves search_activity only when on, and per chat', async () => {

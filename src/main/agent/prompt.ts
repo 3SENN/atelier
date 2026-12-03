@@ -85,7 +85,14 @@ const GROUP_LINES: Record<string, string> = {
   activity: 'search_activity searches what the user browsed recently, from their opt-in activity memory.',
   connectors: 'Connector tools act in the services the user connected.',
   tabs: 'organize_tabs sees the user’s tabs and tab groups and arranges them: group, name, colour, fold, or group automatically. Its "tidy" also closes duplicate tabs, so use it only when the user asked to clean up.',
-  packs: `The user's installed apps can work on files for you: open_in_app shows a file in an app that takes it; use_app runs an app's service, where files go in as {"$file": "<ref>"} and come back to the Library with a card in the chat.`,
+}
+
+/** The packs line names only the file tools the chat has (a routine has no open_in_app; a chat may have neither). */
+function packsLine(names: readonly string[]): string | undefined {
+  const open = names.includes('open_in_app') ? 'open_in_app shows a file in an app that takes it' : ''
+  const use = names.includes('use_app') ? `use_app runs an app's service, where files go in as {"$file": "<ref>"} and come back to the Library with a card in the chat` : ''
+  const parts = [open, use].filter(Boolean)
+  return parts.length > 0 ? `The user's installed apps can work on files for you: ${parts.join('; ')}.` : undefined
 }
 
 /** Usage lines for the frozen client tools, grouped; `groupOf` comes from the registry. */
@@ -100,7 +107,7 @@ export function clientToolLines(names: readonly string[], groupOf: (name: string
       if (line) lines.push(`- ${line}`)
     } else if (!groups.has(group)) {
       groups.add(group)
-      const line = GROUP_LINES[group]
+      const line = group === 'packs' ? packsLine(names) : GROUP_LINES[group]
       if (line) lines.push(`- ${line}`)
     }
   }

@@ -360,6 +360,8 @@ void app.whenReady().then(async () => {
   // One session per chat; every event carries its chat id.
   const agent: AgentHost = new AgentHost({
     spend,
+    // ST-62: any background work the budget pauses tells you, once a month.
+    notifyBudgetPaused: (name) => notifyBudgetPaused(name),
     settings,
     tabs: tabManager,
     bridge,
@@ -418,9 +420,9 @@ void app.whenReady().then(async () => {
     run: (routine) => agent.runRoutine(routine),
     // NS-01: routine results go through notifications.notify, by category.
     notify: (routine, run) => notifyRoutineResult(routine, run),
-    // ST-62: past the monthly budget scheduled runs wait, with one notice a month.
+    // ST-62: past the monthly budget scheduled runs wait, with one notice a month for all background work (the host keeps the month).
     budgetReached: () => agent.budgetReached(),
-    budgetPaused: (routine) => notifyBudgetPaused(routine),
+    budgetPaused: (routine) => agent.budgetPaused(routine.name),
     // DC-07: an "Only tell me if…" condition reads the run's closing reply.
     reply: (chatId) => {
       try {

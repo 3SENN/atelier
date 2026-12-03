@@ -356,8 +356,9 @@ function PackList({ id, title, label, packs, busy, onDetails, onOpen }: { id: st
 }
 
 /**
- * One installed pack: its type, its name and one line (what's wrong when
- * something is, else what it does), and Open when it has one thing to open.
+ * One installed pack (PK-02): its type, its name and one line (what needs you
+ * when something does, then what it does, or what it is and who made it), and
+ * Open when it has one thing to open.
  * The row opens its sheet, where it turns on or off and everything else lives.
  */
 function PackRow({ pack, busy, onDetails, onOpen }: { pack: PackSummary; busy: boolean; onDetails(): void; onOpen(): void }): ReactElement {

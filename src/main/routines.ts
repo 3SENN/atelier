@@ -44,7 +44,7 @@ interface RoutineRunnerDeps extends Partial<RoutineRunnerExtras> {
   reply?: (chatId: string) => string | null
   /** ST-62: this month's budget is reached, so scheduled runs wait (Run now still runs). */
   budgetReached?: () => boolean
-  /** ST-62: tells you once a month that scheduled routines are paused by the budget, naming the first one that skipped. */
+  /** ST-62: the first scheduled run of the month the budget stopped; AgentHost.budgetPaused gives one notice a month for any background work, naming it. */
   budgetPaused?: (routine: Routine) => void
   now?: () => number
 }

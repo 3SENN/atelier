@@ -321,6 +321,8 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
     return out
   }
 
+  // PK-03: every install, from any source, opens this review first: who made it and whether it is signed, what it
+  // can do, the problems that block it (an older version than the one installed among them) and, for an update, only what is new.
   const makeReview = (files: PackFiles, source: PackSource, signatureFile: PackSignature | null, ownKey: boolean, shared: PackShared | null = null): PackReview => {
     for (const [token, r] of reviews) if (r.expires < now()) reviews.delete(token)
     const check = validatePack(files)

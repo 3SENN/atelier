@@ -303,6 +303,19 @@ describe('the system prompt', () => {
     expect(prompt).toContain('update_plan shows the user a checklist')
     expect(systemPrompt({ name: 'Nova', browser: true, routine: false, memory: true, personality: 'Calm.' })).not.toContain('Atelier tools:')
   })
+
+  it('names only the pack file tools the chat has', () => {
+    const packs = (name: string): string | undefined => (['open_in_app', 'use_app', 'create_pack', 'pk_notes_add'].includes(name) ? 'packs' : undefined)
+    const line = (names: string[]): string => clientToolLines(names, packs)
+    expect(line(['open_in_app', 'use_app'])).toMatch(/- The user's installed apps can work on files for you: open_in_app shows .*; use_app runs .*\.$/)
+    // A routine has use_app but no open_in_app.
+    const routine = line(['use_app', 'pk_notes_add'])
+    expect(routine).toContain('use_app runs')
+    expect(routine).not.toContain('open_in_app')
+    expect(line(['open_in_app'])).not.toContain('use_app')
+    // A chat with only a pack's own tools or the builder's gets no line about them.
+    expect(line(['create_pack', 'pk_notes_add'])).toBe('')
+  })
 })
 
 describe('scopeExplanation', () => {

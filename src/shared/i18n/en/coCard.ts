@@ -303,6 +303,7 @@ export const coCard = {
   'coCard.sheets.name': 'Name',
   'coCard.sheets.newCompanion': 'New companion',
   'coCard.sheets.noPersonalityPreset': 'No personality preset',
+  'coCard.sheets.personalityTagline': '{name} personality: {tagline}',
   'coCard.sheets.presetCompanions': 'Preset companions',
   'coCard.sheets.routines': 'Routines ({length})',
   'coCard.sheets.shuffleStyle': 'Shuffle style',
