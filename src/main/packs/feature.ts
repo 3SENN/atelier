@@ -20,6 +20,8 @@ import type { Services } from '@shared/services'
 import type { AppContext, Feature, ServiceParts, SessionInfo } from '../features/types'
 import { mainT } from '../i18n/mainT'
 import { log } from '../log'
+import { mayPreload, onResourceChange, resourceState, type SaverState } from '../resourceSaver'
+import { onSessionEnd } from '../system/sessionEnd'
 import { registerResetStep } from '../reset'
 import { registerStorageCategory } from '../storage'
 import { pathSize } from '../coreStorage'
@@ -122,9 +124,27 @@ export function createPacksFeature(): Feature {
       const author = new AuthorKey(store.root, keyVault(app.smoke))
       const trusted = new TrustedKeys(store.root)
       const serverBar = createServerIndicator(app)
-      const runtime = new PacksRuntime({ store, app, preload: join(__dirname, '../preload/pack.js'), installSession: () => bound.installSession, cast: () => bound.cast, serverIndicator: serverBar })
+      // Short of memory or on battery, with that saver on: what is only kept for speed (idle tool hosts) goes.
+      const lighter = (state: SaverState = resourceState()): boolean => {
+        const s = app.settings.get()
+        return !mayPreload(state, { memorySaver: s.memorySaver, energySaver: s.energySaver })
+      }
+      const runtime = new PacksRuntime({ store, app, preload: join(__dirname, '../preload/pack.js'), installSession: () => bound.installSession, cast: () => bound.cast, serverIndicator: serverBar, lighter: () => lighter() })
       const service = createPacksService({ store, runtime, author, trusted, app, services: () => bound.services, companionText: (id) => bound.companionText(id) })
       current = { store, runtime, service, serverBar }
+      // Checking big apps' files at start-up waits while a saver holds back (they're checked before they're served).
+      store.holdBack = () => lighter()
+      stops.push(
+        onResourceChange((state, before) => {
+          if (lighter(state) && !lighter(before)) runtime.tools.lighten()
+          if (!lighter(state) && lighter(before)) void store.verifyNow()
+        }),
+      )
+      // Pack storage and logs go to disk a moment after they change: what is still waiting goes when Atelier quits,
+      // and when Windows ends the session, which sends no before-quit.
+      const flush = (): void => store.flush()
+      electronApp.on('before-quit', flush)
+      stops.push(() => electronApp.off('before-quit', flush), onSessionEnd(flush))
       // Worlds: Share… in the viewer saves an .atelierworld, a signed pack holding just the world.
       runtime.worldShare = async (ref, contents) => {
         const { name, data } = service.exportWorld(ref)
@@ -170,14 +190,47 @@ export function createPacksFeature(): Feature {
         runtime.reloadPages(id)
       })
       stops.push(() => devLinks.dispose())
+      // Store changes come in bursts (an install, an update check, a companion writing a draft's files): which
+      // packs run is worked out again at once, and everything else is synced once, after the burst.
+      let syncing: ReturnType<typeof setImmediate> | null = null
       const onChanged = (): void => {
-        runtime.sync()
-        devLinks.sync()
-        publish()
+        runtime.invalidate()
+        if (syncing) return
+        syncing = setImmediate(() => {
+          syncing = null
+          runtime.sync()
+          devLinks.sync()
+          publish()
+        })
       }
+      stops.push(() => {
+        if (syncing) clearImmediate(syncing)
+      })
       store.on('changed', onChanged)
-      store.on('log', publish)
-      stops.push(() => store.off('changed', onChanged), () => store.off('log', publish))
+      store.on('shown', publish)
+      // A log line changes only that pack's log: its page reads it again (at most twice a second), and the
+      // whole state, which reads every draft and pack, isn't built for it.
+      const logTimers = new Map<string, ReturnType<typeof setTimeout>>()
+      const onLog = (id: string): void => {
+        if (logTimers.has(id)) return
+        logTimers.set(
+          id,
+          setTimeout(() => {
+            logTimers.delete(id)
+            app.broadcast({ type: 'pack-log', packId: id })
+          }, 500),
+        )
+      }
+      store.on('log', onLog)
+      stops.push(
+        () => store.off('changed', onChanged),
+        () => store.off('shown', publish),
+        () => store.off('log', onLog),
+        () => {
+          for (const t of logTimers.values()) clearTimeout(t)
+          logTimers.clear()
+        },
+      )
       runtime.sync()
       afterBind = () => runtime.sync()
       // The organisation's policy, read in the background (never in the way of start-up); nothing happens without one.
@@ -197,6 +250,8 @@ export function createPacksFeature(): Feature {
         const isSecret = (n: string): boolean => n === 'author-key.json' || n === PACK_SECRETS_FILE || n === PACK_SIGNINS_FILE
         const names = readdirSync(store.root).filter((n) => (secrets ? isSecret(n) : !isSecret(n)))
         if (!dryRun) {
+          // What storage and the logs still hold back would otherwise be written into the emptied folder.
+          if (!secrets) store.dropPending()
           for (const n of names) rmSync(join(store.root, n), { recursive: true, force: true })
           for (const p of store.all()) if (!p.firstParty) void runtime.sandbox.clear(p.manifest.id)
         }
@@ -231,13 +286,23 @@ export function createPacksFeature(): Feature {
       )
 
       if (!app.smoke) {
-        // Updates: once a day while Atelier runs, the first look a minute after start.
-        const check = (): void => void service.checkUpdatesIfDue().catch((err: unknown) => log.warn('packs', 'Update check failed', { error: err instanceof Error ? err.message : String(err) }))
+        // Updates: once a day while Atelier runs, the first look a minute after start. Not while a saver holds back
+        // (on battery, short of memory): the look waits for the saver to let go, or for the next one.
+        const check = (): void => {
+          if (lighter()) return
+          void service.checkUpdatesIfDue().catch((err: unknown) => log.warn('packs', 'Update check failed', { error: err instanceof Error ? err.message : String(err) }))
+        }
         const first = setTimeout(check, 60_000)
         const every = setInterval(check, 6 * 60 * 60_000)
         first.unref?.()
         every.unref?.()
-        stops.push(() => clearTimeout(first), () => clearInterval(every))
+        stops.push(
+          () => clearTimeout(first),
+          () => clearInterval(every),
+          onResourceChange((state, before) => {
+            if (!lighter(state) && lighter(before)) check()
+          }),
+        )
       }
 
       const { stateNow: _s, summary: _m, reviewArchive: _r, exportArchive: _e, checkUpdatesIfDue: _c, ...methods } = service
@@ -354,6 +419,7 @@ export function createPacksFeature(): Feature {
           // Already gone.
         }
       }
+      current?.store.flush()
       current?.runtime.dispose()
       current = null
       afterBind = null

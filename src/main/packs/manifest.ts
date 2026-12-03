@@ -9,7 +9,7 @@
 // defaults filled, or the problems, each naming where it is, in words a
 // person or a companion can act on.
 import { BRAND_NAME } from '@shared/branding'
-import Ajv from 'ajv'
+import Ajv, { type ValidateFunction } from 'ajv'
 import { z } from 'zod'
 import {
   ALL_SITES,
@@ -274,6 +274,43 @@ export const REVIEWED_CODE_MAX = 1024 * 1024
 
 const ajv = new Ajv({ strict: false, allErrors: false })
 
+/**
+ * Compiles a JSON Schema a pack brought without Ajv keeping it. Ajv caches
+ * every schema it compiles, keyed by the object, for as long as the instance
+ * lives, and refuses a second schema with the same $id; so the schema is
+ * taken out again once compiled (its validator keeps working), and one with
+ * an $id of its own is compiled on a throwaway instance, where it can neither
+ * clash with nor remove anything Ajv has registered (its meta-schemas).
+ */
+export function compileReleased(on: Ajv, schema: Record<string, unknown>): ValidateFunction {
+  if (schema.$id !== undefined) return new Ajv({ strict: false, allErrors: false }).compile(schema)
+  try {
+    return on.compile(schema)
+  } finally {
+    on.removeSchema(schema)
+  }
+}
+
+/** Whether each schema compiled (null) or why not, by its text: validatePack runs at every start and on every draft read. */
+const schemaChecks = new Map<string, string | null>()
+const SCHEMA_CHECKS_MAX = 128
+
+/** Why a JSON Schema doesn't compile, or null when it does. */
+function schemaProblem(schema: Record<string, unknown>): string | null {
+  const text = JSON.stringify(schema)
+  const known = schemaChecks.get(text)
+  if (known !== undefined) return known
+  let problem: string | null = null
+  try {
+    compileReleased(ajv, schema)
+  } catch (err) {
+    problem = err instanceof Error ? err.message : String(err)
+  }
+  if (schemaChecks.size >= SCHEMA_CHECKS_MAX) schemaChecks.delete(schemaChecks.keys().next().value as string)
+  schemaChecks.set(text, problem)
+  return problem
+}
+
 /** A .js file that reads as minified or bundled, which a person can't review. */
 export function looksMinified(source: string): boolean {
   return source.split('\n').some((line) => line.length > PACK_LIMITS.minifiedLine)
@@ -368,11 +405,8 @@ function checkPlugin(m: { id: string; provides?: Array<{ service: string; method
       if (type !== undefined && type !== 'object') problems.push(`${where}.methods.${name}.input: type must be "object".`)
       if (JSON.stringify(method.input).length > 8_000) problems.push(`${where}.methods.${name}.input: is longer than 8,000 characters.`)
       else {
-        try {
-          ajv.compile({ ...method.input, type: 'object' })
-        } catch (err) {
-          problems.push(`${where}.methods.${name}.input: is not a valid JSON Schema: ${err instanceof Error ? err.message : String(err)}`)
-        }
+        const problem = schemaProblem({ ...method.input, type: 'object' })
+        if (problem !== null) problems.push(`${where}.methods.${name}.input: is not a valid JSON Schema: ${problem}`)
       }
     }
     if (svc.module) {
@@ -611,11 +645,8 @@ export function validatePack(files: PackFiles): PackCheck {
     if (JSON.stringify(tool.inputSchema).length > 8_000) problems.push(`contributes.tools.${i}.inputSchema: is longer than 8,000 characters.`)
     else {
       // A schema the API can't read would fail every new chat's request while the pack is on.
-      try {
-        ajv.compile({ ...tool.inputSchema, type: 'object' })
-      } catch (err) {
-        problems.push(`contributes.tools.${i}.inputSchema: is not a valid JSON Schema: ${err instanceof Error ? err.message : String(err)}`)
-      }
+      const problem = schemaProblem({ ...tool.inputSchema, type: 'object' })
+      if (problem !== null) problems.push(`contributes.tools.${i}.inputSchema: is not a valid JSON Schema: ${problem}`)
     }
   }
   const checkRun = (run: string, where: string): void => {

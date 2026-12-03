@@ -28,7 +28,7 @@
 // the pack, and WebRTC stays off.
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { readFile, stat } from 'node:fs/promises'
+import { open, readFile, stat } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { session as electronSession, type Session, type WebContents, type WebPreferences } from 'electron'
 import { PACK_KIT_DIR, PACK_OPENED_DIR, PACK_OWN_DIR, PACK_PARTITION_PREFIX, PACK_SCHEME, PACK_TOOL_HOST_PATH, PACK_TOOL_HOST_SCRIPT, isLocalHost, packDirectAllowed, parseAssetPath, parsePackUrl, packUrl, type PackApp } from '@shared/packs'
@@ -229,13 +229,17 @@ export interface PackFileSource {
   file(packId: string, path: string, mode: PackMode): Buffer | null
   /** Where one of a running pack's files is on disk, for an app's files that aren't kept in memory; null otherwise. */
   disk?(packId: string, path: string, mode: PackMode): string | null
+  /** What a running pack's files are now (its hash), so what is made from them can be kept; null keeps nothing (a test run, a linked folder). */
+  version?(packId: string, mode: PackMode): string | null
+  /** An installed pack's files being checked against its hash (start-up): nothing of it is served before that is done. Null when there's nothing to wait for. */
+  verified?(packId: string): Promise<void> | null
   /** The app whose folder holds a path of a running pack, or null. */
   appAt(packId: string, path: string, mode: PackMode): PackApp | null
-  /** One of the kit's files (docs/apps.md › The kit), `<major>/<path>` on disk; null when the kit has none there. */
+  /** Where one of the kit's files (docs/apps.md › The kit), `<major>/<path>`, is on disk; null for a path outside it. A file that isn't there is a 404. */
   kit?(path: string): string | null
   /** The import map a kit app of that major gets, as JSON text; null when the kit isn't built. */
   kitImportMap?(major: number): string | null
-  /** One of the person's own files a pack keeps (atelier.files.own), on disk; null when it has none at that path. */
+  /** Where one of the person's own files a pack keeps (atelier.files.own) is on disk; null for a path that can't be one. A file that isn't there is a 404. */
   own?(packId: string, path: string, mode: PackMode): string | null
   /** A file the person sent an app (Open with, PK-19) by its token: on disk or in memory; null when it isn't this pack's. */
   opened?(packId: string, token: string): { path?: string; bytes?: Uint8Array; type: string; size: number } | null
@@ -279,6 +283,21 @@ export function parseByteRange(header: string | null, size: number): { start: nu
 /** Files up to this size are read in one go; bigger ones (music, video, big textures) stream, so a request never holds the whole file. */
 const STREAM_FROM = 256 * 1024
 
+/** One span of a file, read where it lies: a player seeking in a long song asks for a little of a big file. */
+async function readSpan(file: string, start: number, length: number): Promise<Uint8Array<ArrayBuffer>> {
+  const handle = await open(file, 'r')
+  try {
+    const data = Buffer.alloc(length)
+    const { bytesRead } = await handle.read(data, 0, length, start)
+    return new Uint8Array(data.buffer as ArrayBuffer, data.byteOffset, bytesRead)
+  } finally {
+    await handle.close()
+  }
+}
+
+/** A file held in memory as a response body, without copying it first (the response takes its own copy). */
+const bodyOf = (data: Buffer): Uint8Array<ArrayBuffer> => new Uint8Array(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength)
+
 /** Reads a file from disk, whole or one span of it, as a response; null when it can't be read. */
 async function serveDisk(file: string, baseHeaders: Record<string, string>, rangeHeader: string | null): Promise<Response | null> {
   let size: number
@@ -297,9 +316,12 @@ async function serveDisk(file: string, baseHeaders: Record<string, string>, rang
   const length = size === 0 ? 0 : end - start + 1
   let body: BodyInit
   try {
-    if (length <= STREAM_FROM) {
+    // Chosen by the file's size, not the span's: a small span of a big file reads only that span.
+    if (size <= STREAM_FROM) {
       const data = await readFile(file)
       body = new Uint8Array(data.buffer, data.byteOffset + start, Math.min(length, Math.max(0, data.length - start)))
+    } else if (length <= STREAM_FROM) {
+      body = await readSpan(file, start, length)
     } else {
       body = Readable.toWeb(createReadStream(file, { start, end })) as unknown as ReadableStream<Uint8Array>
     }
@@ -312,6 +334,15 @@ async function serveDisk(file: string, baseHeaders: Record<string, string>, rang
 }
 
 const isHtml = (path: string): boolean => /\.html?$/i.test(path)
+
+/**
+ * App pages as they are served (the kit's import map in, inline scripts
+ * hashed), by pack version and path: a page is loaded again far more often
+ * than its pack changes. A few, and none bigger than PAGE_KEEP_CHARS.
+ */
+const keptPages = new Map<string, { html: string; hashes: string[] }>()
+const PAGES_KEPT = 16
+const PAGE_KEEP_CHARS = 512 * 1024
 
 /** A kit app's page with the kit's import map first in its head (before any module script), so bare imports resolve. */
 export function withImportMap(html: string, map: string | null): string {
@@ -348,6 +379,9 @@ export async function servePack(source: PackFileSource, packId: string, url: str
   const target = parsePackUrl(url)
   const notFound = (): Response => new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } })
   if (!target || target.packId !== packId) return notFound()
+  // A pack changed on disk since it was installed serves nothing: one not checked yet is checked first (and is then off).
+  const checking = mode === 'installed' ? (source.verified?.(packId) ?? null) : null
+  if (checking) await checking
   if (target.path === PACK_TOOL_HOST_PATH || target.path === PACK_TOOL_HOST_SCRIPT) {
     const host = source.toolHost(packId, mode)
     if (!host) return notFound()
@@ -384,7 +418,7 @@ export async function servePack(source: PackFileSource, packId: string, url: str
     const found = source.asset?.(packId, asset.slot, asset.path, mode) ?? null
     if (!found || (!found.data && !found.disk)) return notFound()
     const headers = { ...packResponseHeaders(asset.path), 'content-security-policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox" }
-    if (found.data) return new Response(new Uint8Array(found.data), { headers })
+    if (found.data) return new Response(bodyOf(found.data), { headers })
     return (await serveDisk(found.disk as string, headers, rangeHeader)) || notFound()
   }
   const app = source.appAt(packId, target.path, mode)
@@ -396,16 +430,30 @@ export async function servePack(source: PackFileSource, packId: string, url: str
   if (!data && !file) return notFound()
   // An app's pages are read whole, so their inline scripts can be allowed by hash.
   if (app && isHtml(path)) {
-    let page: Buffer
-    try {
-      page = data ?? (await readFile(file as string))
-    } catch {
-      return notFound()
+    const version = source.version?.(packId, mode) ?? null
+    const key = version === null ? null : `${mode}\u0000${packId}\u0000${version}\u0000${path}`
+    let kept = key === null ? undefined : keptPages.get(key)
+    if (kept && key !== null) {
+      // The most recently served last, so the one that goes is the one served longest ago.
+      keptPages.delete(key)
+      keptPages.set(key, kept)
+    } else {
+      let page: Buffer
+      try {
+        page = data ?? (await readFile(file as string))
+      } catch {
+        return notFound()
+      }
+      const html = app.kit ? withImportMap(page.toString('utf8'), source.kitImportMap?.(app.kit) ?? null) : page.toString('utf8')
+      kept = { html, hashes: inlineScriptHashes(html) }
+      if (key !== null && html.length <= PAGE_KEEP_CHARS) {
+        if (keptPages.size >= PAGES_KEPT) keptPages.delete(keptPages.keys().next().value as string)
+        keptPages.set(key, kept)
+      }
     }
-    const html = app.kit ? withImportMap(page.toString('utf8'), source.kitImportMap?.(app.kit) ?? null) : page.toString('utf8')
-    return new Response(html, { headers: packResponseHeaders(path, app, inlineScriptHashes(html), hosts) })
+    return new Response(kept.html, { headers: packResponseHeaders(path, app, kept.hashes, hosts) })
   }
-  if (data) return new Response(new Uint8Array(data), { headers: packResponseHeaders(path, app, [], hosts) })
+  if (data) return new Response(bodyOf(data), { headers: packResponseHeaders(path, app, [], hosts) })
   return (await serveDisk(file as string, packResponseHeaders(path, app, [], hosts), rangeHeader)) || notFound()
 }
 

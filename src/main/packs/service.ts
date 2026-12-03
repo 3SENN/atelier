@@ -244,7 +244,7 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
       ),
       waiting: runtime.waiting(m.id).map(waitText),
       folder: pack.entry.folder,
-      ownBytes: pack.firstParty ? 0 : folderBytes(store.ownDir(m.id)),
+      ownBytes: pack.firstParty ? 0 : store.ownBytes(m.id, folderBytes),
       optional: describeOptional(m, m.optionalPermissions ? permissionsMissing(mergePermissions(m.permissions, pack.entry.granted), m.optionalPermissions) : null),
       granted: describeOptional(m, pack.entry.granted),
       provides: (m.provides ?? []).map((s) => ({ service: s.service, description: s.description, agent: s.agent === true, usedBy: runtime.providerOf(s.service) === m.id ? runtime.usersOf(s.service).map(nameOf) : [] })),
@@ -273,7 +273,7 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
   }
 
   const draftSummary = (id: string): PackDraftSummary => {
-    const d = store.draft(id)
+    const d = store.draftLook(id)
     const m = d.manifest
     return {
       id,
@@ -285,7 +285,7 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
       problems: d.problems,
       permissions: m ? describePackPermissions(m) : [],
       installedVersion: store.get(id)?.manifest.version ?? null,
-      installedSame: Boolean(d.files && store.get(id) && store.get(id)?.entry.hash === packHash(d.files)),
+      installedSame: Boolean(d.hash && store.get(id)?.entry.hash === d.hash),
     }
   }
 
@@ -552,9 +552,15 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
 
   // ---- updates and indexes ----
 
-  const checkUpdate = async (pack: LoadedPack): Promise<void> => {
+  /** `listed`: what the indexes read for this check list, so a pack from one of them is downloaded only when it lists a newer version. */
+  const checkUpdate = async (pack: LoadedPack, listed: PackIndexEntry[] = []): Promise<void> => {
     const url = pack.manifest.updateUrl
     if (!url) return
+    const source = pack.entry.source
+    if (source.kind === 'index') {
+      const there = listed.find((e) => e.indexUrl === source.url && e.id === pack.manifest.id)
+      if (there && comparePackVersions(there.version, pack.manifest.version) <= 0) return
+    }
     try {
       const archive = await downloadPack(url, doFetch)
       const { files, signature } = decodeArchive(archive)
@@ -587,8 +593,8 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
   const checkUpdates = async (): Promise<PackSummary[]> => {
     // The indexes first, so a pack one of them withdrew gets no update offered; only for people who installed from one,
     // so no one else's Atelier starts fetching an index in the background.
-    if (store.all().some((p) => p.entry.source.kind === 'index')) await browse()
-    for (const pack of store.all()) if (!pack.firstParty && !pack.entry.withdrawn && pack.manifest.updateUrl) await checkUpdate(pack)
+    const listed = store.all().some((p) => p.entry.source.kind === 'index') ? await browse() : []
+    for (const pack of store.all()) if (!pack.firstParty && !pack.entry.withdrawn && pack.manifest.updateUrl) await checkUpdate(pack, listed)
     store.noteUpdateCheck()
     return store.all().map(summary)
   }

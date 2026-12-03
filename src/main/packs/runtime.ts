@@ -81,7 +81,7 @@ import { appRoot } from '../resources'
 import { languageName } from '../translate/engines'
 import { createBridge, type AiRequest, type AiTurn, type Bridge, type FilesOp, type PackContext, type ServerOp, type WorldsOp } from './bridge'
 import { LocalServers, type ServerIndicator } from './localServers'
-import type { PackFiles } from './manifest'
+import { compileReleased, type PackFiles } from './manifest'
 import { createPackSandbox, toolHostHtml, toolHostScript, type PackMode, type PackSandbox } from './sandbox'
 import { DevEnv, packEnv, withSecretHeaders } from './secrets'
 import { INDEX_SIGNINS, PackSignIns, effectiveAuth, type EffectiveAuth } from './signIns'
@@ -109,6 +109,8 @@ export interface PacksRuntimeDeps {
   fetchFn?: FetchFn
   /** Atelier's bar over an app whose web server runs (atelier.server); none in tests. */
   serverIndicator?: ServerIndicator
+  /** Whether the memory or energy saver asks Atelier to stay light right now (resourceSaver.ts); never in tests. */
+  lighter?(): boolean
 }
 
 /** The person's companions as the cast sees them: never memory, chats or settings. */
@@ -201,6 +203,15 @@ export class PacksRuntime {
    */
   readonly #scopes = new Map<string, string>()
   readonly #problems = new Map<string, string[]>()
+  /**
+   * What the skills, the tweaks and the accents were last handed over for.
+   * Most store changes (a draft written, an index read, an update check)
+   * touch none of them, and handing them over again isn't free: the skills
+   * go to every window, and new tweak rules are applied again in every tab.
+   */
+  #skillsKey: string | null = null
+  #tweaksKey: string | null = null
+  #accentsKey: string | null = null
   readonly #stops: Array<() => void> = []
   /** Which packs run, wait and provide what (docs/apps.md › Services); settled on every sync. */
   #plugins: PluginState | null = null
@@ -225,6 +236,17 @@ export class PacksRuntime {
       source: {
         file: (packId, path, mode) => (mode === 'test' ? (this.#testRuns.get(packId)?.files.get(path) ?? null) : this.isRunning(packId) ? this.#store.file(packId, path) : null),
         disk: (packId, path, mode) => (mode === 'installed' && this.isRunning(packId) ? this.#store.diskPath(packId, path) : null),
+        // Its own files, and those of the asset packs filling its slots, which are served inside its origin.
+        verified: (packId) => {
+          const ids = [packId, ...Object.values(this.#store.get(packId)?.entry.assets ?? {}).map((choice) => choice.split('/')[0] ?? '')]
+          const checks = ids.flatMap((id) => this.#store.verifying(id) ?? [])
+          return checks.length > 0 ? Promise.all(checks).then(() => undefined) : null
+        },
+        version: (packId, mode) => {
+          const pack = mode === 'installed' && this.isRunning(packId) ? this.#store.get(packId) : undefined
+          // A linked folder changes under it, between reloads: nothing of it is kept.
+          return pack && pack.entry.source.kind !== 'dev' ? `${pack.entry.hash}\u0000${pack.entry.updatedAt}` : null
+        },
         appAt: (packId, path, mode) => {
           const apps = this.#manifestFor(packId, mode)?.contributes.apps
           const direct = packAppAt(apps, path)
@@ -234,18 +256,18 @@ export class PacksRuntime {
         },
         asset: (packId, slot, path, mode) => this.#assetFile(packId, slot, path, mode),
         opened: (packId, token) => (this.isRunning(packId) ? this.opened.resolve(packId, token) : null),
+        // Where the file would be; serving it finds out (asynchronously) whether it is there.
         kit: (path) => {
           const rel = safeRelativePath(path)
           if (!rel) return null
           const full = resolve(kitRoot(), ...rel.split('/'))
-          return full.startsWith(resolve(kitRoot()) + sep) && existsSync(full) && statSync(full).isFile() ? full : null
+          return full.startsWith(resolve(kitRoot()) + sep) ? full : null
         },
         kitImportMap: (major) => kitImportMap(major),
         own: (packId, path, mode) => {
           if (mode !== 'installed' || !this.isRunning(packId)) return null
           const rel = safeRelativePath(path)
-          const full = rel ? join(this.#store.ownDir(packId), ...rel.split('/')) : null
-          return full && existsSync(full) ? full : null
+          return rel ? join(this.#store.ownDir(packId), ...rel.split('/')) : null
         },
         toolHost: (packId, mode) => {
           const manifest = this.#manifestFor(packId, mode)
@@ -294,7 +316,7 @@ export class PacksRuntime {
       log: (ctx, level, message) => this.#store.log(ctx.packId, { level, source: ctx.mode === 'test' ? 'test server' : 'server', message }),
     })
     this.signIns = new PackSignIns(deps.store.signInFile, deps.fetchFn ?? ((url, init) => fetch(url, init)))
-    this.tools = new PackToolHost({ sandbox: this.sandbox, log: (ctx, line) => this.#store.log(ctx.packId, { ...line, source: ctx.mode === 'test' ? `test ${line.source}` : line.source }) })
+    this.tools = new PackToolHost({ sandbox: this.sandbox, log: (ctx, line) => this.#store.log(ctx.packId, { ...line, source: ctx.mode === 'test' ? `test ${line.source}` : line.source }), lighter: () => deps.lighter?.() ?? false })
     this.bridge = createBridge({
       contextOf: (sender) => this.#contextOf(sender),
       targetFor: (sender, ctx) => this.#targetFor(sender, ctx),
@@ -921,7 +943,12 @@ Say it in ${languageName(language)}.`
           copyFileSync(from, to)
           copied.push(safe)
         }
-        for (const path of picked) copy(path, o.folder ? '' : basename(path), true)
+        try {
+          for (const path of picked) copy(path, o.folder ? '' : basename(path), true)
+        } finally {
+          // Even a copy cut short kept some: the Packs page measures the folder again.
+          this.#store.ownChanged(ctx.packId)
+        }
         this.#store.log(ctx.packId, { level: 'info', source: 'files', message: `own: kept ${copied.length} file(s)` })
         return { files: copied }
       }
@@ -934,7 +961,7 @@ Say it in ${languageName(language)}.`
   async #aiJson(ctx: PackContext, r: AiRequest & { schema: Record<string, unknown> }): Promise<unknown> {
     let check: ValidateFunction
     try {
-      check = this.#ajv.compile({ ...r.schema })
+      check = compileReleased(this.#ajv, { ...r.schema })
     } catch (err) {
       throw new Error(`The schema isn’t valid JSON Schema: ${err instanceof Error ? err.message : String(err)}`)
     }
@@ -1072,7 +1099,7 @@ Say it in ${languageName(language)}.`
     const key = `${packId}\u0000${service}\u0000${method}`
     let fn = this.#validators.get(key)
     if (!fn) {
-      fn = this.#ajv.compile({ ...schema, type: 'object' })
+      fn = compileReleased(this.#ajv, { ...schema, type: 'object' })
       this.#validators.set(key, fn)
     }
     return fn
@@ -1322,8 +1349,9 @@ Say it in ${languageName(language)}.`
     this.#store.log(packId, { level: 'info', source: 'bridge', message: `auth.signIn: ${authId} at ${auth.issuer}` })
     try {
       const state = await this.#runSignIn(packId, auth, from)
-      // A log line also tells the Packs page, which shows who is signed in.
       this.#store.log(packId, { level: 'info', source: this.#store.policy.audit ? 'audit' : 'bridge', message: `signed in to ${auth.issuer} (${authId})` })
+      // The Packs page shows who is signed in.
+      this.#store.noteShown()
       return state
     } catch (err) {
       if (from) this.#signInPause.set(key, Date.now() + 10_000)
@@ -1363,6 +1391,7 @@ Say it in ${languageName(language)}.`
   signOut(packId: string, authId: string): PackAuthState {
     this.signIns.signOut(packId, authId)
     this.#store.log(packId, { level: 'info', source: this.#store.policy.audit ? 'audit' : 'bridge', message: `signed out (${authId})` })
+    this.#store.noteShown()
     return { signedIn: false, user: null }
   }
 
@@ -1439,6 +1468,8 @@ Say it in ${languageName(language)}.`
   /** The person saved or cleared a key on the pack's page: an app waiting for it hears now. */
   secretChanged(packId: string, id: string): void {
     this.#settleSecret(`${packId}\u0000${id}`, this.#secretValue(packId, 'installed', id) !== null)
+    // The Packs page shows which keys are entered.
+    this.#store.noteShown()
   }
 
   /** Asks the person; replaced in smoke runs, where nobody is there to answer. */
@@ -1551,30 +1582,50 @@ Say it in ${languageName(language)}.`
   // ---- new-tab cards and sidebar rows ----
 
   readonly #cardCache = new Map<string, { at: number; view: PackCardView }>()
+  /** Card runs under way: new tabs opened together wait for one run, not one each. */
+  readonly #cardRuns = new Map<string, Promise<void>>()
 
-  /** Every card of the packs that are on, run in each pack's sandbox (cached for a few minutes). */
+  /**
+   * The cards the new tab page shows: the first few of the packs that run,
+   * each run in its pack's sandbox. A card that ran before answers at once
+   * with what it said last; one older than a few minutes runs again in the
+   * background, and the page hears when it says something new. Only a card
+   * that never ran is waited for, and cards that aren't shown never run.
+   */
   async cards(): Promise<PackCardView[]> {
-    const jobs: Array<Promise<PackCardView>> = []
-    for (const pack of this.#running()) {
-      for (const card of pack.manifest.contributes.cards ?? []) {
-        const key = `${pack.manifest.id}:${card.id}`
-        const cached = this.#cardCache.get(key)
-        if (cached && Date.now() - cached.at < PACK_CARD_LIMITS.freshMs) {
-          jobs.push(Promise.resolve(cached.view))
-          continue
-        }
-        jobs.push(
-          this.tools
-            .call({ packId: pack.manifest.id, mode: 'installed', manifest: pack.manifest }, `card:${card.id}`, {}, { chatId: null, companionId: null, target: null, timeoutMs: PACK_CARD_LIMITS.timeoutMs })
-            .then((outcome) => {
-              const view: PackCardView = { packId: pack.manifest.id, packName: pack.manifest.name, cardId: card.id, title: card.title, lines: outcome.ok ? cardLines(outcome.value) : [], error: outcome.ok ? null : outcome.error.slice(0, 200), canOpen: Boolean(card.open) }
-              this.#cardCache.set(key, { at: Date.now(), view })
-              return view
-            }),
-        )
-      }
+    const shown: Array<{ pack: LoadedPack; card: NonNullable<PackManifest['contributes']['cards']>[number] }> = []
+    for (const pack of this.#running()) for (const card of pack.manifest.contributes.cards ?? []) if (shown.length < PACK_CARD_LIMITS.shown) shown.push({ pack, card })
+    const waits: Array<Promise<void>> = []
+    for (const { pack, card } of shown) {
+      const cached = this.#cardCache.get(`${pack.manifest.id}:${card.id}`)
+      if (!cached) waits.push(this.#runCard(pack, card))
+      else if (Date.now() - cached.at >= PACK_CARD_LIMITS.freshMs) void this.#runCard(pack, card)
     }
-    return Promise.all(jobs)
+    await Promise.all(waits)
+    return shown.flatMap(({ pack, card }) => this.#cardCache.get(`${pack.manifest.id}:${card.id}`)?.view ?? [])
+  }
+
+  #runCard(pack: LoadedPack, card: NonNullable<PackManifest['contributes']['cards']>[number]): Promise<void> {
+    const id = pack.manifest.id
+    const key = `${id}:${card.id}`
+    const running = this.#cardRuns.get(key)
+    if (running) return running
+    // What the pack was when the run started: a card of a pack that changed meanwhile isn't kept.
+    const scope = this.#scopes.get(id)
+    const run = this.tools
+      .call({ packId: id, mode: 'installed', manifest: pack.manifest }, `card:${card.id}`, {}, { chatId: null, companionId: null, target: null, timeoutMs: PACK_CARD_LIMITS.timeoutMs })
+      .catch((err: unknown): ToolOutcome => ({ ok: false, error: err instanceof Error ? err.message : String(err) }))
+      .then((outcome) => {
+        this.#cardRuns.delete(key)
+        if (this.#scopes.get(id) !== scope) return
+        const view: PackCardView = { packId: id, packName: pack.manifest.name, cardId: card.id, title: card.title, lines: outcome.ok ? cardLines(outcome.value) : [], error: outcome.ok ? null : outcome.error.slice(0, 200), canOpen: Boolean(card.open) }
+        const before = this.#cardCache.get(key)
+        this.#cardCache.set(key, { at: Date.now(), view })
+        // A card that ran again in the background and says something new: open new tab pages show it.
+        if (before && JSON.stringify(before.view) !== JSON.stringify(view)) this.#app.broadcast({ type: 'pack-cards' })
+      })
+    this.#cardRuns.set(key, run)
+    return run
   }
 
   openCard(packId: string, cardId: string, win?: WindowContext | null): void {
@@ -1617,6 +1668,15 @@ Say it in ${languageName(language)}.`
     return this.#problems.get(packId) ?? []
   }
 
+  /**
+   * The packs changed and a sync is coming (feature.ts batches them): which
+   * packs run is worked out again on the next question, so nothing in
+   * between goes by the old answer (a pack just turned on runs at once).
+   */
+  invalidate(): void {
+    this.#plugins = null
+  }
+
   sync(): void {
     this.#plugins = resolvePlugins(this.#store.active().map((p) => ({ id: p.manifest.id, manifest: p.manifest })))
     for (const pack of this.#store.all()) if (!this.isRunning(pack.manifest.id)) this.router.forgetPack(pack.manifest.id)
@@ -1626,6 +1686,8 @@ Say it in ${languageName(language)}.`
       return !server || (lan && !server.lan)
     })
     const active = this.#running()
+    // Each pack as far as what it adds goes: its files (the hash) and when it was installed or reloaded.
+    const keyOf = (packs: LoadedPack[]): string => packs.map((p) => `${p.manifest.id}\u0000${p.entry.hash}\u0000${p.entry.updatedAt}`).join('\n')
     this.#problems.clear()
     const note = (id: string, problem: string): void => {
       this.#problems.set(id, [...(this.#problems.get(id) ?? []), problem])
@@ -1669,17 +1731,29 @@ Say it in ${languageName(language)}.`
         files.set(`pack:${pack.manifest.id}:${s.doc.name}`, new Map(s.files.map((f) => [f.path, f.data])))
       }
     }
-    if (skillStore) {
+    const skillsKey = `${builtinsOn}\n${keyOf(active.filter((p) => p.skills.length > 0))}`
+    if (skillStore && skillsKey !== this.#skillsKey) {
+      this.#skillsKey = skillsKey
       skillStore.setPackSkills(skills, (id, path) => files.get(id)?.get(path) ?? null)
       skillStore.setBuiltinsHidden(!builtinsOn)
     }
 
     // Tweaks.
-    setPackTweakRules(active.some((p) => (p.manifest.contributes.tweaks ?? []).length > 0) ? (url, isPrivate) => (isPrivate ? null : this.#tweakRules(url)) : null)
+    const tweakPacks = active.filter((p) => (p.manifest.contributes.tweaks ?? []).length > 0)
+    const tweaksKey = keyOf(tweakPacks)
+    if (tweaksKey !== this.#tweaksKey) {
+      this.#tweaksKey = tweaksKey
+      setPackTweakRules(tweakPacks.length > 0 ? (url, isPrivate) => (isPrivate ? null : this.#tweakRules(url)) : null)
+    }
 
     // Themes.
-    setPackAccents(active.flatMap((p) => (p.manifest.contributes.themes ?? []).map((t) => [packAccentChoice(p.manifest.id, t.id), t.accent.toLowerCase()] as [`pack:${string}`, string])))
-    packAccentEvents.emit('changed')
+    const accents = active.flatMap((p) => (p.manifest.contributes.themes ?? []).map((t) => [packAccentChoice(p.manifest.id, t.id), t.accent.toLowerCase()] as [`pack:${string}`, string]))
+    const accentsKey = JSON.stringify(accents)
+    if (accentsKey !== this.#accentsKey) {
+      this.#accentsKey = accentsKey
+      setPackAccents(accents)
+      packAccentEvents.emit('changed')
+    }
 
     // Per pack: one whose files and state are as they were keeps what it added; one that changed, went off,
     // waits or went away has its tools, tool host, cached cards and schemas taken down, and back if it runs.
@@ -2035,6 +2109,7 @@ Say it in ${languageName(language)}.`
     setPackCommandRunner(null)
     setPackTweakRules(null)
     setPackAccents([])
+    this.#skillsKey = this.#tweaksKey = this.#accentsKey = null
     this.tools.dispose()
     this.bridge.dispose()
   }

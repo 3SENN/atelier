@@ -987,7 +987,12 @@ answers. The `atelier-pack` scheme gains `stream` so audio and video seek.
 Big packs aren't held in memory. The store keeps a pack's manifest, code and
 small files in memory as today, and reads the rest from disk when served;
 the hash check that catches files changed on disk runs in the background
-after start-up instead of blocking it.
+after start-up instead of blocking it. A pack whose code all runs in its
+sandbox (apps, asset sets, panels, cards) is checked in a quiet minute after
+start-up, later while the memory or energy saver holds back, and always
+before any of its files is served; one that reaches past its sandbox (skills,
+tweaks, tools) is checked a few seconds after start-up. A linked folder's app
+files are read when served too.
 
 ## Your own servers, keys and settings
 
