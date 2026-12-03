@@ -436,10 +436,9 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
     let toActivate: string | null = null
     for (const b of [...clear.tabs].sort((x, y) => x.index - y.index)) {
       if (!b.saved) continue
-      const { url, entries, index, groupId, lastActiveAt } = b.saved
+      const { url, entries, index, groupId } = b.saved
       const tab = this.create(url, { index: b.index, activate: false, history: { entries, index }, ...(groupId && this.#groups.get(groupId) ? { groupId } : {}) })
-      // SH-71: a tab that comes back keeps its age, so it isn't fresh to the next tidy-up.
-      if (lastActiveAt !== undefined) tab.lastActiveAt = lastActiveAt
+      // SH-70: Undo counts as using the tabs (create stamps them now), so tabs closed by age don't close again at the next check.
       if (b.active) toActivate = tab.id
       restored++
     }

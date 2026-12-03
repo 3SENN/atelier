@@ -242,6 +242,20 @@ describe('open chats', () => {
     expect(syncOpenChats(state, list).order).toEqual(['a', 'b', 'c', 'new', 'pin'])
   })
 
+  it('keeps a quiet chat you just reopened by hand or brought back with Undo (SH-11a)', () => {
+    const week = 7 * 86_400_000
+    const later = now + 2 * week
+    const list = [chat('old-a'), chat('old-b')]
+    let state = { ...initialOpenChats(now), seeded: true, order: [] as string[] }
+    state = openChat(state, 'old-a', later - 1000)
+    state = reopenChats(state, ['old-b'], later - 1000)
+    expect(closeQuietChats(state, list, later, week).order).toEqual(['old-b', 'old-a'])
+    // A week after you opened them, they are quiet again.
+    expect(closeQuietChats(state, list, later + week, week).order).toEqual([])
+    // What was stored before this field still reads.
+    expect(parseOpenChats({ order: ['a'], closed: {}, since: 1, seeded: true }, now).opened).toEqual({})
+  })
+
   it('closes quiet chats by age, keeping pinned, unread, waiting, working and page-tab chats (SH-11a)', () => {
     const week = 7 * 86_400_000
     const later = now + 2 * week
@@ -265,7 +279,7 @@ describe('open chats', () => {
   it('reads stored state defensively', () => {
     expect(parseOpenChats('nonsense', now)).toEqual(initialOpenChats(now))
     const parsed = parseOpenChats({ order: ['a', 'a', 3, 'b'], closed: { x: 5, y: 'no' }, since: 7, seeded: true }, now)
-    expect(parsed).toEqual({ order: ['a', 'b'], closed: { x: 5 }, since: 7, seeded: true })
+    expect(parsed).toEqual({ order: ['a', 'b'], closed: { x: 5 }, since: 7, seeded: true, opened: {} })
   })
 })
 

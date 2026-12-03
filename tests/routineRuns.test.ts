@@ -120,6 +120,24 @@ describe('the runner', () => {
     expect(notified.length).toBeGreaterThan(0)
   })
 
+  it('past the budget, a due one-off task waits without rewriting the store each tick (ST-62)', async () => {
+    const now = { t: Date.parse('2026-11-02T08:00:00Z') }
+    const store = new RoutineStore(dir)
+    const host = new FakeHost()
+    const runner = new RoutineRunner({ store, run: () => Promise.reject(new Error('legacy path not used')), notify: () => undefined, now: () => now.t, budgetReached: () => true, budgetPaused: () => undefined })
+    runner.attach({ host, runs, activeCompanionId: () => 'ava', skillName: () => null, canAppend: () => true, patchChat: () => undefined })
+    const task = store.save({ name: 'Pay rent', prompt: 'Remind me', schedule: { kind: 'once', at: now.t + 60_000 }, enabled: true }, now.t)
+    expect(task.nextRunAt).toBe(now.t + 60_000)
+    now.t += 120_000
+    let writes = 0
+    store.on('changed', () => void writes++)
+    await runner.tick()
+    await runner.tick()
+    expect(writes).toBe(0)
+    expect(host.backgroundRuns).toHaveLength(0)
+    expect(store.get(task.id)?.nextRunAt).toBe(task.nextRunAt)
+  })
+
   it('runs a due routine through runBackground with its run record', async () => {
     const now = { t: Date.parse('2026-11-02T08:00:00Z') }
     const { store, host, runner, notified } = setup(now)

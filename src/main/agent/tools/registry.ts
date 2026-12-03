@@ -14,7 +14,7 @@
 import type { z } from 'zod'
 import type { AgentRequestResponse } from '@shared/agentTools'
 import type { AgentEvent } from '@shared/ipc'
-import { isUntrusted, untrusted } from '../untrusted'
+import { untrusted } from '../untrusted'
 
 export type ClientToolGroup = 'chat' | 'routines' | 'skills' | 'workspace' | 'files' | 'tables' | 'apps' | 'calendar' | 'activity' | 'connectors' | /* CH-51: organize_tabs */ 'tabs' | /* docs/packs.md: the builder tools and each pack's own tools */ 'packs'
 
@@ -212,7 +212,8 @@ export async function runClientTool(name: string, input: unknown, ctx: ClientToo
     const result = await tool.run(parsed.data, ctx)
     const images = (result.images ?? []).filter((i) => (i.mediaType === 'image/png' || i.mediaType === 'image/jpeg') && /^[A-Za-z0-9+/=]+$/.test(i.data)).slice(0, CLIENT_TOOL_IMAGES_MAX)
     // Capped first, so a cut never takes the block's closing tag with it.
-    const content = tool.untrusted && !result.isError && !isUntrusted(result.content) ? untrusted(tool.untrusted, capResult(result.content)) : capResult(result.content)
+    // Decided by the tool's definition, never by what the text looks like: outside text could pose as a block already marked.
+    const content = tool.untrusted && !result.isError ? untrusted(tool.untrusted, capResult(result.content)) : capResult(result.content)
     return { content, ...(result.isError ? { isError: true } : {}), ...(images.length > 0 && !result.isError ? { images } : {}), ...(result.setup && !result.isError ? { setup: { ...(result.setup.creator === true ? { creator: true } : {}) } } : {}) }
   } catch (err) {
     if (ctx.signal.aborted) throw err

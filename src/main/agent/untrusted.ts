@@ -41,7 +41,3 @@ export function pageSource(url: string): string {
   return 'the page'
 }
 
-/** True when text is already a whole untrusted block (so a result is never wrapped twice). */
-export function isUntrusted(text: string): boolean {
-  return text.startsWith(`<${UNTRUSTED_TAG} `) && text.trimEnd().endsWith(`</${UNTRUSTED_TAG}>`)
-}

@@ -9,7 +9,7 @@ import type { AutoGroupResult, TidyResult } from '@shared/services/tabs'
 import type { AppContext, WindowContext } from '../../features/types'
 import { chatIdOf } from '../../tabState'
 import { untrusted } from '../untrusted'
-import { clientTool, registerClientTool, type ClientToolResult } from './registry'
+import { CLIENT_TOOL_RESULT_MAX, clientTool, registerClientTool, type ClientToolResult } from './registry'
 
 // organize_tabs (CH-51): the companion sees the tabs and groups of the window
 // its chat belongs to and arranges them as you would in the sidebar: make a
@@ -24,6 +24,14 @@ type Action = (typeof ACTIONS)[number]
 
 /** At most this many tabs are listed or moved in one call. */
 export const ORGANIZE_TABS_MAX = 200
+/** A listed title and address are cut to these lengths, and the whole list stays under the result cap with room for its block. */
+const LIST_TITLE_MAX = 160
+const LIST_URL_MAX = 400
+const LIST_BODY_MAX = CLIENT_TOOL_RESULT_MAX - 600
+
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text
+}
 
 const TAB_ID = /^t\d{1,12}$/
 
@@ -93,17 +101,21 @@ export async function organizeTabs(input: OrganizeTabsInput, win: WindowContext,
         }
         return {
           tab_id: t.id,
-          title: info.title,
+          title: clip(info.title, LIST_TITLE_MAX),
           host,
-          url: info.url,
+          url: clip(info.url, LIST_URL_MAX),
           pinned: t.pinned,
           group_id: tabs.groupOf(t.id),
           active: t.id === active,
           minutes_since_used: Math.max(0, Math.round((now - t.lastActiveAt) / 60_000)),
         }
       })
-      const body = JSON.stringify({ window: win.kind, groups: tabs.groups().map((g) => groupView(g, count(g.id))), tabs: list, more_tabs: Math.max(0, tabs.all().length - all.length) })
-      return { content: untrusted('the tab titles and addresses in this window', body) }
+      // CH-53: the list fits whole, so the block's closing tag is never cut; tabs that don't fit are counted.
+      const groups = tabs.groups().map((g) => groupView(g, count(g.id)))
+      const bodyOf = (shown: typeof list): string => JSON.stringify({ window: win.kind, groups, tabs: shown, more_tabs: tabs.all().length - shown.length })
+      let shown = list
+      while (shown.length > 0 && bodyOf(shown).length > LIST_BODY_MAX) shown = shown.slice(0, -1)
+      return { content: untrusted('the tab titles and addresses in this window', bodyOf(shown)) }
     }
     case 'group': {
       if (ids.length === 0) return needs('tab_ids')

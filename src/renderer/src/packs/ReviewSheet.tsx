@@ -181,7 +181,15 @@ export function ReviewSheet({ review, onClose, onInstalled }: { review: PackRevi
                 {review.source.url ? ` · ${review.source.url}` : ''}
               </dd>
               <dt>{t('packs.meta.signature')}</dt>
-              <dd>{review.signature === 'signed' ? (review.organisationKey ? t('packs.signature.organisation') : t('packs.signature.signed', { key: review.keyId ?? '' })) : t('packs.signature.unsigned')}</dd>
+              <dd>
+                {review.signature === 'signed'
+                  ? review.organisationKey
+                    ? t('packs.signature.organisation')
+                    : t('packs.signature.signed', { key: review.keyId ?? '' })
+                  : review.signature === 'first-party'
+                    ? t('packs.badge.firstParty')
+                    : t('packs.signature.unsigned')}
+              </dd>
               {parts.length > 0 && (
                 <>
                   <dt>{t('packs.meta.adds')}</dt>

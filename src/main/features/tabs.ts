@@ -222,7 +222,9 @@ export function tidyTabs(win: WindowContext): Promise<TidyResult> {
       topicName: (topic) => mainT(`tabs.topic.${topic}`),
       asking: () => void toasts.show(win, { kind: 'info', text: mainT('tabs.autoGroup.working') }).catch(() => undefined),
     })
-    const folded = idleGroups(tabs.groups(), tidyTabsOf(win), Date.now())
+    // Groups this run just made or added to stay open, so the tabs it moved are in view.
+    const fresh = new Set(grouped.touched)
+    const folded = idleGroups(tabs.groups(), tidyTabsOf(win), Date.now()).filter((id) => !fresh.has(id))
     for (const id of folded) tabs.updateGroup(id, { collapsed: true })
     const result: TidyResult = { closed: closed?.closed ?? 0, grouped: grouped.tabs, groups: grouped.groups, folded: folded.length, undo: null }
     if (result.closed + result.grouped + result.folded > 0) {

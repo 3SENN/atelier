@@ -206,7 +206,8 @@ export class RoutineRunner {
   /** ST-62: a scheduled run the budget stopped moves on to its next time, without a run record; the notice comes once a month. */
   #skipForBudget(routine: Routine): void {
     const now = this.#now()
-    this.#deps.store.upsert({ ...routine, nextRunAt: routine.schedule.kind === 'once' ? routine.nextRunAt : routine.enabled ? nextRunAfter(routine.schedule, now, routine.timeZone) : null })
+    // A one-off task keeps its time and runs once the budget allows; nothing to save, so the store isn't rewritten every tick.
+    if (routine.schedule.kind !== 'once') this.#deps.store.upsert({ ...routine, nextRunAt: routine.enabled ? nextRunAfter(routine.schedule, now, routine.timeZone) : null })
     const month = spendMonth(now)
     if (this.#budgetNoticeMonth === month) return
     this.#budgetNoticeMonth = month

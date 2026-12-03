@@ -159,8 +159,9 @@ export function createWebAppsFeature(): Feature {
 
   /** WA-02: an app window holds its one page. Any other tab it gets (a link, ⌘T, a reopened tab) goes to the browser, and the window closes with its page. */
   const keepOnePage = (win: WindowContext): void => {
-    win.tabs.on('created', (tab: Tab, info?: { moved?: boolean }) => {
-      if (info?.moved || win.tabs.all().length <= 1) return
+    // Any second page goes to the browser, a tab dragged in too: the window's own page is the one it opened with.
+    win.tabs.on('created', (tab: Tab) => {
+      if (win.tabs.all().length <= 1) return
       setImmediate(() => {
         if (appCtx && live(win) && win.tabs.find(tab.id) && win.tabs.all().length > 1) moveToBrowser(appCtx, win, tab.id)
       })

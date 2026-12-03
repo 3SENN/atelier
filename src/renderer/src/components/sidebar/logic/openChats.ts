@@ -18,6 +18,8 @@ export interface OpenChatsState {
   since: number
   /** False until the first chat list arrived and seeded the section. */
   seeded: boolean
+  /** SH-11a: chat id to when you last opened or brought it back; a quiet chat counts from the later of this and its activity. */
+  opened?: Record<string, number>
 }
 
 /** Chats the section starts with on first use: pinned ones plus a few recent ones. */
@@ -38,7 +40,11 @@ export function parseOpenChats(raw: unknown, now: number): OpenChatsState {
     for (const [id, at] of Object.entries(value.closed as Record<string, unknown>)) if (typeof at === 'number' && Number.isFinite(at)) closed[id] = at
   }
   const since = typeof value.since === 'number' && Number.isFinite(value.since) ? value.since : now
-  return { order: [...new Set(order)], closed, since, seeded: value.seeded === true }
+  const opened: Record<string, number> = {}
+  if (typeof value.opened === 'object' && value.opened !== null) {
+    for (const [id, at] of Object.entries(value.opened as Record<string, unknown>)) if (typeof at === 'number' && Number.isFinite(at)) opened[id] = at
+  }
+  return { order: [...new Set(order)], closed, since, seeded: value.seeded === true, opened }
 }
 
 const showable = (chat: ChatSummary): boolean => !chat.archived && !chat.draft
@@ -79,7 +85,10 @@ export function syncOpenChats(state: OpenChatsState, chats: readonly ChatSummary
   }
   order = [...added, ...order].slice(0, MAX_OPEN)
   const changed = !state.seeded || added.length > 0 || order.length !== state.order.length || Object.keys(closed).length !== Object.keys(state.closed).length
-  return changed ? { order, closed, since: state.since, seeded: true } : state
+  if (!changed) return state
+  const opened: Record<string, number> = {}
+  for (const [id, at] of Object.entries(state.opened ?? {})) if (byId.has(id)) opened[id] = at
+  return { order, closed, since: state.since, seeded: true, opened }
 }
 
 /**
@@ -96,18 +105,21 @@ export function closeQuietChats(state: OpenChatsState, chats: readonly ChatSumma
   const quiet = state.order.filter((id) => {
     const chat = byId.get(id)
     if (!chat || kept.has(id) || chat.pinned || chat.unread || chat.needsInput) return false
-    return chat.status !== 'running' && chat.status !== 'needs-approval' && now - chat.lastActiveAt >= maxAgeMs
+    // Opening or bringing a chat back counts too, so one you just reopened by hand stays.
+    const used = Math.max(chat.lastActiveAt, state.opened?.[id] ?? 0)
+    return chat.status !== 'running' && chat.status !== 'needs-approval' && now - used >= maxAgeMs
   })
   if (quiet.length === 0) return state
   return quiet.reduce((s, id) => closeChat(s, id, byId.get(id)?.lastActiveAt ?? 0, now), state)
 }
 
-/** Opens a chat at the top (opening it from All chats, or as a page). */
-export function openChat(state: OpenChatsState, id: string): OpenChatsState {
-  if (state.order.includes(id) && !(id in state.closed)) return state
+/** Opens a chat at the top (opening it from All chats, or as a page); a chat already open stays where it is. */
+export function openChat(state: OpenChatsState, id: string, now: number = Date.now()): OpenChatsState {
+  const opened = { ...state.opened, [id]: now }
+  if (state.order.includes(id) && !(id in state.closed)) return { ...state, opened }
   const closed = { ...state.closed }
   delete closed[id]
-  return { ...state, order: [id, ...state.order.filter((x) => x !== id)].slice(0, MAX_OPEN), closed }
+  return { ...state, order: [id, ...state.order.filter((x) => x !== id)].slice(0, MAX_OPEN), closed, opened }
 }
 
 /** Closes a chat row; it stays closed until the chat has activity after `now`. */
@@ -116,11 +128,15 @@ export function closeChat(state: OpenChatsState, id: string, lastActiveAt: numbe
 }
 
 /** Undo for the Chats header's Clear: the chats come back on top in the order they had, no longer closed. */
-export function reopenChats(state: OpenChatsState, ids: readonly string[]): OpenChatsState {
+export function reopenChats(state: OpenChatsState, ids: readonly string[], now: number = Date.now()): OpenChatsState {
   const back = new Set(ids)
   const closed = { ...state.closed }
-  for (const id of ids) delete closed[id]
-  return { ...state, order: [...ids, ...state.order.filter((x) => !back.has(x))].slice(0, MAX_OPEN), closed }
+  const opened = { ...state.opened }
+  for (const id of ids) {
+    delete closed[id]
+    opened[id] = now
+  }
+  return { ...state, order: [...ids, ...state.order.filter((x) => !back.has(x))].slice(0, MAX_OPEN), closed, opened }
 }
 
 /** The manual order after dragging a chat to `index`. */

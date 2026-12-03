@@ -147,6 +147,8 @@ describe('Group tabs: applying and undo', () => {
     expect(done.tabs).toBe(3)
     expect(done.groups).toBe(2)
     expect(win.list.map((g) => g.name)).toEqual(['Mail', 'a'])
+    // SH-69: Tidy tabs leaves the groups a run made or added to open.
+    expect(done.touched).toEqual(['g1', win.list.find((g) => g.name === 'a')?.id])
     expect(win.member.get('e')).toBe('g1')
     done.undo()
     expect(win.list.map((g) => g.id)).toEqual(['g1'])

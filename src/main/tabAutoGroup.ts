@@ -181,6 +181,8 @@ export interface GroupTarget {
 export interface AppliedGroups {
   tabs: number
   groups: number
+  /** The groups the run made or added tabs to (Tidy tabs leaves these open, SH-69). */
+  touched: string[]
   /** Ends the groups the run made and takes the tabs it added out of existing groups; the tabs stay where they are. */
   undo(): void
 }
@@ -211,6 +213,7 @@ export function applyTabGroupPlan(target: GroupTarget, plan: TabGroupPlan): Appl
   return {
     tabs,
     groups: joined.length + created.length,
+    touched: [...joined.map((j) => j.groupId), ...created],
     undo: () => {
       const now = new Set(target.groups().map((g) => g.id))
       for (const id of created) if (now.has(id)) target.ungroup(id)

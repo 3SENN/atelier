@@ -28,7 +28,7 @@ import { isExcluded, normalizeSite } from '@shared/exclusions'
 import { isFlagOn } from '@shared/flags'
 import type { Owner } from '@shared/services'
 import type { PageLeft, PageVisit, TimelineService } from '@shared/timeline'
-import type { CompleteInput } from '../agent/hostApi'
+import { BudgetReachedError, type CompleteInput } from '../agent/hostApi'
 import { log } from '../log'
 import { InsightsCache } from '../timeline/insights'
 import { groupSessions, siteInsights, summarizeDays, type Visit } from '../timeline/sessions'
@@ -296,6 +296,11 @@ export class ActivityManager {
           p.store.addNote({ at: now, title: mainT('core.mainManager.notes', { value: localDayKey(now) }), text: note })
           written++
         } catch (err) {
+          // ST-62: past the monthly budget the hour goes unnoted, quietly, so no note later claims the whole pause.
+          if (err instanceof BudgetReachedError) {
+            p.store.saveState({ notesThrough: now })
+            continue
+          }
           // Tried again at the next tick; a provider limit just delays the note.
           log.warn('activity', 'Hourly activity note failed', { profile: id, error: errorText(err) })
         }
