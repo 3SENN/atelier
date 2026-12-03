@@ -48,6 +48,7 @@
     "lucide-react": "1.77.0",
     "node-forge": "1.4.3",
     "onnxruntime-node": "1.31.1",
+    "pdf-lib": "1.17.1",
     "pdfjs-dist": "6.5.438",
     "qrcode-generator": "2.0.4",
     "three": "0.186.1",
