@@ -26,6 +26,7 @@ function images(over: Partial<ImageProcessor> = {}): ImageProcessor {
     prepareImage: async () => ({ bytes: new Uint8Array(100), mediaType: 'image/jpeg', width: 10, height: 10, thumbnail: 'data:image/webp;base64,AAAA' }),
     rasterizeSvg: async () => ({ bytes: new Uint8Array(50), mediaType: 'image/png', width: 10, height: 10, thumbnail: null }),
     pdfThumbnail: async () => null,
+    encode: async () => ({ bytes: new Uint8Array(3), mediaType: 'image/png', width: 1, height: 1 }),
     dispose: () => {},
     ...over,
   }

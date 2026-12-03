@@ -28,6 +28,8 @@ interface PreprocessApi {
   rasterizeSvg(input: { text: string; longEdge: number; maxPixels: number }): Promise<Prepared>
   /** The first page of a PDF as a thumbnail. */
   pdfThumbnail(input: { base64: string }): Promise<{ thumbnail: string }>
+  /** The image re-encoded as PNG, JPEG or WebP at its own size. */
+  encodeImage(input: { base64: string; mediaType: string; to: 'image/png' | 'image/jpeg' | 'image/webp'; quality: number; maxPixels: number }): Promise<Omit<Prepared, 'thumbnail'>>
 }
 
 /** Vector art has no natural resolution worth keeping; it is drawn this large (then capped). */
@@ -150,6 +152,44 @@ async function pdfThumbnail(input: { base64: string }): Promise<{ thumbnail: str
   }
 }
 
-const api: PreprocessApi = { version: 1, prepareImage, rasterizeSvg, pdfThumbnail }
+/**
+ * An image in another format at its full size (Save image as, PT-01). Decoding and
+ * re-encoding through a canvas drops EXIF and GPS, as prepareImage does. JPEG has no
+ * transparency, so it is drawn on white.
+ */
+async function encodeImage(input: { base64: string; mediaType: string; to: 'image/png' | 'image/jpeg' | 'image/webp'; quality: number; maxPixels: number }): Promise<Omit<Prepared, 'thumbnail'>> {
+  const blob = new Blob([bytesOf(input.base64)], { type: input.mediaType })
+  let source: Source
+  let width: number
+  let height: number
+  let release = (): void => undefined
+  if (input.mediaType === 'image/svg+xml') {
+    // An <img> never runs an SVG's scripts or loads what it references.
+    const url = URL.createObjectURL(blob)
+    release = () => URL.revokeObjectURL(url)
+    const img = new Image()
+    img.src = url
+    await img.decode()
+    source = img
+    width = img.naturalWidth || SVG_TARGET_EDGE
+    height = img.naturalHeight || SVG_TARGET_EDGE
+  } else {
+    const bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' })
+    release = () => bitmap.close()
+    source = bitmap
+    width = bitmap.width
+    height = bitmap.height
+  }
+  try {
+    const size = fitWithin(width, height, Math.max(width, height), input.maxPixels)
+    const canvas = draw(source, size.width, size.height, input.to === 'image/jpeg' ? '#ffffff' : undefined)
+    const out = await canvas.convertToBlob(input.to === 'image/png' ? { type: 'image/png' } : { type: input.to, quality: input.quality })
+    return { base64: await base64Of(out), mediaType: input.to, width: size.width, height: size.height }
+  } finally {
+    release()
+  }
+}
+
+const api: PreprocessApi = { version: 1, prepareImage, rasterizeSvg, pdfThumbnail, encodeImage }
 
 ;(globalThis as unknown as { atelierPreprocess: PreprocessApi }).atelierPreprocess = api

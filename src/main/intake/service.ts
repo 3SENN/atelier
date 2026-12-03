@@ -102,7 +102,7 @@ export function setupIntake(deps: IntakeDeps): Intake {
   const store = new Attachments({
     dir: join(deps.dataDir, 'attachments'),
     prepare: {
-      images: host.images ?? { prepareImage: async () => unavailable(), rasterizeSvg: async () => unavailable(), pdfThumbnail: async () => null, dispose: () => {} },
+      images: host.images ?? { prepareImage: async () => unavailable(), rasterizeSvg: async () => unavailable(), pdfThumbnail: async () => null, encode: async () => unavailable(), dispose: () => {} },
       pdf: host.pdf ?? { read: async () => ({ ok: false, error: 'broken' }) },
       heic: (path) => host.heic?.(path) ?? null,
       documentsOn: (chatId) => host.documentsOn?.(chatId) ?? false,

@@ -25,7 +25,18 @@ export interface ImageProcessor {
   rasterizeSvg(text: string): Promise<ImageResult>
   /** A first-page thumbnail, or null when it can't be drawn. */
   pdfThumbnail(bytes: Uint8Array): Promise<string | null>
+  /** The image at its own size in another format, without its metadata (Save image as, PT-01). */
+  encode(bytes: Uint8Array, mediaType: string, to: EncodeTarget): Promise<EncodedImage>
   dispose(): void
+}
+
+export type EncodeTarget = 'image/png' | 'image/jpeg' | 'image/webp'
+
+export interface EncodedImage {
+  bytes: Uint8Array
+  mediaType: EncodeTarget
+  width: number
+  height: number
 }
 
 export interface ImageResult {

@@ -92,6 +92,7 @@ describe('prepareFile', () => {
     prepareImage: async () => ({ bytes: new Uint8Array(5), mediaType: 'image/jpeg', width: 10, height: 20, thumbnail: 'data:image/webp;base64,AA==' }),
     rasterizeSvg: async () => ({ bytes: new Uint8Array(7), mediaType: 'image/png', width: 40, height: 20, thumbnail: null }),
     pdfThumbnail: async () => null,
+    encode: async () => ({ bytes: new Uint8Array(3), mediaType: 'image/png', width: 1, height: 1 }),
     dispose: () => {},
   })
   const deps = (over: Partial<PrepareDeps> = {}): PrepareDeps => ({
