@@ -182,7 +182,11 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
   readonly #now: () => number
   readonly #firstParty: Map<string, FirstPartyPack>
   #index: IndexFile = { version: 1, packs: [], indexes: [], lastUpdateCheck: null, seeded: false }
-  readonly #loaded = new Map<string, LoadedPack>()
+  readonly #loaded = new LoadedMap(() => {
+    this.#sorted = null
+  })
+  /** all(), sorted once for every change of #loaded: the runtime asks for it on every request a pack page makes. */
+  #sorted: LoadedPack[] | null = null
 
   /** Installed packs whose app files were stubbed at start-up, still to be checked against their hash. */
   readonly #toVerify = new Set<string>()
@@ -319,7 +323,8 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
   // ---- installed packs ----
 
   all(): LoadedPack[] {
-    return [...this.#loaded.values()].sort((a, b) => (a.firstParty === b.firstParty ? a.manifest.name.localeCompare(b.manifest.name) : a.firstParty ? 1 : -1))
+    this.#sorted ??= [...this.#loaded.values()].sort((a, b) => (a.firstParty === b.firstParty ? a.manifest.name.localeCompare(b.manifest.name) : a.firstParty ? 1 : -1))
+    return [...this.#sorted]
   }
 
   /** Packs that are on and loaded without problems: what the runtime applies. */
@@ -598,6 +603,8 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
     const entry = this.#entry(id)
     const pack = this.#loaded.get(id)
     if (!entry || !pack) return
+    // The daily check finds nothing new for nearly every pack: nothing to write, and nothing for the runtime to sync.
+    if (JSON.stringify(entry.update ?? null) === JSON.stringify(update)) return
     entry.update = update
     pack.entry.update = update
     this.#writeIndex()
@@ -838,6 +845,33 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
   clearLog(id: string): void {
     rmSync(this.#logPath(id), { force: true })
     this.emit('log', id)
+  }
+}
+
+/** The loaded packs, saying when they change, so what is derived from them (the sorted list) is made again only then. */
+class LoadedMap extends Map<string, LoadedPack> {
+  readonly #onChange: () => void
+
+  constructor(onChange: () => void) {
+    super()
+    this.#onChange = onChange
+  }
+
+  override set(key: string, value: LoadedPack): this {
+    super.set(key, value)
+    this.#onChange()
+    return this
+  }
+
+  override delete(key: string): boolean {
+    const had = super.delete(key)
+    if (had) this.#onChange()
+    return had
+  }
+
+  override clear(): void {
+    super.clear()
+    this.#onChange()
   }
 }
 

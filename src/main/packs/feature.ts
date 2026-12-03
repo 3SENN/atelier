@@ -167,11 +167,22 @@ export function createPacksFeature(): Feature {
         runtime.reloadPages(id)
       })
       stops.push(() => devLinks.dispose())
+      // Store changes come in bursts (an install, an update check, a companion writing a draft's files): which
+      // packs run is worked out again at once, and everything else is synced once, after the burst.
+      let syncing: ReturnType<typeof setImmediate> | null = null
       const onChanged = (): void => {
-        runtime.sync()
-        devLinks.sync()
-        publish()
+        runtime.invalidate()
+        if (syncing) return
+        syncing = setImmediate(() => {
+          syncing = null
+          runtime.sync()
+          devLinks.sync()
+          publish()
+        })
       }
+      stops.push(() => {
+        if (syncing) clearImmediate(syncing)
+      })
       store.on('changed', onChanged)
       store.on('shown', publish)
       // A log line changes only that pack's log: its page reads it again (at most twice a second), and the

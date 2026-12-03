@@ -198,6 +198,15 @@ export class PacksRuntime {
    */
   readonly #scopes = new Map<string, string>()
   readonly #problems = new Map<string, string[]>()
+  /**
+   * What the skills, the tweaks and the accents were last handed over for.
+   * Most store changes (a draft written, an index read, an update check)
+   * touch none of them, and handing them over again isn't free: the skills
+   * go to every window, and new tweak rules are applied again in every tab.
+   */
+  #skillsKey: string | null = null
+  #tweaksKey: string | null = null
+  #accentsKey: string | null = null
   readonly #stops: Array<() => void> = []
   /** Which packs run, wait and provide what (docs/apps.md › Services); settled on every sync. */
   #plugins: PluginState | null = null
@@ -1612,6 +1621,15 @@ Say it in ${languageName(language)}.`
     return this.#problems.get(packId) ?? []
   }
 
+  /**
+   * The packs changed and a sync is coming (feature.ts batches them): which
+   * packs run is worked out again on the next question, so nothing in
+   * between goes by the old answer (a pack just turned on runs at once).
+   */
+  invalidate(): void {
+    this.#plugins = null
+  }
+
   sync(): void {
     this.#plugins = resolvePlugins(this.#store.active().map((p) => ({ id: p.manifest.id, manifest: p.manifest })))
     for (const pack of this.#store.all()) if (!this.isRunning(pack.manifest.id)) this.router.forgetPack(pack.manifest.id)
@@ -1621,6 +1639,8 @@ Say it in ${languageName(language)}.`
       return !server || (lan && !server.lan)
     })
     const active = this.#running()
+    // Each pack as far as what it adds goes: its files (the hash) and when it was installed or reloaded.
+    const keyOf = (packs: LoadedPack[]): string => packs.map((p) => `${p.manifest.id}\u0000${p.entry.hash}\u0000${p.entry.updatedAt}`).join('\n')
     this.#problems.clear()
     const note = (id: string, problem: string): void => {
       this.#problems.set(id, [...(this.#problems.get(id) ?? []), problem])
@@ -1664,17 +1684,29 @@ Say it in ${languageName(language)}.`
         files.set(`pack:${pack.manifest.id}:${s.doc.name}`, new Map(s.files.map((f) => [f.path, f.data])))
       }
     }
-    if (skillStore) {
+    const skillsKey = `${builtinsOn}\n${keyOf(active.filter((p) => p.skills.length > 0))}`
+    if (skillStore && skillsKey !== this.#skillsKey) {
+      this.#skillsKey = skillsKey
       skillStore.setPackSkills(skills, (id, path) => files.get(id)?.get(path) ?? null)
       skillStore.setBuiltinsHidden(!builtinsOn)
     }
 
     // Tweaks.
-    setPackTweakRules(active.some((p) => (p.manifest.contributes.tweaks ?? []).length > 0) ? (url, isPrivate) => (isPrivate ? null : this.#tweakRules(url)) : null)
+    const tweakPacks = active.filter((p) => (p.manifest.contributes.tweaks ?? []).length > 0)
+    const tweaksKey = keyOf(tweakPacks)
+    if (tweaksKey !== this.#tweaksKey) {
+      this.#tweaksKey = tweaksKey
+      setPackTweakRules(tweakPacks.length > 0 ? (url, isPrivate) => (isPrivate ? null : this.#tweakRules(url)) : null)
+    }
 
     // Themes.
-    setPackAccents(active.flatMap((p) => (p.manifest.contributes.themes ?? []).map((t) => [packAccentChoice(p.manifest.id, t.id), t.accent.toLowerCase()] as [`pack:${string}`, string])))
-    packAccentEvents.emit('changed')
+    const accents = active.flatMap((p) => (p.manifest.contributes.themes ?? []).map((t) => [packAccentChoice(p.manifest.id, t.id), t.accent.toLowerCase()] as [`pack:${string}`, string]))
+    const accentsKey = JSON.stringify(accents)
+    if (accentsKey !== this.#accentsKey) {
+      this.#accentsKey = accentsKey
+      setPackAccents(accents)
+      packAccentEvents.emit('changed')
+    }
 
     // Per pack: one whose files and state are as they were keeps what it added; one that changed, went off,
     // waits or went away has its tools, tool host, cached cards and schemas taken down, and back if it runs.
@@ -1944,6 +1976,7 @@ Say it in ${languageName(language)}.`
     setPackCommandRunner(null)
     setPackTweakRules(null)
     setPackAccents([])
+    this.#skillsKey = this.#tweaksKey = this.#accentsKey = null
     this.tools.dispose()
     this.bridge.dispose()
   }
