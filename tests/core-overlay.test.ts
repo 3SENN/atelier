@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type { SurfacePolicy } from '@shared/overlay'
-import { EXIT_SAFETY_MS, SHADOW_BLEED, clipRect, compareStacking, exitDuration, growRect, placeSurface, resolveAnchorRect, shadowBleed, toCssPx, toWindowPx, unionRect, zIndexFor } from '@shared/overlayLayout'
+import { EXIT_SAFETY_MS, SHADOW_BLEED, clipRect, compareStacking, exitDuration, growRect, placeSurface, resolveAnchorRect, shadowBleed, shadowRoom, toCssPx, toWindowPx, unionRect, zIndexFor } from '@shared/overlayLayout'
 import { OverlayState, defaultPolicy } from '../src/main/overlayState'
 
 // The overlay host rules: the policy reducer, anchor maths, stacking
@@ -89,19 +89,73 @@ describe('the overlay policy reducer', () => {
   })
 
   it('leaves menus room for their shadow, hints a little, and full-size surfaces none (OV-01a)', () => {
-    expect(shadowBleed({ size: 'fixed', layer: 'menu' })).toBe(SHADOW_BLEED.menu)
-    expect(shadowBleed({ size: 'fixed', layer: 'modal' })).toBe(SHADOW_BLEED.menu)
-    expect(shadowBleed({ size: 'fixed', layer: 'hint' })).toBe(SHADOW_BLEED.hint)
-    expect(shadowBleed({ size: 'fill-tab', layer: 'hint' })).toBe(0)
-    expect(shadowBleed({ size: 'fill-window', layer: 'modal' })).toBe(0)
+    const menu = policy({ size: 'fixed', layer: 'menu', outsideClick: 'close' })
+    expect(shadowRoom(menu)).toBe('menu')
+    expect(shadowBleed(menu)).toBe(SHADOW_BLEED.menu)
+    expect(shadowBleed(policy({ size: 'fixed', layer: 'modal', outsideClick: 'ignore', blocksPage: true }))).toBe(SHADOW_BLEED.menu)
+    expect(shadowBleed(policy({ size: 'fixed', layer: 'hint', outsideClick: 'ignore' }))).toBe(SHADOW_BLEED.hint)
+    expect(shadowBleed(policy({ size: 'fill-tab', layer: 'hint' }))).toBe(0)
+    expect(shadowRoom(policy({ size: 'fill-window', layer: 'modal' }))).toBe('none')
     expect(SHADOW_BLEED.hint).toBeLessThan(SHADOW_BLEED.menu)
     expect(growRect({ x: 10, y: 20, width: 30, height: 40 }, 8)).toEqual({ x: 2, y: 12, width: 46, height: 56 })
     // A hint (the working pill) grows by the hint room; clipping to the window happens when main sizes the view.
-    const s = stateWith({ id: 'pill', surface: 'agent-pill', policy: { size: 'fixed', layer: 'hint' } })
+    const s = stateWith({ id: 'pill', surface: 'agent-pill', policy: { size: 'fixed', layer: 'hint', outsideClick: 'ignore' } })
     s.setRect('pill', { x: 700, y: 40, width: 160, height: 32 })
     const h = SHADOW_BLEED.hint
     expect(s.interactiveUnion({ x: 0, y: 0, width: 800, height: 600 })).toEqual({ x: 700 - h, y: 40 - h, width: 160 + 2 * h, height: 32 + 2 * h })
-    expect(clipRect(s.interactiveUnion({ x: 0, y: 0, width: 800, height: 600 })!, { x: 0, y: 0, width: 800, height: 600 })).toEqual({ x: 692, y: 32, width: 108, height: 48 })
+    expect(clipRect(s.interactiveUnion({ x: 0, y: 0, width: 800, height: 600 })!, { x: 0, y: 0, width: 800, height: 600 })).toEqual({ x: 700 - h, y: 40 - h, width: 100 + h, height: 32 + 2 * h })
+  })
+
+  it('gives what stays over a page in use only the small room, so a page click beside it is held at most that far (OV-01a)', () => {
+    // The find bar, a permission prompt, the agent notice, the autofill offer, what's new and the crash notice:
+    // menu or modal layer, but they ignore outside clicks and leave the page usable.
+    const overPage: Partial<SurfacePolicy>[] = [
+      { size: 'fixed', layer: 'menu', outsideClick: 'ignore', blocksPage: false, onTabSwitch: 'hide-until-return', focus: false },
+      { size: 'fixed', layer: 'menu', outsideClick: 'ignore', blocksPage: false, onTabSwitch: 'hide-until-return', focus: true },
+      { size: 'fixed', layer: 'modal', outsideClick: 'ignore', blocksPage: false, onTabSwitch: 'stay', focus: true },
+    ]
+    for (const p of overPage) {
+      expect(shadowRoom(policy(p))).toBe('hint')
+      expect(shadowBleed(policy(p))).toBe(SHADOW_BLEED.hint)
+    }
+    // A popover that closes on an outside click keeps the menu room: a press there closes it, as a page click would.
+    expect(shadowRoom(policy({ size: 'fixed', layer: 'menu', outsideClick: 'close', blocksPage: false }))).toBe('menu')
+    // A fixed dialog that blocks the page keeps it too: nothing under it is meant to be clicked.
+    expect(shadowRoom(policy({ size: 'fixed', layer: 'modal', outsideClick: 'ignore', blocksPage: true }))).toBe('menu')
+
+    // Main sizes the view to the find bar plus the small room, the same rect the renderer grows for its origin.
+    const s = stateWith({ id: 'find', surface: 'find-bar', tabId: 't1', policy: overPage[0] })
+    const bar = { x: 600, y: 60, width: 320, height: 44 }
+    s.setRect('find', bar)
+    expect(s.interactiveUnion({ x: 0, y: 0, width: 1200, height: 800 })).toEqual(growRect(bar, SHADOW_BLEED.hint))
+  })
+
+  it('never grows an empty rect, so a surface not drawn yet or hidden takes no room (OV-01a)', () => {
+    expect(growRect({ x: 0, y: 0, width: 0, height: 0 }, 16)).toEqual({ x: 0, y: 0, width: 0, height: 0 })
+    expect(growRect({ x: 40, y: 40, width: 0, height: 12 }, 6)).toEqual({ x: 40, y: 40, width: 0, height: 12 })
+    // The renderer reports an empty rect for a frame it hides or hasn't measured; main's view ignores it.
+    const s = stateWith({ id: 'menu', surface: 'command-bar', policy: { size: 'fixed', layer: 'menu' } })
+    s.setRect('menu', { x: 0, y: 0, width: 0, height: 0 })
+    expect(s.interactiveUnion({ x: 0, y: 0, width: 800, height: 600 })).toBeNull()
+  })
+
+  it('counts a tab-anchored surface whose tab has no pane as hidden, as the renderer does', () => {
+    const s = stateWith(
+      { id: 'prompt', surface: 'permission-prompt', tabId: 't1', policy: { size: 'fixed', layer: 'menu', outsideClick: 'ignore', focus: true } },
+      { id: 'menu', surface: 'command-bar', policy: { size: 'fixed', layer: 'menu', focus: true } },
+    )
+    s.setRect('prompt', { x: 100, y: 100, width: 300, height: 120 })
+    expect(s.focusOwner()?.id).toBe('menu')
+    expect(s.setPaneless('prompt', true)).toBe(true)
+    expect(s.setPaneless('prompt', true)).toBe(false)
+    expect(s.shown('interactive').map((i) => i.id)).toEqual(['menu'])
+    expect(s.interactiveUnion({ x: 0, y: 0, width: 800, height: 600 })).toBeNull()
+    s.beginClose('menu')
+    // The prompt can't take focus while it isn't drawn.
+    expect(s.focusOwner()).toBeNull()
+    expect(s.setPaneless('prompt', false)).toBe(true)
+    expect(s.focusOwner()?.id).toBe('prompt')
+    expect(s.interactiveUnion({ x: 0, y: 0, width: 800, height: 600 })).toEqual(growRect({ x: 100, y: 100, width: 300, height: 120 }, SHADOW_BLEED.hint))
   })
 
   it('gives focus to the newest focusable surface and reports modals and blockers', () => {

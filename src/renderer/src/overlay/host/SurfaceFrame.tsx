@@ -5,7 +5,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type { OverlayTier, Rect } from '@shared/overlay'
-import { EMPTY_RECT, exitDuration, placeSurface, zIndexFor } from '@shared/overlayLayout'
+import { EMPTY_RECT, exitDuration, placeSurface, shadowRoom, zIndexFor } from '@shared/overlayLayout'
 import { atelier } from '../../api'
 import { useMotion } from '../../ui/motion'
 import { surfaceModule } from '../registry'
@@ -116,6 +116,7 @@ export function SurfaceFrame({ item, tier }: { item: HostedInstance; tier: Overl
       data-surface={message.surface}
       data-layer={policy.layer}
       data-size={policy.size}
+      data-room={shadowRoom(policy)}
       data-exiting={exiting || undefined}
       data-placed={rect ? '' : undefined}
       tabIndex={-1}

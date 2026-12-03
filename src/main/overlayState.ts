@@ -25,8 +25,10 @@ export interface OverlayInstance {
   policy: SurfacePolicy | null
   /** The drawn rect in window CSS px, as the renderer reported it. */
   rect: Rect | null
-  /** Hidden while its tab is away (hide-until-return), or while its tab has no pane. */
+  /** Hidden while its tab is away (hide-until-return). */
   hidden: boolean
+  /** A tab-anchored surface whose tab has no pane right now: the renderer hides it, so it counts as hidden here too. */
+  paneless: boolean
   /** Set once closing started: the result is already delivered and the exit plays. */
   closing: boolean
 }
@@ -55,6 +57,11 @@ export function isWindowModal(p: SurfacePolicy): boolean {
   return p.tier === 'interactive' && p.layer === 'modal' && p.size !== 'fill-tab' && p.outsideClick === 'ignore'
 }
 
+/** Drawn by its renderer: not hidden until its tab returns, and its tab (if anchored to one) has a pane. */
+function isShown(i: OverlayInstance): boolean {
+  return !i.hidden && !i.paneless
+}
+
 export class OverlayState {
   readonly #instances = new Map<string, OverlayInstance>()
   #seq = 0
@@ -76,6 +83,7 @@ export class OverlayState {
       policy: null,
       rect: null,
       hidden: false,
+      paneless: false,
       closing: false,
     }
     this.#instances.set(instance.id, instance)
@@ -113,10 +121,10 @@ export class OverlayState {
     if (!i) return []
     // The tier is fixed by the shared list; a renderer can't move a surface across tiers.
     i.policy = { ...policy, tier: i.tier }
-    if (i.closing || i.hidden) return []
+    if (i.closing || !isShown(i)) return []
     const own = i.policy
     // Only surfaces whose policy is known: an unmounted one settles when it mounts.
-    const others = this.open().filter((o) => o.id !== id && o.policy !== null && !o.hidden)
+    const others = this.open().filter((o) => o.id !== id && o.policy !== null && isShown(o))
     if (isTransient(own)) {
       if (others.some((o) => isWindowModal(o.policy!))) return [id]
       if (others.some((o) => isTransient(o.policy!) && o.seq > i.seq)) return [id]
@@ -155,6 +163,14 @@ export class OverlayState {
   setHidden(id: string, hidden: boolean): void {
     const i = this.#instances.get(id)
     if (i) i.hidden = hidden
+  }
+
+  /** Records whether a tab-anchored surface's tab has a pane; true when that changed. */
+  setPaneless(id: string, paneless: boolean): boolean {
+    const i = this.#instances.get(id)
+    if (!i || i.paneless === paneless) return false
+    i.paneless = paneless
+    return true
   }
 
   /** What a tab switch does to each open surface (onTabSwitch). */
@@ -219,7 +235,7 @@ export class OverlayState {
 
   /** Instances drawn in a tier right now (exiting ones too: they are still on screen). */
   shown(tier: OverlayTier): OverlayInstance[] {
-    return this.all().filter((i) => i.tier === tier && !i.hidden)
+    return this.all().filter((i) => i.tier === tier && isShown(i))
   }
 
   /** The window CSS rect the interactive view must cover, or null when nothing is drawn. */
