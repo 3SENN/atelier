@@ -4,12 +4,14 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // Status cues for the sidebar: waiting chats, background arrivals for the
-// All chats icon, the header dots and the edge badges. Pure, so they are
+// All chats icon, the header dots, the edge badges and the closing-soon
+// marks (SH-73). Pure, so they are
 // unit-tested. A chat row's mood and corner mark come from the companion
 // presence store (useChatFace).
 import type { ChatSummary } from '@shared/chats'
 import { t } from '@shared/i18n/core'
 import type { DownloadInfo } from '@shared/services'
+import { closesInWords, closingSoonIn, type CloseAfter } from '@shared/tabs'
 
 /** Waiting for you: an approval or an answer. */
 export function needsYou(chat: Pick<ChatSummary, 'status' | 'needsInput'>): boolean {
@@ -77,6 +79,20 @@ export function edgeCues(rows: readonly CueRow[], view: { top: number; bottom: n
     if (row.top >= view.bottom - EDGE_SLACK && (below === null || row.cue === 'active')) below = row.cue
   }
   return { above, below }
+}
+
+/**
+ * SH-73: which entries (a tab's closesAt, a chat's leave time) are in their
+ * last stretch at `now`, each with the words for when ("in 2 days"). Empty
+ * with the setting at never.
+ */
+export function closingSoonMap(entries: readonly { id: string; at: number | null }[], now: number, choice: CloseAfter): Map<string, string> {
+  const soon = new Map<string, string>()
+  for (const { id, at } of entries) {
+    const left = closingSoonIn(at, now, choice)
+    if (left !== null) soon.set(id, closesInWords(left))
+  }
+  return soon
 }
 
 /** The dots a section header (or the toggle) shows at rest: needs-input wins its own dot, unread its own. */

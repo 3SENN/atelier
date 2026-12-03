@@ -136,6 +136,8 @@ export interface TabInfo {
   needsInput: boolean
   /** Pinned tabs come first in `TabsSnapshot.tabs`, survive restarts and are skipped by bulk close. */
   pinned: boolean
+  /** SH-72: kept open where it is: never closed by age, Tidy tabs or a bulk close; closing the tab itself still closes it. */
+  kept: boolean
   /** Playing sound right now (even when muted). */
   audible: boolean
   muted: boolean
@@ -155,6 +157,8 @@ export interface TabInfo {
   pageError: { kind: PageErrorKind; code: number; url: string } | null
   crashed: boolean
   unresponsive: boolean
+  /** SH-73: when the tab will close by age (Settings › General › Tabs), or null when it won't: pinned, kept, grouped, in view, not a web page, a site kept active, a private or app window, or the setting is never. */
+  closesAt: number | null
   // ── translate tab info ── (TR-01: the pill's translate button; absent or null when the page offers nothing)
   translate?: import('./translate').TabTranslate | null
   // ── reader tab info ── (RD-03: the pill's reader button; absent when the page isn't an article)

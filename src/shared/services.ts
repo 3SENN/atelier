@@ -435,11 +435,13 @@ export interface Services extends CoreServices, AddressServices, TabServices, Si
     /** Moves a tab within main's manual order; it stays inside its pinned or unpinned block. */
     move(tabId: string, index: number): void
     setPinned(tabId: string, pinned: boolean): void
+    /** SH-72: keeps a tab open where it is: closing by age, Tidy tabs and bulk closes leave it. */
+    setKept(tabId: string, kept: boolean): void
     setMuted(tabId: string, muted: boolean): void
     duplicate(tabId: string): void
     /** Bulk close (close others, below, all): pinned tabs are skipped. Returns how many closed. */
     closeMany(tabIds: string[]): number
-    /** The sidebar's Clear: closes every unpinned tab in this window. Null when there was none; the id undoes it. */
+    /** The sidebar's Clear: closes every unpinned tab in this window but kept ones (SH-72). Null when there was none; the id undoes it. */
     clearTabs(): { id: string; closed: number } | null
     /** Undo for clearTabs: brings those tabs back in place. Returns how many came back. */
     undoClearTabs(id: string): number

@@ -83,6 +83,7 @@ export const menus = {
   'menus.tabs.duplicate': 'Dupliceer tabblad',
   'menus.tabs.muteSite': 'Zet site op stil',
   'menus.tabs.unmuteSite': 'Zet geluid van site aan',
+  'menus.tabs.keepOpen': 'Houd tabblad open',
   'menus.tabs.searchTabsChats': 'Zoek in tabbladen en chats…',
   'menus.tabs.groupTabs': 'Groepeer tabbladen automatisch',
   'menus.tabs.tidyTabs': 'Ruim tabbladen op',

@@ -52,6 +52,8 @@ const tab = z.object({
   index: z.number().int().min(0),
   // SH-71: optional, so a session file from before still reads.
   lastActiveAt: z.number().finite().min(0).optional(),
+  // SH-72: optional too; only kept tabs carry it.
+  kept: z.boolean().optional(),
 })
 const group = z.object({ id: z.string().min(1).max(128), name: z.string().max(200), color: z.enum(GROUP_COLORS), collapsed: z.boolean() })
 const bounds = z.object({ x: z.number().finite(), y: z.number().finite(), width: z.number().finite().min(200).max(20_000), height: z.number().finite().min(150).max(20_000) })

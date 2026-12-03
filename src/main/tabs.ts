@@ -32,6 +32,8 @@ export interface Tab {
   agentChatId: string | null
   needsInput: boolean
   pinned: boolean
+  /** SH-72: kept open where it is; it travels with the tab to another window. */
+  kept: boolean
   lastActiveAt: number
   /** Set while the tab shows an atelier:// page drawn by the chrome. */
   internalUrl: string | null
@@ -50,6 +52,8 @@ export interface CreateTabOptions {
   /** 'top' is just below the pinned tabs. Without any placement the tab goes to the end. */
   position?: 'top' | 'end'
   pinned?: boolean
+  /** SH-72: comes back kept open (a restore, Undo, a reopen). */
+  kept?: boolean
   /** Join this group (new tab in group). */
   groupId?: string
   /** SH-23a: opened from the `afterId` tab (a link, a page's new tab, a search for a selection): it joins that tab's group, unless an agent drives that tab. */
@@ -117,8 +121,8 @@ export interface TabManagerEvents {
 /** Extra TabInfo fields a feature computes for a tab (groups, sleep, capture, errors). */
 export type TabDecorator = (tab: Tab) => Partial<TabInfo>
 
-/** The TabInfo fields beyond the basics (windowId to unresponsive). */
-type TabStateFields = Omit<TabInfo, 'id' | 'title' | 'url' | 'favicon' | 'loading' | 'canGoBack' | 'canGoForward' | 'agentControlled' | 'agentChatId' | 'needsInput' | 'pinned' | 'audible' | 'muted' | 'lastActiveAt' | 'crumbs'>
+/** The TabInfo fields beyond the basics (windowId to closesAt). */
+type TabStateFields = Omit<TabInfo, 'id' | 'title' | 'url' | 'favicon' | 'loading' | 'canGoBack' | 'canGoForward' | 'agentControlled' | 'agentChatId' | 'needsInput' | 'pinned' | 'kept' | 'audible' | 'muted' | 'lastActiveAt' | 'crumbs'>
 
 // Only mail links skip the ask; other app links reach the sites feature's 'openExternal' prompt.
 const EXTERNAL_SCHEMES = new Set(['mailto:'])
@@ -189,6 +193,7 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
       agentChatId: null,
       needsInput: false,
       pinned: options.pinned ?? false,
+      kept: options.kept ?? false,
       lastActiveAt: Date.now(),
       internalUrl: internal,
       requestedUrl: internal ? '' : url,
@@ -379,7 +384,7 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
     if (!asked && held && this.#closeGuard?.(held, () => this.find(id) && this.close(id, { keepOne, asked: true }))) return
     const [tab] = this.#tabs.splice(index, 1)
     if (!tab) return
-    this.#closed.push({ url: this.#urlOf(tab), title: this.info(tab).title, pinned: tab.pinned, index })
+    this.#closed.push({ url: this.#urlOf(tab), title: this.info(tab).title, pinned: tab.pinned, index, ...(tab.kept ? { kept: true } : {}) })
     if (this.#split && (this.#split.primaryId === id || this.#split.secondaryId === id)) this.#split = null
     if (this.#fullScreenId === id) this.#exitPageFullScreen()
     this.#recent = this.#recent.filter((r) => r !== id)
@@ -414,11 +419,12 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
   }
 
   /**
-   * The sidebar's Clear and Close All Tabs: closes every unpinned tab and
-   * keeps what Undo needs to put them back. Null when there was none.
+   * The sidebar's Clear and Close All Tabs: closes every unpinned tab but
+   * kept ones (SH-72) and keeps what Undo needs to put them back. Null when
+   * there was none.
    */
   clearUnpinned(): { id: string; closed: number } | null {
-    return this.closeWithUndo(this.#tabs.filter((tab) => !tab.pinned).map((tab) => tab.id))
+    return this.closeWithUndo(this.#tabs.filter((tab) => !tab.pinned && !tab.kept).map((tab) => tab.id))
   }
 
   /**
@@ -454,8 +460,8 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
     let toActivate: string | null = null
     for (const b of [...clear.tabs].sort((x, y) => x.index - y.index)) {
       if (!b.saved) continue
-      const { url, entries, index, groupId } = b.saved
-      const tab = this.create(url, { index: b.index, activate: false, history: { entries, index }, ...(groupId && this.#groups.get(groupId) ? { groupId } : {}) })
+      const { url, entries, index, groupId, kept } = b.saved
+      const tab = this.create(url, { index: b.index, activate: false, kept: kept === true, history: { entries, index }, ...(groupId && this.#groups.get(groupId) ? { groupId } : {}) })
       // SH-70: Undo counts as using the tabs (create stamps them now), so tabs closed by age don't close again at the next check.
       if (b.active) toActivate = tab.id
       restored++
@@ -474,7 +480,7 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
   reopenClosed(): boolean {
     const closed = this.#closed.pop()
     if (!closed) return false
-    this.create(closed.url, { index: closed.index, pinned: closed.pinned })
+    this.create(closed.url, { index: closed.index, pinned: closed.pinned, kept: closed.kept === true })
     return true
   }
 
@@ -576,6 +582,14 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
     if (pinned) this.#groups.remove([id])
     this.#tabs.splice(this.#pinnedCount(), 0, tab)
     this.#savePinned()
+    this.#changed()
+  }
+
+  /** SH-72: Keep open. Unlike pinning, the tab stays where it is; closing by age, Tidy tabs and Clear leave it. */
+  setKept(id: string, kept: boolean): void {
+    const tab = this.get(id)
+    if (tab.kept === kept) return
+    tab.kept = kept
     this.#changed()
   }
 
@@ -1029,7 +1043,7 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
       const active = Math.max(0, entries.findIndex((e) => e.url === url))
       history = trimHistory({ entries: entries.length ? entries : [{ url, title }], index: entries.length ? Math.min(nav.getActiveIndex(), entries.length - 1, Math.max(active, 0)) : 0 })
     }
-    return { url, title, pinned: tab.pinned, groupId: this.#groups.groupOf(tab.id), entries: history.entries, index: history.index, lastActiveAt: this.#lastUsed(tab) }
+    return { url, title, pinned: tab.pinned, groupId: this.#groups.groupOf(tab.id), entries: history.entries, index: history.index, lastActiveAt: this.#lastUsed(tab), ...(tab.kept ? { kept: true } : {}) }
   }
 
   /**
@@ -1050,9 +1064,10 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
     try {
       for (const item of saved) {
         if (!isRestorableUrl(item.url)) continue
+        const kept = item.kept === true
         const tab = isInternalUrl(item.url)
-          ? this.create(item.url, { activate: false, pinned: item.pinned })
-          : this.create('about:blank', { activate: false, pinned: item.pinned, history: { entries: item.entries.length ? item.entries : [{ url: item.url, title: item.title }], index: item.entries.length ? item.index : 0 } })
+          ? this.create(item.url, { activate: false, pinned: item.pinned, kept })
+          : this.create('about:blank', { activate: false, pinned: item.pinned, kept, history: { entries: item.entries.length ? item.entries : [{ url: item.url, title: item.title }], index: item.entries.length ? item.index : 0 } })
         if (item.groupId && !item.pinned) this.#groups.assign(tab.id, item.groupId)
         if (item.lastActiveAt !== undefined) ages.set(tab, item.lastActiveAt)
         created.push(tab)
@@ -1097,6 +1112,8 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
       pageError: null,
       crashed: alive && wc.isCrashed(),
       unresponsive: false,
+      // SH-73: the tabs feature fills in when closing by age would take the tab.
+      closesAt: null,
     } satisfies Partial<TabInfo>
     let out: Partial<TabInfo> = base
     for (const decorate of this.#decorators) out = { ...out, ...decorate(tab) }
@@ -1404,6 +1421,7 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
       agentChatId: tab.agentChatId,
       needsInput: tab.needsInput,
       pinned: tab.pinned,
+      kept: tab.kept,
       audible: !wc.isDestroyed() && wc.isCurrentlyAudible(),
       muted: !wc.isDestroyed() && wc.isAudioMuted(),
       lastActiveAt: tab.lastActiveAt,
@@ -1484,6 +1502,11 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
       index = after === -1 ? max : after + 1
     } else if (options.position === 'top') index = min
     return Math.min(max, Math.max(min, index))
+  }
+
+  /** The tab's address as its info has it, without building the info (decorators may ask). */
+  urlOf(tab: Tab): string {
+    return this.#urlOf(tab)
   }
 
   #urlOf(tab: Tab): string {

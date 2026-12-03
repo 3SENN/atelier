@@ -91,8 +91,13 @@ export const SETTINGS = defineSettings({
   mediaCard: { scope: 'app', schema: z.boolean(), default: false },
   nowPlayingButton: { scope: 'app', schema: z.boolean(), default: true }, // MD-01
   tabSleepMinutes: { scope: 'app', schema: z.number().int().min(5).max(1440).nullable(), default: 120 },
-  /** SH-70: off by default; closing a tab you might come back to is your call. */
-  autoCloseTabs: { scope: 'app', schema: z.enum(CLOSE_AFTER), default: 'never' as CloseAfter },
+  /**
+   * SH-70: on by default, after a week. Keep open (SH-72) holds a tab, the
+   * closing-soon cue (SH-73) warns first, and Never turns it off. Tabs from a
+   * session saved without ages (1.8.0) start as just used, so an update closes
+   * nothing in its first week.
+   */
+  autoCloseTabs: { scope: 'app', schema: z.enum(CLOSE_AFTER), default: 'week' as CloseAfter },
   /** SS-07b: sites whose tabs never sleep (registrable domains, or addresses as siteOfHost gives them: IPv6 without brackets), as Brave's "Always keep these sites active". */
   tabSleepExceptions: { scope: 'app', schema: z.array(z.string().min(1).max(253).regex(/^[a-z0-9.:-]+$/)).max(200), default: [] as string[] },
   memorySaver: { scope: 'app', schema: z.boolean(), default: true }, // resourceSaver.ts

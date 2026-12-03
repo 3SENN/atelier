@@ -79,6 +79,7 @@ export const menus = {
   'menus.tabs.duplicate': 'Duplicate Tab',
   'menus.tabs.muteSite': 'Mute Site',
   'menus.tabs.unmuteSite': 'Unmute Site',
+  'menus.tabs.keepOpen': 'Keep Tab Open',
   'menus.tabs.searchTabsChats': 'Search Tabs and Chats…',
   'menus.tabs.groupTabs': 'Group Tabs Automatically',
   'menus.tabs.tidyTabs': 'Tidy Tabs',

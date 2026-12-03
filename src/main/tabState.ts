@@ -72,6 +72,8 @@ export interface ClosedTab {
   pinned: boolean
   /** Where it sat in main's order, so it comes back in place. */
   index: number
+  /** SH-72: it comes back kept open. */
+  kept?: boolean
 }
 
 /** The ⇧⌘T stack, newest last. Blank tabs are not worth reopening, nor what `setSkip` names (a private chat's page, CH-30). */

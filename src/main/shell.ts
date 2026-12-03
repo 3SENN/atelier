@@ -60,6 +60,7 @@ export function shellServices({ window, tabs, chrome, theme }: { window: Browser
       setOrder: (entries) => tabs.setOrder(entries),
       move: (id, index) => tabs.move(id, index),
       setPinned: (id, pinned) => tabs.setPinned(id, pinned),
+      setKept: (id, kept) => tabs.setKept(id, kept),
       setMuted: (id, muted) => tabs.setMuted(id, muted),
       duplicate: (id) => void tabs.duplicate(id),
       closeMany: (ids) => tabs.closeMany(ids),

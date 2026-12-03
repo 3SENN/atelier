@@ -419,6 +419,8 @@ export function Sidebar(props: SidebarProps): ReactElement {
                   onClear={clearChats}
                   onReorder={reorderChat}
                   onRows={(chatRows) => void atelier.settings.set({ sidebar: { chatRows } })}
+                  leavesAt={openChats.leavesAt}
+                  closeAfter={options.closeChatsAfter}
                 />
               )}
               <TabsSection
@@ -440,6 +442,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                 pinnedCount={pinned.length}
                 focusId={focusId}
                 onDrop={dropList}
+                closeAfter={settings.autoCloseTabs}
               />
               {/* Empty space under the list moves the window, like the header. */}
               <div className="side-scroll__drag" aria-hidden />

@@ -91,7 +91,10 @@ vi.mock('electron', () => ({
 }))
 
 import type { SavedTab } from '@shared/windows'
-import { TabManager } from '../src/main/tabs'
+import { SETTINGS } from '@shared/settingsRegistry'
+import { closeAfterMs } from '@shared/tabs'
+import { closesAt, staleTabs, type TidyTab } from '../src/main/tabCleanup'
+import { TabManager, type Tab } from '../src/main/tabs'
 
 // TabManager itself, around fake page views: when a tab counts as used
 // (SH-70, SH-71), where new tabs go and which group they join (SH-23,
@@ -199,6 +202,83 @@ describe('when a tab was last used (SH-70, SH-71)', () => {
     expect(tabs.reopenClosed()).toBe(true)
     const reopened = tabs.all().find((t) => tabs.info(t).url === 'https://other.test/')
     expect(T0 + DAY - (reopened?.lastActiveAt ?? 0)).toBeLessThan(1000)
+  })
+})
+
+describe('a tab you keep open (SH-72)', () => {
+  const urlOf = (tabs: TabManager, url: string) => tabs.all().find((t) => tabs.info(t).url === url)
+
+  it('stays where it is, shows in its info and changes nothing else', () => {
+    const tabs = manager()
+    tabs.create('https://front.test/')
+    const tab = tabs.create('https://kept.test/', { activate: false })
+    const before = tabs.all().map((t) => t.id)
+    tabs.setKept(tab.id, true)
+    expect(tabs.info(tab).kept).toBe(true)
+    expect(tabs.info(tab).pinned).toBe(false)
+    expect(tabs.all().map((t) => t.id)).toEqual(before)
+    tabs.setKept(tab.id, false)
+    expect(tabs.info(tab).kept).toBe(false)
+  })
+
+  it('is left by Clear, like a pinned tab, but closes when you close it', () => {
+    const tabs = manager()
+    tabs.create('https://front.test/')
+    const kept = tabs.create('https://kept.test/', { activate: false })
+    tabs.create('https://loose.test/', { activate: false })
+    tabs.setKept(kept.id, true)
+    expect(tabs.clearUnpinned()?.closed).toBe(2)
+    expect(tabs.all().map((t) => tabs.info(t).url)).toEqual(['https://kept.test/'])
+    tabs.close(kept.id)
+    expect(urlOf(tabs, 'https://kept.test/')).toBeUndefined()
+  })
+
+  it('is saved in session.json only when kept, and comes back kept', () => {
+    const tabs = manager()
+    tabs.create('https://front.test/')
+    const kept = tabs.create('https://kept.test/', { activate: false })
+    tabs.setKept(kept.id, true)
+    const saved = tabs.serialize()
+    expect(saved.map((t) => t.kept)).toEqual([undefined, true])
+    const next = manager()
+    next.restore(saved, { lazy: true, activeIndex: 0 })
+    expect(next.all().map((t) => t.kept)).toEqual([false, true])
+  })
+
+  it('stays kept through Undo, ⇧⌘T and a move to another window', () => {
+    const tabs = manager()
+    tabs.create('https://front.test/')
+    const kept = tabs.create('https://kept.test/', { activate: false })
+    tabs.setKept(kept.id, true)
+    const done = tabs.closeWithUndo([kept.id])
+    expect(done?.closed).toBe(1)
+    expect(tabs.undoClear(done?.id ?? '')).toBe(1)
+    const back = urlOf(tabs, 'https://kept.test/')
+    expect(back?.kept).toBe(true)
+    tabs.close(back!.id)
+    expect(tabs.reopenClosed()).toBe(true)
+    const reopened = urlOf(tabs, 'https://kept.test/')
+    expect(reopened?.kept).toBe(true)
+    const other = manager()
+    other.create('https://other.test/')
+    other.adopt(tabs.release(reopened!.id))
+    expect(other.info(other.get(reopened!.id)).kept).toBe(true)
+  })
+})
+
+describe('an update from 1.8.0, with auto-close on by default (SH-70, SH-71)', () => {
+  it('closes nothing in the first week: tabs saved without an age start as just used', () => {
+    expect(SETTINGS.autoCloseTabs.default).toBe('week')
+    const tabs = manager()
+    // session.json from 1.8.0: no lastActiveAt on any tab.
+    tabs.restore([saved('https://a.test/'), saved('https://b.test/'), saved('https://c.test/')], { lazy: true, activeIndex: 0 })
+    const limit = closeAfterMs(SETTINGS.autoCloseTabs.default)
+    const tidy = (t: Tab): TidyTab => ({ id: t.id, url: tabs.urlOf(t), pinned: t.pinned, kept: t.kept, groupId: tabs.groupOf(t.id), lastActiveAt: t.lastActiveAt, keep: t.id === tabs.activeId() })
+    const all = tabs.all().map(tidy)
+    expect(staleTabs(all, T0 + 7 * DAY - 1, limit!)).toEqual([])
+    for (const t of all.filter((x) => !x.keep)) expect(closesAt(t, limit)).toBeGreaterThanOrEqual(T0 + 7 * DAY - 1000)
+    // A week on, the ones you never went back to may go.
+    expect(staleTabs(all, T0 + 7 * DAY + 1000, limit!)).toHaveLength(2)
   })
 })
 
