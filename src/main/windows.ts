@@ -317,7 +317,9 @@ export class WindowManager {
     if (!record) return false
     const target = this.focused()
     if (record.kind === 'window') {
-      this.open('normal', { saved: record.saved })
+      // SH-71: bringing a window back counts as using its tabs, as Undo does, so closing by age
+      // doesn't take them again at the next check. Saved ages are for the startup restore only.
+      this.open('normal', { saved: { ...record.saved, tabs: record.saved.tabs.map(({ lastActiveAt: _age, ...tab }) => tab) } })
       return true
     }
     if (!target) return false

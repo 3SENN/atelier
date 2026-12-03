@@ -32,9 +32,10 @@ export interface TidyTab {
 
 /**
  * Copies of a page that is open in another tab. Of each page's copies the one
- * you'd miss stays: the one in view, else a pinned one, else the one you used
- * last. A copy goes only when it is ungrouped or sits in the keeper's own
- * group; a copy you put in another group stays.
+ * you'd miss stays: the one in view, else a pinned one, else a grouped one (so
+ * a group keeps its tab), else the one you used last. A copy goes only when it
+ * is ungrouped or sits in the keeper's own group; a copy you put in another
+ * group stays.
  */
 export function duplicateTabs(tabs: readonly TidyTab[]): string[] {
   const byPage = new Map<string, TidyTab[]>()

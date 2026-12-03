@@ -19,7 +19,7 @@ import { nextTabId } from './tabRegistry'
 import type { SavedGroup, SavedTab } from '@shared/windows'
 import { showPageMenu } from './pageMenu'
 import { SPLIT_EVEN, SPLIT_RATIO_MAX, SPLIT_RATIO_MIN, type TabGroup, type TabMedia } from '@shared/tabs'
-import { TabGroupStore, gatherGroup, joinBlock, moveOne, skipCollapsed } from './tabGroups'
+import { TabGroupStore, clearOfBlocks, gatherGroup, joinBlock, moveOne, skipCollapsed } from './tabGroups'
 import { mainT } from './i18n/mainT'
 import { pagePasskeyArguments } from './signInCompat'
 
@@ -52,7 +52,7 @@ export interface CreateTabOptions {
   pinned?: boolean
   /** Join this group (new tab in group). */
   groupId?: string
-  /** SH-23a: opened from the `afterId` tab (a link, a page's new tab, a search for a selection): it joins that tab's group. */
+  /** SH-23a: opened from the `afterId` tab (a link, a page's new tab, a search for a selection): it joins that tab's group, unless an agent drives that tab. */
   inheritGroup?: boolean
   /** Restore this history when the tab is first shown, instead of loading `url` (lazy session restore). */
   history?: SavedHistory
@@ -194,12 +194,17 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
       requestedUrl: internal ? '' : url,
       ...(options.sandbox ? { sandbox: options.sandbox.session } : {}),
     }
-    this.#tabs.splice(this.#insertIndex(tab, options), 0, tab)
+    // SH-23a: a tab a grouped tab opens joins its group, unless an agent drives that tab (an agent's tabs stay out).
+    const opener = options.inheritGroup && options.afterId && !options.sandbox ? this.find(options.afterId) : undefined
+    const asked = options.groupId ?? (opener && !opener.agentControlled ? this.#groups.groupOf(opener.id) : null)
+    const groupId = asked && this.#groups.get(asked) && !tab.pinned ? asked : null
+    // A tab that doesn't join goes after the group it would land in, so the group stays one block (SH-23).
+    const index = clearOfBlocks(this.#tabs.map((t) => t.id), this.#insertIndex(tab, options), (id) => this.#groups.groupOf(id), groupId)
+    this.#tabs.splice(index, 0, tab)
     // A lazily restored tab keeps its history until it is first shown.
     const history = options.history && !internal ? trimHistory(options.history) : null
     if (history) this.#asleep.set(tab.id, { ...history, url: history.entries[history.index]?.url ?? url, title: history.entries[history.index]?.title ?? '' })
-    const groupId = options.groupId ?? (options.inheritGroup && options.afterId && !options.sandbox ? this.#groups.groupOf(options.afterId) : null)
-    if (groupId && this.#groups.get(groupId) && !tab.pinned) {
+    if (groupId) {
       this.#groups.add(groupId, [tab.id])
       this.#regroup(groupId)
     }
@@ -273,6 +278,8 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
     const target = resolveInternalUrl(url)
     const route = target ? parseInternalUrl(target) : null
     if (!target || !route) throw new Error(`Unknown ${BRAND_NAME} page ${url}.`)
+    // WA-02: a window that keeps to one page (an app window) hands its Atelier pages to the browser.
+    if (this.#handOff) return this.#handOff(url, { newTab, background })
     if (!newTab && !background && isDestinationUrl(target)) {
       this.showRail(target)
       return
@@ -294,6 +301,17 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
     } else {
       this.create(target, { activate: !background, afterId: this.#activeId ?? undefined })
     }
+  }
+
+  #handOff: ((url: string, options: { newTab: boolean; background: boolean }) => void) | null = null
+
+  /**
+   * WA-02: an app window draws no destinations and holds no second tab, so
+   * openInternal hands Atelier pages to `fn` (the browser window) instead of
+   * hiding the app's page behind a destination it can't show.
+   */
+  handOffPages(fn: ((url: string, options: { newTab: boolean; background: boolean }) => void) | null): void {
+    this.#handOff = fn
   }
 
   /** Shows a destination on the window-level surface, over the active tab. */
@@ -462,11 +480,16 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
 
   duplicate(id: string): Tab {
     const tab = this.get(id)
-    return this.create(this.#urlOf(tab), { afterId: id, inheritGroup: true })
+    // SH-23a: the copy joins the tab's group (an agent's tab too: you made the copy).
+    return this.create(this.#urlOf(tab), { afterId: id, groupId: this.#groups.groupOf(id) ?? undefined })
   }
 
   activate(id: string): void {
     const tab = this.get(id)
+    const now = Date.now()
+    // SH-70, SH-71: the tabs you leave were in use until now, not only when you came to them. A
+    // millisecond earlier, so the tab you come to stays the most recent.
+    for (const shown of this.#inView()) if (shown !== tab) shown.lastActiveAt = Math.max(shown.lastActiveAt, now - 1)
     // Choosing any tab (or a chat's tab) leaves the destination surface.
     this.#rail = null
     // Activating a tab outside the split pair leaves split view.
@@ -474,7 +497,7 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
     // Another tab can't come forward while a page fills the window.
     if (this.#fullScreenId && this.#fullScreenId !== tab.id) this.#exitPageFullScreen()
     this.#activeId = tab.id
-    tab.lastActiveAt = Date.now()
+    tab.lastActiveAt = now
     this.#recent = [tab.id, ...this.#recent.filter((r) => r !== tab.id)]
     // A normal activation clears the selection, opens a collapsed group and wakes a sleeping page.
     this.#selection = []
@@ -716,6 +739,17 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
   paneBounds(id: string): Bounds | null {
     if (this.#rail !== null) return null
     return this.#boundsFor(id)
+  }
+
+  /** The tabs in use: the active one and both sides of a split (behind a destination too). */
+  #inView(): Tab[] {
+    const ids = new Set([this.#activeId, this.#split?.primaryId, this.#split?.secondaryId])
+    return this.#tabs.filter((t) => ids.has(t.id))
+  }
+
+  /** When a tab was last used (SH-70, SH-71): now for a tab in use, else when you left it. */
+  #lastUsed(tab: Tab): number {
+    return this.#inView().includes(tab) ? Date.now() : tab.lastActiveAt
   }
 
   /** The tabs whose pages show right now (the active one, or both split panes). */
@@ -995,13 +1029,15 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
       const active = Math.max(0, entries.findIndex((e) => e.url === url))
       history = trimHistory({ entries: entries.length ? entries : [{ url, title }], index: entries.length ? Math.min(nav.getActiveIndex(), entries.length - 1, Math.max(active, 0)) : 0 })
     }
-    return { url, title, pinned: tab.pinned, groupId: this.#groups.groupOf(tab.id), entries: history.entries, index: history.index, lastActiveAt: tab.lastActiveAt }
+    return { url, title, pinned: tab.pinned, groupId: this.#groups.groupOf(tab.id), entries: history.entries, index: history.index, lastActiveAt: this.#lastUsed(tab) }
   }
 
   /**
    * Restores saved tabs. With `lazy`, each page loads with
    * its history only when it is first shown. Groups, the split and the
-   * active tab come back too when given.
+   * active tab come back too when given. A saved `lastActiveAt` comes back
+   * with its tab (the startup session restore); a tab saved without one
+   * counts as just used (a reopened window, SH-71).
    */
   restore(
     saved: SavedTab[],
@@ -1009,6 +1045,7 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
   ): void {
     this.#groups.restore(opts.groups ?? [])
     const created: Tab[] = []
+    const ages = new Map<Tab, number>()
     this.#restoring = true
     try {
       for (const item of saved) {
@@ -1017,8 +1054,7 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
           ? this.create(item.url, { activate: false, pinned: item.pinned })
           : this.create('about:blank', { activate: false, pinned: item.pinned, history: { entries: item.entries.length ? item.entries : [{ url: item.url, title: item.title }], index: item.entries.length ? item.index : 0 } })
         if (item.groupId && !item.pinned) this.#groups.assign(tab.id, item.groupId)
-        // SH-71: when you last used a tab survives a restart (a time from the future counts as now).
-        if (item.lastActiveAt !== undefined) tab.lastActiveAt = Math.min(item.lastActiveAt, Date.now())
+        if (item.lastActiveAt !== undefined) ages.set(tab, item.lastActiveAt)
         created.push(tab)
       }
     } finally {
@@ -1036,6 +1072,11 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
       this.openSplitWith(active === right ? right.id : left.id, active === right ? left.id : right.id)
       this.#splitRatio = clampRatio(split.ratio)
     }
+    // SH-71: when you last used a tab survives a restart (a time from the future counts as now). Set once
+    // the active tab is chosen, as choosing it marks the tab it leaves as just used; the tabs in view are in use now.
+    const now = Date.now()
+    const inView = this.#inView()
+    for (const [tab, at] of ages) if (!inView.includes(tab)) tab.lastActiveAt = Math.min(at, now)
     this.#changed()
   }
 

@@ -263,6 +263,7 @@ export const platform = {
   'platform.webApps.error.noWindow': 'Open eerst een browservenster.',
   'platform.webApps.error.notWeb': 'Alleen websites kun je als app bewaren.',
   'platform.webApps.error.tabGone': 'Dat tabblad is gesloten.',
+  'platform.webApps.error.private': 'In een privévenster kun je geen site als app bewaren.',
   // ── AP-01: every app in one place, and in the sidebar your way ──
   'platform.library.getMore': 'Meer apps',
   'platform.library.emptyAll': 'Open een site die je vaak gebruikt als app (klik met rechts op het tabblad), haal er een uit een pack, of kies Nieuwe app en een companion bouwt hem voor je.',

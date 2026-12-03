@@ -90,6 +90,8 @@ export async function organizeTabs(input: OrganizeTabsInput, win: WindowContext,
     case 'list': {
       const all = tabs.all().slice(0, ORGANIZE_TABS_MAX)
       const active = tabs.activeId()
+      const split = tabs.split()
+      const inView = new Set([active, split?.primaryId, split?.secondaryId])
       const list = all.map((t) => {
         const info = tabs.info(t)
         // Web pages only: an atelier:// page or a blank tab has no host ("atelier://history" would parse as one).
@@ -107,7 +109,8 @@ export async function organizeTabs(input: OrganizeTabsInput, win: WindowContext,
           pinned: t.pinned,
           group_id: tabs.groupOf(t.id),
           active: t.id === active,
-          minutes_since_used: Math.max(0, Math.round((now - t.lastActiveAt) / 60_000)),
+          // SH-71: the tab in view (a split side too) is in use now.
+          minutes_since_used: inView.has(t.id) ? 0 : Math.max(0, Math.round((now - t.lastActiveAt) / 60_000)),
         }
       })
       // CH-53: the list fits whole, so the block's closing tag is never cut; tabs that don't fit are counted.

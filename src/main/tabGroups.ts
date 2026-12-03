@@ -96,6 +96,22 @@ export function moveOne(
   return { ids: next, leaveGroup: false }
 }
 
+/**
+ * Where a new tab goes in the manual order so it doesn't split a group's
+ * block: `index`, or just past the block it would land inside when it
+ * doesn't join that group (`joining`). A tab opened next to a grouped tab
+ * without joining (Open with, a pack's app, an agent's tab) goes after the group.
+ */
+export function clearOfBlocks(ids: readonly string[], index: number, groupOf: (id: string) => string | null, joining: string | null = null): number {
+  const before = ids[index - 1]
+  const at = ids[index]
+  const group = before === undefined || at === undefined ? null : groupOf(before)
+  if (group === null || group === joining || groupOf(at ?? '') !== group) return index
+  let end = index
+  while (end < ids.length && groupOf(ids[end] ?? '') === group) end++
+  return end
+}
+
 /** One window's groups and who belongs to them. */
 export class TabGroupStore {
   #groups: TabGroup[] = []

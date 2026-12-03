@@ -16,6 +16,7 @@ import { menuTargets, rangeSelection, toggleSelection } from './logic/selection'
 import { folderList } from '@shared/bookmarks'
 import { ADD_TO_GROUP, BOOKMARK_IN, SPLIT_PAGE, SPLIT_WITH, groupMenu, splitRowMenu, tabMenu, type TabMenuContext } from './logic/menus'
 import { openTabsSurface } from '../../overlay/surfaces/tabs/open'
+import { isPrivateWindow } from '../../privateWindow'
 import { copyText } from './util'
 import { SPACE_MOVE_PREFIX, handleSpaceMenu, spaceSubmenu } from '../../workspace/spaceActions'
 
@@ -78,6 +79,7 @@ function contextFor({ tab, snapshot, shown, bookmarks }: TabMenuOptions, targets
     targets,
     groups: snapshot.groups ?? [],
     windowTabCount: snapshot.tabs.length,
+    privateWindow: isPrivateWindow(),
   }
 }
 

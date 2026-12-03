@@ -298,6 +298,13 @@ describe('menus', () => {
     expect(inSplit.some((i) => i.id === 'unbookmark')).toBe(true)
   })
 
+  it('offers Open as app for a website, but not in a private window (WA-02, SH-32b)', () => {
+    const tabs = [tab('a', { url: 'https://mail.test/' })]
+    const base = { tab: tabs[0] as TabInfo, tabs, split: null, closedCount: 0, bookmarked: false, splitCandidates: tabs }
+    expect(tabMenu(base).find((i) => i.id === 'save-app')?.enabled).toBe(true)
+    expect(tabMenu({ ...base, privateWindow: true }).some((i) => i.id === 'save-app')).toBe(false)
+  })
+
   it('switches the chat menu to its bulk version for several chats', () => {
     const one = chatMenu([chat('a', { unread: true })], { inSidebar: true }).map((i) => i.id)
     expect(one).toEqual(expect.arrayContaining(['open', 'open-new-tab', 'pin', 'mark-read', 'rename', 'duplicate', 'archive', 'export', 'close', 'delete']))

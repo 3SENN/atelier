@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('electron', () => ({ BrowserWindow: class {}, screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }) } }))
 
 import { GROUP_COLORS } from '@shared/tabs'
-import { TabGroupStore, cleanGroupName, gatherGroup, moveOne, nextGroupColor, skipCollapsed } from '../src/main/tabGroups'
+import { TabGroupStore, clearOfBlocks, cleanGroupName, gatherGroup, moveOne, nextGroupColor, skipCollapsed } from '../src/main/tabGroups'
 import { pickMediaCard, type MediaTabState } from '../src/main/mediaSessions'
 import { pipEligible } from '../src/main/pip'
 import { canSleep, type SleepCandidate } from '../src/main/tabSleep'
@@ -44,6 +44,20 @@ describe('tab groups (SH-23, SH-24)', () => {
       { kind: 'tab' as const, id: 'b' },
     ]
     expect(skipCollapsed(order, (id) => id === 'b')).toEqual(order.slice(0, 2))
+  })
+
+  it('places a new tab that doesn’t join a group after its block, never inside it (SH-23, SH-23a)', () => {
+    const ids = ['a', 'b', 'c', 'd']
+    const groupOf = (id: string): string | null => (id === 'b' || id === 'c' ? 'g' : null)
+    // After b (inside the block): past c, unless it joins the group.
+    expect(clearOfBlocks(ids, 2, groupOf)).toBe(3)
+    expect(clearOfBlocks(ids, 2, groupOf, 'g')).toBe(2)
+    expect(clearOfBlocks(ids, 2, groupOf, 'other')).toBe(3)
+    // At the block's edges and outside it nothing moves.
+    expect(clearOfBlocks(ids, 1, groupOf)).toBe(1)
+    expect(clearOfBlocks(ids, 3, groupOf)).toBe(3)
+    expect(clearOfBlocks(ids, 4, groupOf)).toBe(4)
+    expect(clearOfBlocks(['b', 'c'], 1, groupOf)).toBe(2)
   })
 
   it('moves a tab one place, hopping a whole group and leaving its own at the edge (SH-20)', () => {

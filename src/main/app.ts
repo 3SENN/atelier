@@ -570,7 +570,8 @@ export function startCore(deps: CoreDeps): CoreHandle {
     // form's POST body survive (sign-in compatibility). Links keep their implicit noopener.
     // Tabs an agent opens from its out-of-sight tab open out of sight too.
     if (web && tab && !tab.sandbox && (disposition === 'foreground-tab' || disposition === 'background-tab')) {
-      // SH-23a: a page's new tab joins the group of the tab that opened it, when it opens in that tab's window.
+      // SH-23a: a page's new tab joins the group of the tab that opened it, when it opens in that tab's window
+      // and no agent drives that tab (TabManager.create keeps an agent's tabs out, after the group).
       const placement = { activate: activate && !agentOutOfSight(win, tab), afterId: home === win ? tab.id : undefined, inheritGroup: home === win }
       return {
         action: 'allow',

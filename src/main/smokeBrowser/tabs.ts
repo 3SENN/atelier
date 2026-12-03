@@ -7,15 +7,19 @@ import { GROUP_COLORS } from '@shared/tabs'
 import { core } from '../app'
 import type { WindowContext } from '../features/types'
 import { Chrome, assert, sleep, waitFor } from '../smokeKit'
-import { tidyTabs, undoTidy } from '../features/tabs'
+import { closeUnusedTabs, tidyTabs, undoTidy } from '../features/tabs'
 import { registerScenario } from '../smokeClient'
+import { pressUndo } from './clear'
 import type { ShotSpec, SmokeCheck, SmokeContext } from './types'
 
 // The tabs smoke checks and light and dark shots: groups
 // collapse and skip their tabs in ⌘1–8, the selection drives bulk close,
-// split view takes its ratio and the empty pane's chooser, and the strip
-// sizes tabs. Every page is local (about:blank and atelier://); nothing
-// reaches the network.
+// split view takes its ratio and the empty pane's chooser, links join their
+// opener's group, tabs close by age with Undo, and the strip sizes tabs.
+// Every page is local (about:blank, atelier:// and the fixture server);
+// nothing reaches the network.
+
+const DAY = 24 * 60 * 60_000
 
 function firstWindow(ctx: SmokeContext): WindowContext {
   const win = core()?.windows.all().find((w) => w.chrome === ctx.chrome.ui)
@@ -152,7 +156,98 @@ const tidy: SmokeCheck = {
   },
 }
 
-export const checks: SmokeCheck[] = [groups, selection, split, tidy]
+/** A local page at `path` (its title and text), with `body` after it (links). */
+function fixture(ctx: SmokeContext, path: string, body = ''): string {
+  ctx.server.route(path, (_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    res.end(`<!doctype html><title>${path}</title><p>${path}</p>${body}`)
+  })
+  return `${ctx.server.http}${path}`
+}
+
+const groupLinks: SmokeCheck = {
+  name: 'a link a grouped page opens joins its group; one from a tab an agent drives stays out, after the group (SH-23a)',
+  async run(ctx) {
+    const child = fixture(ctx, '/group-links/child')
+    const url = fixture(ctx, '/group-links/opener', `<a id="one" href="${child}?one" target="_blank">One</a><a id="two" href="${child}?two" target="_blank">Two</a>`)
+    const opened = (query: string): string | undefined => ctx.tabs.all().find((t) => ctx.tabs.info(t).url.endsWith(`/group-links/child?${query}`))?.id
+    const opener = ctx.tabs.create(url, { activate: false })
+    const sibling = ctx.tabs.create(`${url}?sibling`, { activate: false })
+    let group: string | null = null
+    try {
+      group = ctx.tabs.createGroup([opener.id, sibling.id], 'Smoke links').id
+      await waitFor(() => !opener.view.webContents.isLoading() && opener.view.webContents.getURL() === url, 8000, 'the opener page')
+      // A real click on a target=_blank link: the page's new tab goes through the window-open handler (app.ts).
+      const click = (id: string): Promise<unknown> => opener.view.webContents.executeJavaScript(`document.getElementById(${JSON.stringify(id)}).click()`, true)
+      await click('one')
+      await waitFor(() => opened('one') !== undefined, 8000, 'the tab the link opened')
+      assert(ctx.tabs.groupOf(opened('one') ?? '') === group, 'the link’s tab joins the opener’s group')
+      // The same link while an agent drives the page: the agent's tab stays out, after the group's block.
+      ctx.tabs.setAgentControlled(opener.id, true)
+      await click('two')
+      await waitFor(() => opened('two') !== undefined, 8000, 'the tab the agent’s page opened')
+      const agents = opened('two') ?? ''
+      assert(ctx.tabs.groupOf(agents) === null, 'a tab opened from a tab an agent drives joined its group')
+      const ids = ctx.tabs.all().map((t) => t.id)
+      const block = ids.flatMap((id, i) => (ctx.tabs.groupOf(id) === group ? [i] : []))
+      const [first, last] = [Math.min(...block), Math.max(...block)]
+      assert(last - first + 1 === block.length, `the group is no longer one block: ${JSON.stringify(block)}`)
+      assert(ids.indexOf(agents) === last + 1, 'the agent’s tab goes right after the group')
+    } finally {
+      ctx.tabs.setAgentControlled(opener.id, false)
+      const leftover = ctx.tabs.all().filter((t) => ctx.tabs.info(t).url.includes('/group-links/')).map((t) => t.id)
+      for (const id of leftover) if (ctx.tabs.find(id) && ctx.tabs.all().length > 1) ctx.tabs.close(id)
+      if (group && ctx.tabs.groups().some((g) => g.id === group)) ctx.tabs.ungroup(group)
+    }
+  },
+}
+
+const closeByAge: SmokeCheck = {
+  name: 'tabs nobody used for a day close by themselves: normal windows only, not in view, grouped or kept active; Undo brings them back as used (SH-70, SH-71)',
+  async run(ctx) {
+    const app = core()
+    assert(app, 'the app')
+    const keepSites = ctx.settings.get().tabSleepExceptions
+    const id = app.windows.open('normal', { url: fixture(ctx, '/unused/front') })
+    try {
+      await waitFor(() => Boolean(app.windows.get(id)), 8000, 'the window for closing by age')
+      const win = app.windows.get(id)!
+      await waitFor(() => !win.chrome.isLoading() && win.tabs.all().length === 1, 10_000, 'its chrome and first tab')
+      const urlOf = (tabId: string): string => {
+        const t = win.tabs.find(tabId)
+        return t ? win.tabs.info(t).url : ''
+      }
+      const front = win.tabs.all()[0]!
+      const loose = win.tabs.create(fixture(ctx, '/unused/loose'), { activate: false })
+      const grouped = win.tabs.create(fixture(ctx, '/unused/grouped'), { activate: false })
+      win.tabs.createGroup([grouped.id], 'Smoke unused')
+      await waitFor(() => [loose.id, grouped.id].every((t) => urlOf(t).includes('/unused/') && win.tabs.find(t)?.view.webContents.isLoading() === false), 8000, 'the pages to load')
+      // Every tab last used two days ago.
+      for (const t of win.tabs.all()) t.lastActiveAt = Date.now() - 2 * DAY
+      assert((await closeUnusedTabs({ ...win, kind: 'private' }, 'day')) === 0, 'a private window’s tabs closed by age')
+      assert((await closeUnusedTabs(win, 'never')) === 0, 'tabs closed by age with the setting at never')
+      // SS-07b: a site you keep active stays.
+      ctx.settings.update({ tabSleepExceptions: ['127.0.0.1'] })
+      assert((await closeUnusedTabs(win, 'day')) === 0, 'a site kept active closed by age')
+      ctx.settings.update({ tabSleepExceptions: keepSites })
+      const closed = await closeUnusedTabs(win, 'day')
+      assert(closed === 1 && !win.tabs.find(loose.id), `only the loose tab closes (closed ${closed})`)
+      assert(win.tabs.find(front.id) && win.tabs.find(grouped.id), 'the tab in view or the grouped one closed')
+      await pressUndo(win)
+      await waitFor(() => win.tabs.all().some((t) => urlOf(t.id).endsWith('/unused/loose')), 6000, 'the closed tab back after Undo')
+      const back = win.tabs.all().find((t) => urlOf(t.id).endsWith('/unused/loose'))!
+      assert(win.tabs.isAsleep(back.id), 'Undo brings the tab back asleep')
+      // SH-71: Undo counts as using it, so the next check leaves it.
+      assert(Date.now() - back.lastActiveAt < 60_000, 'the tab Undo brought back kept its old age')
+      assert((await closeUnusedTabs(win, 'day')) === 0, 'the tab Undo brought back closed again at the next check')
+    } finally {
+      ctx.settings.update({ tabSleepExceptions: keepSites })
+      app.windows.closeNow(id)
+    }
+  },
+}
+
+export const checks: SmokeCheck[] = [groups, selection, split, tidy, groupLinks, closeByAge]
 
 const groupColours: ShotSpec = {
   name: 'tabs-group-colours',

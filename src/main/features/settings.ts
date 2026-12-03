@@ -34,6 +34,7 @@ import { writeAtomic } from '../settings'
 import { measureStorage, storageCategories } from '../storage'
 import { ChatSizes, registerCoreStorage, removeChatImages } from '../coreStorage'
 import { clampZoom, zoomPatch } from '../uiZoom'
+import { browserWindowFor } from '../webApps'
 import { followingLanguages } from './i18n'
 import type { AppContext, Feature, WindowContext } from './types'
 
@@ -90,7 +91,10 @@ function focusWindow(win: WindowContext): void {
 }
 
 function focusTarget(ctx: AppContext, target: NotificationTarget): void {
-  const win = (target.windowId !== undefined ? ctx.windows.get(target.windowId) : undefined) ?? ctx.windows.focused()
+  let win = (target.windowId !== undefined ? ctx.windows.get(target.windowId) : undefined) ?? ctx.windows.focused()
+  // WA-02: an app window keeps to its page; anything but its own tab opens in the browser window behind it
+  // (with none open, the app window hands the page on and a browser window opens).
+  if (win?.kind === 'app' && !(target.tabId && win.tabs.find(target.tabId))) win = browserWindowFor(win, ctx.windows.byRecent().filter((w) => !w.window.isDestroyed())) ?? win
   if (!win) return
   focusWindow(win)
   if (target.chatId) win.tabs.openInternal(`atelier://chat/${target.chatId}`)

@@ -40,6 +40,8 @@ export interface TabMenuContext {
   windowTabCount?: number
   /** The bookmark folders, for Bookmark In (SH-19); without them the item saves to the bar. */
   bookmarkFolders?: readonly { id: string; title: string; depth: number }[]
+  /** A private window's menu has no Open as app (WA-02, SH-32b): an app is kept and opens outside the window. */
+  privateWindow?: boolean
 }
 
 /** Save the page in a folder: `bookmark-in:<folder id>`. */
@@ -62,7 +64,7 @@ export function canAutoGroup(tabs: readonly TabInfo[], groups: readonly TabGroup
  * The tab context menu (SH-19). With several selected tabs it becomes the
  * bulk version: counts on bulk items, and split pairs the two directly.
  */
-export function tabMenu({ tab, tabs, split, closedCount, bookmarked, splitCandidates, targets: given, groups = [], windowTabCount, bookmarkFolders = [] }: TabMenuContext): MenuItemSpec[] {
+export function tabMenu({ tab, tabs, split, closedCount, bookmarked, splitCandidates, targets: given, groups = [], windowTabCount, bookmarkFolders = [], privateWindow = false }: TabMenuContext): MenuItemSpec[] {
   const targets = given && given.length > 0 ? given : [tab]
   const n = targets.length
   const many = n > 1
@@ -158,8 +160,8 @@ export function tabMenu({ tab, tabs, split, closedCount, bookmarked, splitCandid
             },
           ]
         : [{ id: 'bookmark', label: t('tabs.sidebarMenus.bookmarkPage'), enabled: web }]),
-    // WA-01, WA-02: a site you use a lot, kept as an app in its own window (Workspace › Apps).
-    { id: 'save-app', label: t('platform.webApps.openAsApp'), enabled: web },
+    // WA-01, WA-02: a site you use a lot, kept as an app in its own window (Workspace › Apps); never from a private window.
+    ...(privateWindow ? [] : [{ id: 'save-app', label: t('platform.webApps.openAsApp'), enabled: web }]),
     sep(3),
     { id: 'close', label: t('tabs.sidebarMenus.closeTab'), accelerator: 'CmdOrCtrl+W' },
     { id: 'close-others', label: unpinnedOthers > 1 ? t('tabs.sidebarMenus.closeOtherTabs', { unpinnedOthers }) : t('tabs.sidebarMenus.closeOtherTabs2'), enabled: unpinnedOthers > 0 },
