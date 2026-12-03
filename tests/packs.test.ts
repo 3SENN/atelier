@@ -6,6 +6,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import Ajv from 'ajv'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BRAND_NAME } from '@shared/branding'
 
@@ -267,6 +268,34 @@ describe('validatePack', () => {
   it('enforces size and count limits', () => {
     const big = pack(manifest(), { 'big.txt': 'x'.repeat(2 * 1024 * 1024 + 1) })
     expect(validatePack(big).ok).toBe(false)
+  })
+})
+
+describe('checking tool schemas', () => {
+  const withSchema = (inputSchema: Record<string, unknown>): PackFiles =>
+    pack(manifest({ contributes: { tools: [{ name: 'go', description: 'Go.', inputSchema, module: 't.js' }] } }), { 't.js': 'export async function run() {}' })
+
+  it('checks a schema with an $id as often as it is asked', () => {
+    const files = withSchema({ $id: 'https://x.test/go-input', type: 'object', properties: { a: { type: 'string' } } })
+    expect(validatePack(files).ok).toBe(true)
+    expect(validatePack(files).ok).toBe(true)
+  })
+
+  it('keeps no compiled schema around, however many packs it checks', () => {
+    const compile = vi.spyOn(Ajv.prototype, 'compile')
+    try {
+      validatePack(withSchema({ type: 'object', properties: { first: { type: 'string' } } }))
+      const ajv = compile.mock.contexts[0] as unknown as { _cache: Map<unknown, unknown> }
+      const before = ajv._cache.size
+      for (let i = 0; i < 50; i++) expect(validatePack(withSchema({ type: 'object', properties: { [`p${i}`]: { type: 'number', description: String(i) } } })).ok).toBe(true)
+      expect(ajv._cache.size).toBe(before)
+      // The same pack again compiles nothing: the answer is kept by the schema's text.
+      const calls = compile.mock.calls.length
+      for (let i = 0; i < 20; i++) validatePack(withSchema({ type: 'object', properties: { p1: { type: 'number', description: '1' } } }))
+      expect(compile.mock.calls.length).toBe(calls)
+    } finally {
+      compile.mockRestore()
+    }
   })
 })
 

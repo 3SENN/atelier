@@ -81,7 +81,7 @@ import { appRoot } from '../resources'
 import { languageName } from '../translate/engines'
 import { createBridge, type AiRequest, type AiTurn, type Bridge, type FilesOp, type PackContext, type ServerOp, type WorldsOp } from './bridge'
 import { LocalServers, type ServerIndicator } from './localServers'
-import type { PackFiles } from './manifest'
+import { compileReleased, type PackFiles } from './manifest'
 import { createPackSandbox, toolHostHtml, toolHostScript, type PackMode, type PackSandbox } from './sandbox'
 import { DevEnv, packEnv, withSecretHeaders } from './secrets'
 import { INDEX_SIGNINS, PackSignIns, effectiveAuth, type EffectiveAuth } from './signIns'
@@ -920,7 +920,7 @@ Say it in ${languageName(language)}.`
   async #aiJson(ctx: PackContext, r: AiRequest & { schema: Record<string, unknown> }): Promise<unknown> {
     let check: ValidateFunction
     try {
-      check = this.#ajv.compile({ ...r.schema })
+      check = compileReleased(this.#ajv, { ...r.schema })
     } catch (err) {
       throw new Error(`The schema isn’t valid JSON Schema: ${err instanceof Error ? err.message : String(err)}`)
     }
@@ -1058,7 +1058,7 @@ Say it in ${languageName(language)}.`
     const key = `${packId}\u0000${service}\u0000${method}`
     let fn = this.#validators.get(key)
     if (!fn) {
-      fn = this.#ajv.compile({ ...schema, type: 'object' })
+      fn = compileReleased(this.#ajv, { ...schema, type: 'object' })
       this.#validators.set(key, fn)
     }
     return fn
