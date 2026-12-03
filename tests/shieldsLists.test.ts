@@ -122,6 +122,48 @@ describe('filter lists (PV-12, PV-13)', () => {
     expect(build).toHaveBeenCalledTimes(1)
   })
 
+  it('runs again when the lists or filters changed during a rebuild, so a filter saved mid-run is never dropped', async () => {
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((done) => (release = done))
+    const builds: string[] = []
+    const t = setup({
+      build: async (req) => {
+        builds.push(req.custom)
+        if (builds.length === 1) await gate
+        return { ok: true, bytes: new Uint8Array([builds.length]), rules: MIN_ENGINE_RULES + 1, customRules: req.custom ? 1 : 0 }
+      },
+    })
+    const first = t.lists.update()
+    await new Promise((done) => setTimeout(done, 0))
+    t.settings.custom = '||saved-mid-run.example^'
+    const second = t.lists.update()
+    release()
+    await Promise.all([first, second])
+    expect(builds).toEqual(['', '||saved-mid-run.example^'])
+    expect(await t.lists.fresh()).toBe(true)
+  })
+
+  it('treats an engine file it didn’t write (Ghostery rebuilt it after an update, or it was deleted) as stale', async () => {
+    const t = setup()
+    await t.lists.ensure()
+    expect(await t.lists.fresh()).toBe(true)
+    writeFileSync(t.deps.enginePath, 'rebuilt by someone else')
+    const { utimesSync } = await import('node:fs')
+    utimesSync(t.deps.enginePath, new Date(), new Date(Date.now() + 60_000))
+    expect(await t.lists.fresh()).toBe(false)
+    await t.lists.ensure()
+    expect(t.swapped).toHaveLength(2)
+  })
+
+  it('shows a scheduled rebuild at once, and settles back when nothing needed doing', async () => {
+    const t = setup()
+    await t.lists.ensure()
+    t.lists.pending()
+    expect(t.lists.status().state).toBe('updating')
+    await t.lists.ensure()
+    expect(t.lists.status().state).toBe('idle')
+  })
+
   it('recognises lists and their changes', () => {
     expect(looksLikeAdList(LIST)).toBe(true)
     expect(looksLikeAdList('<html>error</html>')).toBe(false)

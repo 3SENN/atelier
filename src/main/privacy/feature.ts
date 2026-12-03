@@ -15,6 +15,7 @@ import { isWebPartition } from '../features/sitesSafety'
 import type { AppContext, Feature } from '../features/types'
 import { log } from '../log'
 import { profileDataDir } from '../profiles/paths'
+import { profileOfContents } from '../profiles/windowProfiles'
 import { sites } from '../sites'
 import type { Tab } from '../tabs'
 import { webRequestHooks, type WebRequestHooks } from '../webRequest'
@@ -254,11 +255,15 @@ export function createPrivacyPackFeature(): Feature {
 
   /** PV-18: a site's cookies and storage, for every origin it had (and the whole site's cookies, subdomains included). */
   const clearSite = async (session: Session, site: string, seen: string[]): Promise<void> => {
-    for (const origin of originsToClear(site, seen)) {
+    // The origins seen now, and those recorded with the profile (subdomains used before the last quit).
+    const store = privacyExceptions.storeFor(session)
+    const recorded = store?.forgetOriginsOf(site) ?? []
+    for (const origin of originsToClear(site, [...seen, ...recorded])) {
       await session.clearStorageData({ origin, storages: ['cookies', 'filesystem', 'indexdb', 'localstorage', 'shadercache', 'serviceworkers', 'cachestorage'] }).catch(() => undefined)
     }
     const cookies = await session.cookies.get({ domain: site }).catch(() => [])
     await Promise.all(cookies.map((c) => session.cookies.remove(`http${c.secure ? 's' : ''}://${(c.domain ?? site).replace(/^\./, '')}${c.path ?? '/'}`, c.name).catch(() => undefined)))
+    store?.clearForgetOrigins(site)
     log.info('privacy', 'Forgot a closed site', { cookies: cookies.length })
   }
 
@@ -318,8 +323,9 @@ export function createPrivacyPackFeature(): Feature {
       trackersBlocked: p?.trackers ?? 0,
       blocking,
       cookieBanner: settings().hideCookieBanners ? (p?.banner ?? 'none') : 'off',
-      // Protections down (ads and trackers allowed here) turns fingerprinting protection off too, as Shields down does.
-      fingerprinting: (ctx?.settings.get().fingerprintProtection ?? true) && rule !== 'allow',
+      // As the page config decides it (sitesSafety.ts): the tab's own profile's switch, never on sign-in pages, and off
+      // where protections are down (ads and trackers allowed here), as Shields down does.
+      fingerprinting: (ctx?.settings.getFor(profileOfContents(wc)).fingerprintProtection ?? true) && rule !== 'allow' && !isSignInUrl(url),
       forget: privacyExceptions.storeFor(wc.session)?.has('forget', siteOfHost(host) ?? host) ?? false,
     }
   }
@@ -343,6 +349,7 @@ export function createPrivacyPackFeature(): Feature {
       // ---- PV-18: forget a marked site once its last tab closes ----
       forgetter = new SiteForgetter({
         forgets: (session, site) => privacyExceptions.storeFor(session as Session)?.has('forget', site) ?? false,
+        remember: (session, site, origin) => privacyExceptions.storeFor(session as Session)?.noteForgetOrigin(site, origin),
         clear: (session, site, origins) => clearSite(session as Session, site, origins),
         // The smoke test checks the clearing itself without waiting half a minute.
         ...(app.smoke ? { delayMs: 300 } : {}),
@@ -384,6 +391,8 @@ export function createPrivacyPackFeature(): Feature {
         if (next.adblock !== previous.adblock) refreshAll() // SH-37b
         if (JSON.stringify(next.adblockLists) !== JSON.stringify(previous.adblockLists) || next.adblockCustomFilters !== previous.adblockCustomFilters || (next.adblock && !previous.adblock)) {
           if (rebuild) clearTimeout(rebuild)
+          // Settings shows the rebuild from the moment it is scheduled, so its row follows it (PV-13).
+          filters?.pending()
           rebuild = setTimeout(() => void filters?.ensure(), 1500)
           rebuild.unref?.()
         }
@@ -440,8 +449,11 @@ export function createPrivacyPackFeature(): Feature {
           setException: async (kind: PrivacyExceptionKind, host: string, on: boolean) => {
             const store = privacyExceptions.storeFor(win.session)
             if (!store) throw new Error('This window has no profile to save that in.')
-            // PV-18: a site is forgotten as a whole (its registrable domain), whichever of its hosts asked.
-            store.set(kind, kind === 'forget' ? (siteOfHost(host) ?? host) : host, on)
+            // PV-18: a site is forgotten as a whole (its registrable domain), whichever of its hosts asked; marked mid-visit,
+            // the origins it already used are recorded, so a clear after a restart reaches them too.
+            const stored = kind === 'forget' ? (siteOfHost(host) ?? host) : host
+            store.set(kind, stored, on)
+            if (kind === 'forget' && on) for (const origin of forgetter?.seenOrigins(win.session, stored) ?? []) store.noteForgetOrigin(stored, origin)
             const key = hostKey(host)
             if (kind === 'cookieBanners') reapply((wc) => wc.session === win.session && webHost(wc.getURL()) === key)
             return exceptionsOf(win.session)

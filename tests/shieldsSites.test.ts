@@ -10,6 +10,10 @@ import { withoutReporting } from '../src/main/privacy'
 import { farblingSeed } from '../src/main/privacy/fingerprint'
 import { FORGET_DELAY_MS, SiteForgetter, originsToClear, siteAndOrigin } from '../src/main/privacy/forget'
 import { canSleep, keptActive } from '../src/main/tabSleep'
+import { MAX_FORGET_ORIGINS, PrivacyExceptionStore } from '../src/main/privacy/exceptions'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { addKeepActive, KEEP_ACTIVE_MAX } from '../src/renderer/src/settings/sections/general/keepActive'
 import { matchesLanguage } from '../src/renderer/src/settings/sections/privacy/shieldsLogic'
 
@@ -92,6 +96,24 @@ describe('forget a site when it closes (PV-18)', () => {
     expect(cleared.map((c) => c.site)).toEqual(['shop.example'])
   })
 
+  it('records each origin a marked site uses, for clears after a restart, and what it saw before being marked', () => {
+    const remembered: string[] = []
+    const marked = new Set<string>()
+    const forgetter = new SiteForgetter({
+      forgets: (_s, site) => marked.has(site),
+      remember: (_s, _site, origin) => void remembered.push(origin),
+      clear: async () => undefined,
+    })
+    const session = {}
+    forgetter.shown(session, 't1', 'https://mail.shop.example/inbox')
+    expect(remembered).toEqual([])
+    expect(forgetter.seenOrigins(session, 'shop.example')).toEqual(['https://mail.shop.example'])
+    marked.add('shop.example')
+    forgetter.shown(session, 't1', 'https://docs.shop.example/')
+    forgetter.shown(session, 't1', 'https://docs.shop.example/other')
+    expect(remembered).toEqual(['https://docs.shop.example'])
+  })
+
   it('sweeps marked sites no tab shows after a start', async () => {
     const { forgetter, cleared, session } = setup(['shop.example', 'mail.example'])
     forgetter.shown(session, 't1', 'https://mail.example/')
@@ -160,5 +182,31 @@ describe('defaults, as Brave’s', () => {
     expect(matchesLanguage('nl', 'nl-NL')).toBe(true)
     expect(matchesLanguage('de', 'en-US')).toBe(false)
     expect(matchesLanguage(undefined, 'en')).toBe(false)
+  })
+})
+
+describe('origins kept for forgotten sites (PV-18)', () => {
+  it('survive a restart, only for marked sites, capped, and go once the site is cleared or unmarked', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'atelier-forget-'))
+    try {
+      const file = join(dir, 'privacy-exceptions.json')
+      const store = new PrivacyExceptionStore(file)
+      store.noteForgetOrigin('shop.example', 'https://mail.shop.example')
+      expect(store.forgetOriginsOf('shop.example')).toEqual([])
+      store.set('forget', 'shop.example', true)
+      store.noteForgetOrigin('shop.example', 'https://mail.shop.example')
+      store.noteForgetOrigin('shop.example', 'https://mail.shop.example/not-an-origin')
+      for (let i = 0; i < MAX_FORGET_ORIGINS + 5; i++) store.noteForgetOrigin('shop.example', `https://s${i}.shop.example`)
+      const again = new PrivacyExceptionStore(file)
+      expect(again.forgetOriginsOf('shop.example')).toHaveLength(MAX_FORGET_ORIGINS)
+      expect(again.forgetOriginsOf('shop.example')[0]).toBe('https://mail.shop.example')
+      again.clearForgetOrigins('shop.example')
+      expect(new PrivacyExceptionStore(file).forgetOriginsOf('shop.example')).toEqual([])
+      again.noteForgetOrigin('shop.example', 'https://www.shop.example')
+      again.set('forget', 'shop.example', false)
+      expect(new PrivacyExceptionStore(file).forgetOriginsOf('shop.example')).toEqual([])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

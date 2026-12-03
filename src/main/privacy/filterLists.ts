@@ -52,6 +52,8 @@ interface Meta {
   signature: string
   rules: number
   customRules: number
+  /** The engine file's modification time when this record was written: any other means the file isn't the one built here (Ghostery rebuilt it from the base lists after an update, or it was deleted). */
+  engineMtime: number | null
 }
 
 export interface FilterListsDeps {
@@ -98,39 +100,69 @@ export class FilterLists {
     for (const t of this.#timers.splice(0)) clearTimeout(t)
   }
 
+  #engineMtime(): Promise<number | null> {
+    return stat(this.#deps.enginePath).then((s) => s.mtimeMs, () => null)
+  }
+
   async #readMeta(): Promise<Meta> {
     if (this.#meta) return this.#meta
     try {
       const raw = JSON.parse(await readFile(join(this.#deps.dir, META_FILE), 'utf8')) as Partial<Meta>
-      this.#meta = { updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : null, signature: String(raw.signature ?? ''), rules: Number(raw.rules) || 0, customRules: Number(raw.customRules) || 0 }
+      this.#meta = {
+        updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : null,
+        signature: String(raw.signature ?? ''),
+        rules: Number(raw.rules) || 0,
+        customRules: Number(raw.customRules) || 0,
+        engineMtime: typeof raw.engineMtime === 'number' ? raw.engineMtime : null,
+      }
     } catch {
       // No record yet: the engine on disk is the first one Atelier downloaded, with the base lists only.
-      const built = await stat(this.#deps.enginePath).then((s) => s.mtimeMs, () => null)
-      this.#meta = { updatedAt: built, signature: filterSignature([], ''), rules: 0, customRules: 0 }
+      const built = await this.#engineMtime()
+      this.#meta = { updatedAt: built, signature: filterSignature([], ''), rules: 0, customRules: 0, engineMtime: built }
     }
     return this.#meta
   }
 
-  /** Whether the engine in use is current: built within a day, from the lists and filters set now. */
+  /**
+   * Whether the engine in use is current: built within a day, from the lists
+   * and filters set now, and still the file that was built from them.
+   */
   async fresh(): Promise<boolean> {
     const meta = await this.#readMeta()
     const signature = filterSignature(this.#deps.extraLists(), this.#deps.custom())
-    return meta.updatedAt !== null && this.#now() - meta.updatedAt < FILTER_MAX_AGE_MS && meta.signature === signature
+    if (meta.updatedAt === null || this.#now() - meta.updatedAt >= FILTER_MAX_AGE_MS || meta.signature !== signature) return false
+    return meta.engineMtime !== null && (await this.#engineMtime()) === meta.engineMtime
   }
 
   /** Fetches and rebuilds when the engine is stale or its lists changed, and blocking is on. */
   async ensure(): Promise<FilterListsStatus> {
-    if (this.#deps.offline || !this.#deps.active() || (await this.fresh())) return this.status()
+    if (this.#deps.offline || !this.#deps.active() || (await this.fresh())) {
+      // A change that turned out to need nothing (a list switched on and off again) isn't left showing as updating.
+      if (this.#state === 'updating' && !this.#running) this.#state = 'idle'
+      return this.status()
+    }
     return this.update()
   }
 
-  /** Fetches every list now and swaps in the new engine (one run at a time). */
-  update(): Promise<FilterListsStatus> {
-    if (this.#deps.offline) return Promise.resolve(this.status())
+  /** A change to the lists or filters is about to rebuild the engine: the status says so at once (PV-13). */
+  pending(): void {
+    if (!this.#deps.offline && this.#deps.active()) this.#state = 'updating'
+  }
+
+  /**
+   * Fetches every list now and swaps in the new engine. One run at a time: a
+   * call during a run waits for it, and when the lists or filters changed
+   * while it ran, runs again so the newest ones are in the engine.
+   */
+  async update(): Promise<FilterListsStatus> {
+    if (this.#deps.offline) return this.status()
     this.#running ??= this.#update().finally(() => {
       this.#running = null
     })
-    return this.#running
+    const status = await this.#running
+    const now = filterSignature(this.#deps.extraLists(), this.#deps.custom())
+    if (status.state === 'idle' && this.#meta && this.#meta.signature !== now) return this.update()
+    return status
   }
 
   async #update(): Promise<FilterListsStatus> {
@@ -154,7 +186,7 @@ export class FilterLists {
       if (reply.rules < MIN_ENGINE_RULES) throw new Error(`The new engine has only ${reply.rules} rules.`)
       this.#deps.swap(reply.bytes)
       await writeFile(this.#deps.enginePath, reply.bytes).catch((err: unknown) => log.warn('adblock', 'The new engine could not be saved', { error: String(err) }))
-      this.#meta = { updatedAt: this.#now(), signature: filterSignature(extra, custom), rules: reply.rules, customRules: reply.customRules }
+      this.#meta = { updatedAt: this.#now(), signature: filterSignature(extra, custom), rules: reply.rules, customRules: reply.customRules, engineMtime: await this.#engineMtime() }
       await writeFile(join(this.#deps.dir, META_FILE), JSON.stringify({ version: 1, ...this.#meta })).catch(() => undefined)
       this.#state = 'idle'
       log.info('adblock', 'Filter lists updated', { rules: reply.rules, extra: extra.length, customRules: reply.customRules })

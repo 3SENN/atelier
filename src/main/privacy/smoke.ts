@@ -283,6 +283,13 @@ const gpc: SmokeCheck = {
       const frame = await js<unknown>(wc, 'document.querySelector("iframe").contentWindow.navigator.globalPrivacyControl')
       assert(top === true, `the page sees navigator.globalPrivacyControl (got ${String(top)})`)
       assert(frame === true, `the iframe sees it too (got ${String(frame)})`)
+      // A blank iframe the page attaches first (protected against fingerprinting at once, PV-15) and points at a page
+      // afterwards still gets that page's own preload, and with it the flag.
+      const lazy = await js<unknown>(
+        wc,
+        `new Promise((done) => { const f = document.createElement('iframe'); document.body.appendChild(f); f.onload = () => done(f.contentWindow.navigator.globalPrivacyControl); f.src = '/privacy/gpc-frame' })`,
+      )
+      assert(lazy === true, `an iframe given its page after it was attached sees it too (got ${String(lazy)})`)
     } finally {
       close(ctx, tab)
       ctx.settings.update({ globalPrivacyControl: before })
@@ -430,13 +437,36 @@ const FINGERPRINT_PROBE = `(async () => {
   const part = Array.from(g.getImageData(40, 10, 100, 40).data)
   let partMatches = true
   for (let y = 0; y < 40 && partMatches; y++) for (let x = 0; x < 100 * 4; x++) if (part[y * 400 + x] !== full[((y + 10) * 220 + 40) * 4 + x]) { partMatches = false; break }
-  const pixel = Array.from(g.getImageData(5, 5, 1, 1).data).join(',')
+  // One pixel at a time reads what the whole canvas reads: no small read is left exact.
+  let pixelsMatch = true
+  for (let y = 0; y < 60 && pixelsMatch; y += 3) for (let x = 0; x < 220; x += 7) {
+    const one = g.getImageData(x, y, 1, 1).data
+    const at = (y * 220 + x) * 4
+    if (one[0] !== full[at] || one[1] !== full[at + 1] || one[2] !== full[at + 2]) { pixelsMatch = false; break }
+  }
+  // A frame the page reaches through contentWindow, frames[i] or HTML it parses gives the protected canvas too.
   const frame = document.createElement('iframe')
   document.body.appendChild(frame)
   const fromFrame = frame.contentWindow.HTMLCanvasElement.prototype.toDataURL.call(c)
+  document.body.appendChild(document.createElement('iframe'))
+  const fromFrames = window.frames[window.frames.length - 1].HTMLCanvasElement.prototype.toDataURL.call(c)
+  const holder = document.createElement('div')
+  document.body.appendChild(holder)
+  holder.innerHTML = '<iframe></iframe>'
+  const fromHtml = window[window.length - 1].HTMLCanvasElement.prototype.toDataURL.call(c)
+  // An OffscreenCanvas exports and reads protected pixels too.
+  const oc = new OffscreenCanvas(220, 60)
+  const og = oc.getContext('2d')
+  og.fillStyle = '#f60'; og.fillRect(0, 0, 220, 60); og.fillStyle = '#069'; og.fillRect(20, 20, 120, 20)
+  const bytes = new Uint8Array(await (await oc.convertToBlob()).arrayBuffer())
+  let offscreen = 0
+  for (let i = 0; i < bytes.length; i++) offscreen = (Math.imul(offscreen, 31) + bytes[i]) | 0
+  const offPixels = Array.from(og.getImageData(0, 0, 220, 60).data)
+  let offscreenRead = 0
+  for (let i = 0; i < offPixels.length; i++) offscreenRead = (Math.imul(offscreenRead, 31) + offPixels[i]) | 0
   const battery = navigator.getBattery ? await navigator.getBattery() : null
   return {
-    url, stable: url === again, partMatches, pixel, frameMatches: fromFrame === url,
+    url, stable: url === again, partMatches, pixelsMatch, frameMatches: fromFrame === url && fromFrames === url && fromHtml === url, offscreen, offscreenRead,
     native: Function.prototype.toString.call(HTMLCanvasElement.prototype.toDataURL),
     cores: navigator.hardwareConcurrency, memory: navigator.deviceMemory,
     connection: 'connection' in navigator, level: battery ? battery.level : 1, charging: battery ? battery.charging : true,
@@ -447,8 +477,10 @@ interface Fingerprint {
   url: string
   stable: boolean
   partMatches: boolean
-  pixel: string
+  pixelsMatch: boolean
   frameMatches: boolean
+  offscreen: number
+  offscreenRead: number
   native: string
   cores: number
   memory: number
@@ -479,8 +511,10 @@ const fingerprinting: SmokeCheck = {
       assert(a.stable && a.url === again.url, 'a site reads the same canvas every time in a session')
       assert(a.url !== b.url, 'two sites read different canvases')
       assert(a.partMatches, 'a region reads the same as that part of the whole canvas')
-      assert(a.pixel === '255,102,0,255', `a one-pixel read (a hit test) is exact (got ${a.pixel})`)
-      assert(a.frameMatches, 'an about:blank iframe’s untouched prototype gives the same protected canvas')
+      assert(a.pixelsMatch, 'reading one pixel at a time gives what the whole canvas gives, so tiling recovers nothing')
+      assert(a.frameMatches, 'an about:blank iframe’s untouched prototype, reached by contentWindow, frames[i] or parsed HTML, gives the same protected canvas')
+      assert(a.offscreen === again.offscreen && a.offscreen !== b.offscreen, 'an OffscreenCanvas export is protected: stable on a site, different between sites')
+      assert(a.offscreenRead !== b.offscreenRead, 'an OffscreenCanvas read is protected too')
       assert(/^function toDataURL\(\) \{ \[native code\] \}$/.test(a.native), `the wrapper reads as native code (got ${a.native})`)
       assert(!a.connection, 'navigator.connection is gone')
       assert(a.level === 1 && a.charging === true, `the battery reads full and charging (got ${a.level}, ${String(a.charging)})`)
@@ -488,7 +522,7 @@ const fingerprinting: SmokeCheck = {
       ctx.settings.update({ fingerprintProtection: false })
       const plainA = await read(ctx.server.http)
       const plainB = await read(otherSite(ctx))
-      assert(plainA.url === plainB.url, 'with the switch off every site reads the real canvas')
+      assert(plainA.url === plainB.url && plainA.offscreen === plainB.offscreen, 'with the switch off every site reads the real canvas')
       assert(plainA.connection, 'with the switch off navigator.connection is back')
     } finally {
       ctx.settings.update({ fingerprintProtection: before })
