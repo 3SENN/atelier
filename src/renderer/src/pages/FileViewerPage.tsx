@@ -127,8 +127,12 @@ function Viewer({ target, startEditing, tabId }: { target: NonNullable<ReturnTyp
   const openArtifact = (current: ViewerDoc): void => void call('viewer', 'openArtifact', current.token).catch(fail)
 
   const more = async (anchor: HTMLElement, current: ViewerDoc): Promise<void> => {
+    // PT-04: the pack apps that take this kind of file (the viewer doesn't offer itself).
+    const targets = editing ? [] : await call('openWith', 'targets', { kind: 'viewer', token: current.token }).catch(() => [])
     const picked = await showMenu(
       [
+        ...targets.map((target) => ({ id: `with:${target.id}`, label: t('pageTools.openWith.item', { app: target.title }) })),
+        ...(targets.length > 0 ? [menuSeparator()] : []),
         { id: 'reveal', label: t('files.action.reveal'), enabled: current.revealable },
         { id: 'rename', label: t('files.action.rename'), enabled: current.renamable && !editing },
         { id: 'versions', label: t('workspace.versions.title'), enabled: !editing },
@@ -137,7 +141,8 @@ function Viewer({ target, startEditing, tabId }: { target: NonNullable<ReturnTyp
       ],
       anchor,
     )
-    if (picked === 'reveal') void call('viewer', 'reveal', current.token).catch(fail)
+    if (picked?.startsWith('with:')) void call('openWith', 'open', { kind: 'viewer', token: current.token }, picked.slice(5)).catch(fail)
+    else if (picked === 'reveal') void call('viewer', 'reveal', current.token).catch(fail)
     else if (picked === 'rename') setRenaming(current.name)
     else if (picked === 'versions') setVersions(true)
     else if (picked === 'delete') void remove(current)

@@ -135,9 +135,10 @@ Rules, all checked by `validatePack` (`src/main/packs/manifest.ts`):
 | `panels` | Open in a tab at `atelier-pack://<id>/<path>` in the pack's sandbox, or beside the page in front (split view). With `sidebar: true` it starts as a row in the sidebar's apps (under the destinations), which opens it beside the page; the person can make it an icon or take it out (feature-spec AP-01); `icon` is a .png or .svg up to 64 KB, drawn as an image. |
 | `apps` | Full pages in a tab, for games and bigger tools ([apps.md](apps.md)): everything under the app's `root` is served with a wider CSP (workers, WebAssembly, its own frames, and only the network hosts the pack lists), and a `game` may go full screen and lock the pointer. Same partition as the pack's other code, so they share storage. An app's files stay on disk and are read when served. The command bar offers Open <app>; Workspace › Apps lists it with every other app; `sidebar: true` starts it as a row in the sidebar, which the person can change to an icon or take out. |
 | `worlds` | World files (manifest version 2, [apps.md](apps.md) › Worlds): places to walk around in, with kit props, named places that open apps, and residents (guests, and open spots the person's own companions fill). They show in Atelier's Worlds app; a pack that holds only worlds shares as `.atelierworld`. |
-| `cards` | Cards on the new tab page, under the ideas card. The card's module runs in the pack's sandbox (`export async function run()`, 10 s limit, kept 5 minutes) and returns a string or up to five lines of up to 160 characters; Atelier draws the text itself, so no pack code runs in the new tab page. `open` runs on a click. |
+| `cards` | Cards on the new tab page, under the ideas card. The card's module runs in the pack's sandbox (`export async function run()`, 10 s limit; only the four cards the page shows run, and what one said shows at once, running again in the background once it is 5 minutes old) and returns a string or up to five lines of up to 160 characters; Atelier draws the text itself, so no pack code runs in the new tab page. `open` runs on a click. |
 | `commands` | Rows in the command bar's Packs group (not in private windows). |
-| `menus` | Page menu items for the page, a selection or a link (on the pack's sites when it lists any, never in private windows); more than three go in a Packs submenu. |
+| `menus` | Page menu items for the page, a selection, a link or an image (`context: "image"`; on the pack's sites when it lists any, never in private windows); more than three go in a Packs submenu. |
+| `openWith` | File types an app opens (manifest version 2, [PK-19](design/feature-spec.md#pk-19)): media types (`image/png`), families (`image/*`) or extensions (`.csv`). The app shows up as Open with <app> on downloads, in the file viewer and Files, and as Open image with on pictures in a page, next to the browser's own file viewer. The files reach the app through `atelier.files.onOpen` ([Feel native](#feel-native)). |
 | `tools` | Agent tools in new chats (not private ones), on both engines; a chat keeps the tools it started with. A result reaches the model inside `<pack_tool_result>`, marked as the pack's output to use as data. |
 
 A skill or tool `run` starts a chat in the side panel: `skill:<name>` sends
@@ -239,8 +240,10 @@ A tool module exports `async function run(input, ctx)` and returns a string or
 anything JSON can hold. Atelier runs a pack's tools in one hidden window in the
 pack's sandbox (`atelier-pack://<id>/__atelier/tool-host.html`, made by Atelier), which
 imports every tool module and serves calls through `atelier.tools.serve`. A call
-times out after 60 s; the host closes after 5 idle minutes. Results are
-untrusted content to the model, capped like every client tool.
+times out after 60 s; the host closes after 5 idle minutes (30 seconds, and
+at once when it starts, while the memory or energy saver holds back), and at
+most four hosts are open at once. Results are untrusted content to the model,
+capped like every client tool.
 
 ## A web server of its own
 
@@ -331,7 +334,8 @@ awake, and speaks English or Dutch by the phone's language.
 
 Bridge denials, tool calls (name, time, ok or error), console errors from
 panels and the tool host, and `atelier.log` lines go to `logs/<id>.log` (last 500
-lines). The pack's page shows them, and `test_pack` returns a test run's lines.
+lines; at most 50 a second per pack, then one line saying the rest of that second
+was left out, except in an organisation's audit log). The pack's page shows them, and `test_pack` returns a test run's lines.
 A tool host that doesn't start reports the page's last console error.
 
 ## Companions as builders
@@ -394,8 +398,10 @@ companion, Export, Show in Finder and Delete.
 - **Finder:** double-clicking an `.atelierpack` (or, on Windows and Linux, passing
   one on the command line) opens its review on `atelier://packs?opened=<token>`.
 - **Updates:** a pack with `updateUrl` is checked when you press Check for
-  updates (and once a day while Atelier runs). A newer version that widens
-  permissions waits for approval.
+  updates (and once a day while Atelier runs, unless the memory or energy
+  saver is holding back). One installed from an index is downloaded only when
+  that index lists a newer version. A newer version that widens permissions
+  waits for approval.
 - **The Atelier community index** (github.com/3SENN/atelier-packs) comes with Atelier:
   added once on first run, removable under Browse › Sources. It holds signed starter packs
   with their readable sources, pins each pack's author key in `keys.json`, and
@@ -437,6 +443,11 @@ companion, Export, Show in Finder and Delete.
   and packs… in the menu bar's Extensions menu, Manage packs in Workspace ›
   Apps, and Settings › Extensions and packs.
 - The command bar offers the Packs page and each pack's commands.
+- Browse starts with Featured: the packs that come with the browser, to add
+  with one click (PK-20).
+- Open with <app> on downloads (the Downloads page's row menu), in the file
+  viewer's more menu and on pictures in a page (Open image with), for every
+  running pack whose `openWith` takes the file (PK-19).
 - Workspace › Apps lists the apps and panels packs bring with every other
   app; the sidebar shows the ones the person keeps there (as rows or icons),
   starting with those whose manifest says `sidebar: true`; the new tab page
@@ -455,6 +466,92 @@ companion, Export, Show in Finder and Delete.
 - `atelier-example-reading-time`: a skill, a sidebar panel, a new tab card, a
   command, a page menu item and a tool that read a Wikipedia article's length.
   Off by default; the build guide points companions at it, and Remix copies it.
+- `atelier-worlds`: the world viewer and editor ([apps.md](apps.md) › Worlds). Off until
+  someone opens a world.
+
+## Featured packs
+
+Some tools are better as packs than built into the browser: they're bigger
+than a menu item, not everyone wants them, and they show what a pack can be.
+Atelier ships those as **featured packs** ([PK-20](design/feature-spec.md#pk-20)): plain pack folders in
+`src/firstParty/featured/<id>/`, copied into the app at `out/featured/<id>/` by
+the kit build, listed in `FEATURED_PACKS` (`src/shared/packs.ts`).
+
+- **Nothing until added.** Browse shows them under Featured, above the
+  community indexes and offline too. Until someone adds one, Atelier reads only
+  its manifest: no files in memory, no partition, nothing running.
+- **One click.** Add switches it on with no review: it comes inside the app,
+  signed with it. It then loads like an installed pack (its app's files are
+  read from its folder when served) and appears under Your packs with the
+  browser's badge. Remove takes it out of Your packs and back to Featured,
+  with its storage and files; its folder stays in the app.
+- **Where its files are.** Each featured pack declares `openWith`, so once
+  added it shows up on the files it works on: downloads, the file viewer, Files
+  and pictures in a page.
+- **Readable.** They're `kit` apps of plain modules on the kit's `ui.css`, so
+  Remix copies one and a companion can learn from it.
+
+| Pack | What it does | Opens |
+|---|---|---|
+| `image-tools` | Converts (PNG, JPEG, WebP), compresses, resizes, rotates and strips metadata from pictures, one or many, and saves them one by one or as a ZIP. | Images |
+| `data-tools` | Opens CSV, TSV, JSON and JSON Lines as a sortable, filterable table (a tree for other JSON), with column statistics, and converts between them. | `.csv`, `.tsv`, `.json`, `.jsonl` |
+
+A tool belongs **in the browser** when it needs the page itself or the
+browser's own powers and stays small: Save image as, screenshots, the colour
+picker, the QR code ([PT-01 to PT-04](design/feature-spec.md#pt-01)). It belongs in a **featured pack** when it
+works on files, has a UI of its own and only some people want it. Everything
+else (quick conversions, calculators, text clean-up) is a question for the
+companion, which needs no tool at all.
+
+## Feel native
+
+A pack's pages and apps run in a sandbox, but they don't have to look or
+behave like a visitor. What Atelier does for every pack, and what a pack can
+do to fit in:
+
+**Atelier does, with no code:**
+
+- **The look.** Every pack page gets the person's accent and light or dark
+  mode on `<html>` before its own scripts run, and again whenever they change
+  ([PK-21](design/feature-spec.md#pk-21)): the variables the kit's `ui.css` reads
+  (`--companion-accent-light`, `--companion-accent-dark` and the rest), `--atelier-accent`,
+  and `data-atelier-theme="light|dark"`. Link
+  `/__atelier/kit/1/atelier-kit/ui.css` and use its tokens and `ax-*` components,
+  and the pack looks like the browser in the person's colours.
+- **The places.** Declared contributions are drawn by Atelier with its own
+  components: sidebar rows, command bar rows, page menu items, new tab cards,
+  Open with entries. No pack code runs in the chrome, and each looks like
+  the browser's own.
+- **The libraries.** The kit serves shared libraries inside every pack's
+  origin, so a pack carries none of its own: three.js, `fflate` (ZIP and gzip)
+  and `pdfjs-dist` (reading and drawing PDFs, with its worker at
+  `pdfjs-dist/worker`). An app imports them by name.
+
+**A pack does:**
+
+- **Opens files where they are.** Declare `contributes.openWith` and call
+  `atelier.files.onOpen(fn)` once at start-up: `fn` gets
+  `[{ name, type, size, url }]` with what the app was opened with, and again
+  each time the person sends more while it's open. `url` is read-only and
+  in the app's own origin: `fetch` it, or use it as an image, audio or video
+  source. Nothing is copied; a file the person didn't send can't be reached.
+- **Takes drops and pastes.** An app is a page: dropped files and pasted
+  pictures or text arrive as they do anywhere on the web.
+- **Has a command and a menu item.** A `commands` row for its main action,
+  `menus` with `context: "image"`, `"selection"`, `"link"` or `"page"` for
+  what it does to what's on a page.
+- **Serves the companion.** A service with `agent: true` (docs/apps.md ›
+  Services) is something the person's companion can use for them through
+  `use_app`: "make these pictures smaller" can end in the pack's own code.
+- **Says what it's doing.** `atelier.status.set` puts progress or a badge on
+  its sidebar row and tab.
+- **Speaks the person's language.** Read `navigator.language` and carry
+  English plus the languages you can; the featured packs carry English and Dutch.
+- **Is light.** Do the work when asked, not on a timer. Decode with
+  `createImageBitmap` and close bitmaps, revoke object URLs, move heavy work
+  to a worker, process a few files at a time, and virtualise long lists. A
+  hidden tab sleeps like any tab, so keep state in `atelier.storage` rather
+  than in a loop that has to keep running.
 
 ## Out of scope
 

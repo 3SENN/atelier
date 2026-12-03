@@ -127,6 +127,40 @@ const SEGMENT = /^[A-Za-z0-9._-]{1,100}$/
 export const BUILTIN_SKILLS_PACK_ID = 'atelier-builtin-skills'
 export const EXAMPLE_PACK_ID = 'atelier-example-reading-time'
 
+/**
+ * Featured packs (PK-20): tools that come with the browser in a folder of
+ * their own, offered at the top of Browse and added with one click. They cost
+ * nothing until added: no files read, nothing running. Each opens the person's
+ * files through Open with (PK-19), so it shows up where those files are.
+ */
+export interface FeaturedPackInfo {
+  id: string
+  /** The Browse card's wash, as an index entry's colour. */
+  color: string
+  category: PackIndexCategory
+}
+
+export const FEATURED_PACKS: readonly FeaturedPackInfo[] = [
+  { id: 'image-tools', color: '#3f8f7a', category: 'tools' },
+  { id: 'data-tools', color: '#4a6fd1', category: 'tools' },
+]
+
+/** A featured pack as Browse shows it. */
+export interface FeaturedPackView {
+  id: string
+  name: string
+  description: string
+  color: string
+  category: PackIndexCategory
+  /** Added (it has a place under Yours), and whether it's on. */
+  added: boolean
+  enabled: boolean
+  /** What it opens, as review words ("PNG, JPEG, …"). */
+  opens: string[]
+  /** Its apps, to open from the card once added. */
+  apps: Array<{ id: string; name: string }>
+}
+
 /** The bridge's IPC channels (src/preload/pack.ts ↔ src/main/packs/bridge.ts). */
 export const PACK_IPC = {
   /** sendSync at boot: the pack's id, name and version, or null outside a pack page. */
@@ -147,9 +181,36 @@ export const PACK_IPC = {
   event: 'atelier-pack:event',
   /** main → the page that called atelier.ai.stream: one piece of the reply. */
   aiChunk: 'atelier-pack:ai-chunk',
+  /** main → every pack page: the theme changed (PackPageTheme). */
+  theme: 'atelier-pack:theme',
+  /** main → an app page that called atelier.files.onOpen: files the person just sent it (PackOpenedFile[]). */
+  opened: 'atelier-pack:opened',
 } as const
 
 export type PackBridgeReply = { ok: true; value: unknown } | { ok: false; error: string }
+
+/** The browser's look as a pack page gets it (PK-21): the mode and the accent's CSS variables for <html>. */
+export interface PackPageTheme {
+  dark: boolean
+  /** --companion-accent-<role>-<scheme> (what the kit's ui.css reads) and --atelier-accent. */
+  vars: Record<string, string>
+}
+
+/**
+ * A file the person sent to an app (Open with, PK-19): read-only, served in the
+ * app's own origin at `url` for as long as the app's page is open.
+ */
+export interface PackOpenedFile {
+  name: string
+  /** Its media type ('' when unknown). */
+  type: string
+  size: number
+  /** Same-origin and read-only: fetch it, or use it as an <img>, <video> or <audio> source. */
+  url: string
+}
+
+/** Where opened files are served inside a pack's origin: __atelier/opened/<token>/<name>. */
+export const PACK_OPENED_DIR = '__atelier/opened'
 
 export interface PackToolCallMessage {
   callId: string
@@ -379,7 +440,7 @@ export interface PackItem extends PackSidebarEntry {
   sidebar: boolean
 }
 
-export const PACK_CARD_LIMITS = { lines: 5, lineChars: 160, iconBytes: 64 * 1024, timeoutMs: 10_000, freshMs: 5 * 60_000 } as const
+export const PACK_CARD_LIMITS = { lines: 5, lineChars: 160, iconBytes: 64 * 1024, timeoutMs: 10_000, freshMs: 5 * 60_000, shown: 4 } as const
 
 export interface PackCommand {
   id: string
@@ -387,8 +448,54 @@ export interface PackCommand {
   run: PackRun
 }
 
-export type PackMenuContext = 'page' | 'selection' | 'link'
-export const PACK_MENU_CONTEXTS: readonly PackMenuContext[] = ['page', 'selection', 'link']
+export type PackMenuContext = 'page' | 'selection' | 'link' | 'image'
+export const PACK_MENU_CONTEXTS: readonly PackMenuContext[] = ['page', 'selection', 'link', 'image']
+
+/**
+ * Opens the person's files of some types in one of the pack's apps (PK-19):
+ * "Open with <app>" on downloads, in the file viewer and Files, and on images
+ * in a page. The files reach the app through atelier.files.onOpen.
+ */
+export interface PackOpenWith {
+  id: string
+  /** The app (a contributes.apps id) the files open in. */
+  app: string
+  /** What it opens: media types ('image/png', 'image/*') and extensions ('.csv'). */
+  accept: string[]
+  /** What the menu says when it isn't the app's name ("Edit in Image tools"). */
+  title?: string
+}
+
+/** The most files one Open with hands an app, and the largest of them. */
+export const PACK_OPEN_LIMITS = { files: 50, fileBytes: 512 * 1024 * 1024 } as const
+
+/**
+ * Whether a file matches an accept list: an exact media type, a family
+ * ('image/*') or an extension ('.csv'). The media type may be empty (a file
+ * whose type nobody knows): then only its extension can match.
+ */
+/** How an accept entry reads in a review line: '.csv' as CSV, 'image/*' as images, 'image/png' as PNG. */
+export function acceptLabel(entry: string): string {
+  const a = entry.trim().toLowerCase()
+  if (a.startsWith('.')) return a.slice(1).toUpperCase()
+  const [family, sub] = a.split('/')
+  if (sub === '*') return `${family}/*`
+  const plain = (sub ?? a).replace(/^(x-|vnd\.)/, '').replace(/\+xml$/, '')
+  return plain.length <= 5 ? plain.toUpperCase() : plain
+}
+
+export function acceptsFile(accept: readonly string[], name: string, type: string): boolean {
+  const mime = type.split(';')[0]?.trim().toLowerCase() ?? ''
+  const dot = name.lastIndexOf('.')
+  const ext = dot > 0 ? name.slice(dot).toLowerCase() : ''
+  return accept.some((raw) => {
+    const a = raw.trim().toLowerCase()
+    if (a.startsWith('.')) return a === ext
+    if (!mime) return false
+    if (a.endsWith('/*')) return mime.startsWith(a.slice(0, -1))
+    return a === mime
+  })
+}
 
 export interface PackMenuItem {
   id: string
@@ -422,6 +529,8 @@ export interface PackContributions {
   cards?: PackCard[]
   /** World files (docs/apps.md › Worlds), each a .json in the pack (manifest version 2). */
   worlds?: string[]
+  /** File types its apps open (Open with, PK-19; manifest version 2). */
+  openWith?: PackOpenWith[]
 }
 
 export interface PackPermissions {
@@ -703,6 +812,7 @@ export const PACK_API: readonly PackApiEntry[] = [
   { call: 'atelier.guide.say(text, { mood })', op: 'guide.say', needs: '–', status: 'planned' },
   { call: 'atelier.files.open({ accept, multiple }) → [{ name, size, data }]', op: 'files.open', needs: 'permissions.files', status: 'available' },
   { call: 'atelier.files.save(name, data)', op: 'files.save', needs: 'permissions.files', status: 'available' },
+  { call: 'atelier.files.onOpen(fn) → stop; fn([{ name, type, size, url }])', op: 'files.opened', needs: 'contributes.openWith on the app (files the person sends it; url is read-only, in the app’s own origin)', status: 'available' },
   { call: 'atelier.files.folder() then list(path) / read(path) / write(path, data)', op: 'files.folder', needs: 'permissions.files (one folder the person picks, until taken back)', status: 'available' },
   { call: 'atelier.files.list(path)', op: 'files.list', needs: 'permissions.files and a picked folder', status: 'available' },
   { call: 'atelier.files.read(path)', op: 'files.read', needs: 'permissions.files and a picked folder', status: 'available' },
@@ -753,7 +863,7 @@ export const PACK_SURFACES: readonly PackSurfaceEntry[] = [
   { id: 'status', cardinality: 'keyed', entry: 'drawn: an app’s text, badge or progress on its row', via: 'atelier.status.set', status: 'available' },
   { id: 'newtab.page', cardinality: 'single', entry: 'hosted: the new tab page, when the person picks it', via: 'planned', status: 'planned' },
   { id: 'share', cardinality: 'list', entry: 'drawn: Send to <app> for a page, selection, link or file', via: 'planned', status: 'planned' },
-  { id: 'open.with', cardinality: 'keyed', entry: 'drawn: Open with <app> for a file type', via: 'planned', status: 'planned' },
+  { id: 'open.with', cardinality: 'keyed', entry: 'drawn: Open with <app> on downloads, in the file viewer and Files, and on images in a page; the files reach the app through atelier.files.onOpen', via: 'contributes.openWith', status: 'available' },
   { id: 'chat.cards', cardinality: 'list', entry: 'drawn: a card in a chat from structured data', via: 'planned', status: 'planned' },
   { id: 'float', cardinality: 'list', entry: 'hosted: a small always-on-top window', via: 'planned', status: 'planned' },
   { id: 'settings', cardinality: 'list', entry: 'hosted: the app’s own section in Settings › Apps', via: 'planned', status: 'planned' },
@@ -1048,6 +1158,8 @@ export type PackGrantKind =
   | 'usesConnectors'
   /** World files it adds. */
   | 'worlds'
+  /** File types its apps open when the person sends them (Open with, PK-19). */
+  | 'openWith'
   /** atelier.worlds: your worlds, read, changed and opened. */
   | 'worldAccess'
   /** atelier.server: a web server of its own, on this computer (subject '') or on the Wi-Fi too (subject 'lan'). */
@@ -1098,6 +1210,7 @@ const KEYS: Record<PackGrantKind, MessageKey> = {
   signIn: 'packs.perm.signIn',
   usesConnectors: 'packs.perm.usesConnectors',
   worlds: 'packs.perm.worlds',
+  openWith: 'packs.perm.openWith',
   worldAccess: 'packs.perm.worldAccess',
   server: 'packs.perm.server',
   cards: 'packs.perm.cards',
@@ -1115,7 +1228,7 @@ const KEYS: Record<PackGrantKind, MessageKey> = {
   prompts: 'packs.perm.promptsChanged',
 }
 
-const ORDER: PackGrantKind[] = ['exfil', 'localConnector', 'scripts', 'read', 'network', 'server', 'secrets', 'signIn', 'tools', 'model', 'usesConnectors', 'connector', 'prompts', 'agentService', 'speak', 'uses', 'eval', 'bundled', 'styles', 'notifications', 'clipboard', 'files', 'worldAccess', 'cast', 'apps', 'worlds', 'assets', 'skills', 'routines', 'companions', 'themes', 'panels', 'cards', 'commands', 'provides', 'requires', 'listens', 'optional']
+const ORDER: PackGrantKind[] = ['exfil', 'localConnector', 'scripts', 'read', 'network', 'server', 'secrets', 'signIn', 'tools', 'model', 'usesConnectors', 'connector', 'prompts', 'agentService', 'speak', 'uses', 'eval', 'bundled', 'styles', 'notifications', 'clipboard', 'files', 'worldAccess', 'cast', 'apps', 'openWith', 'worlds', 'assets', 'skills', 'routines', 'companions', 'themes', 'panels', 'cards', 'commands', 'provides', 'requires', 'listens', 'optional']
 
 /** Whether a pack has code that can call the bridge: a panel, an app, a tool or a new-tab card. */
 export function packHasCode(m: Pick<PackManifest, 'contributes'>): boolean {
@@ -1159,6 +1272,7 @@ export function packGrants(m: PackGrantManifest): PackGrant[] {
   }
   count('cards', c.cards?.length)
   count('worlds', c.worlds?.length)
+  for (const o of c.openWith ?? []) for (const a of o.accept) add('openWith', 'info', a)
   count('commands', (c.commands?.length ?? 0) + (c.menus?.length ?? 0))
   const tweaks = c.tweaks ?? []
   for (const h of tweakHosts(tweaks, false)) add('styles', 'notice', h)
@@ -1274,6 +1388,7 @@ export function describeGrants(grants: readonly PackGrant[], m: PackGrantManifes
       vars.hosts = listOf([...new Set(list.flatMap((a) => a.hosts))])
     } else if (kind === 'cards') vars.count = c.cards?.length ?? 0
     else if (kind === 'worlds') vars.count = c.worlds?.length ?? 0
+    else if (kind === 'openWith') vars.types = listOf([...new Set(subjects)].map(acceptLabel))
     else if (kind === 'commands') vars.count = (c.commands?.length ?? 0) + (c.menus?.length ?? 0)
     else if (kind === 'tools') {
       vars.count = subjects.length
@@ -1421,6 +1536,8 @@ export interface PackSummary {
   uses: Array<{ service: string; from: string | null }>
   /** Installed by the organisation's policy: it stays on and can't be removed. */
   managed: boolean
+  /** One of the featured packs that come with the browser (PK-20): removing it puts it back under Featured. */
+  featured: boolean
   /** Packs it waits for that aren't installed or on, by id (for Find in Browse). */
   waitingFor: string[]
   /** Set when an index it came from (or any index) lists it as withdrawn: it keeps working, with no updates offered. */
@@ -1616,6 +1733,10 @@ export interface PacksServices {
     addIndex(url: string): Promise<PackIndexSource>
     removeIndex(url: string): void
     browse(): Promise<PackIndexEntry[]>
+    /** PK-20: the packs that come with the browser, to add with one click. */
+    featured(): FeaturedPackView[]
+    /** Adds a featured pack (switched on); answers its summary. */
+    addFeatured(id: string): PackSummary
     /** Signs in to a private index (in a tab of the identity provider), then Browse can read it. */
     signInIndex(url: string): Promise<PacksState>
     /** An index entry's picture as a data URL (fetched by main, capped, PNG or JPEG only), or null. */
@@ -1631,6 +1752,10 @@ export interface PacksServices {
 }
 
 export type PacksEvent = { type: 'packs'; state: PacksState }
+/** A pack's log has new lines (its page reads them again); the packs state isn't sent for it. */
+export type PackLogEvent = { type: 'pack-log'; packId: string }
+/** A new-tab card that ran again in the background says something new (the new tab page asks for the cards again). */
+export type PackCardsEvent = { type: 'pack-cards' }
 
 /** atelier://packs[?pack=<id>[&key=<secret>|&open=<app>]|?draft=<id>[&review=1]|?tab=browse[&find=<text>]|?install=<url>]. */
 export function packsPageUrl(target?: { pack?: string; key?: string; open?: string; draft?: string; review?: boolean; tab?: 'installed' | 'drafts' | 'browse'; find?: string; install?: string }): string {

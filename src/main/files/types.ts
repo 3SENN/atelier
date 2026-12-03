@@ -42,4 +42,6 @@ export interface ViewerHooks {
   onDelete(fn: (deleted: ViewerDeletion) => void): () => void
   /** A file the person dropped or picked elsewhere (the composer, a drop on the window) may open in the viewer this session. */
   grantLocal(path: string): ViewerTarget | null
+  /** What an open viewer token shows: its file on disk, or its text (Open with, PK-19). */
+  served(token: string): { path: string | null; text: string | null; mediaType: string; name: string } | null
 }

@@ -183,6 +183,35 @@ export function createPreprocessor(deps: PreprocessDeps): ImageProcessor {
       const out = await run<{ thumbnail: string }>('pdfThumbnail', { base64: Buffer.from(bytes).toString('base64') })
       return out.thumbnail || null
     },
+    async encode(bytes, mediaType, to) {
+      const wire = await run<Omit<Wire, 'thumbnail'>>('encodeImage', { base64: Buffer.from(bytes).toString('base64'), mediaType, to, quality: ENCODE_QUALITY, maxPixels: ENCODE_MAX_PIXELS })
+      if (wire.mediaType !== to) throw new Error('unexpected encoding')
+      return { bytes: Buffer.from(wire.base64, 'base64'), mediaType: to, width: wire.width, height: wire.height }
+    },
     dispose: close,
   }
+}
+
+/** Save image as keeps the picture's quality; 0.92 is Chromium's own default for JPEG. */
+const ENCODE_QUALITY = 0.92
+/** Larger pictures are scaled down to this many pixels (about 8K by 5K) so a canvas can hold them. */
+const ENCODE_MAX_PIXELS = 40_000_000
+
+let shared: ImageProcessor | null = null
+let sharedDeps: (() => PreprocessDeps) | null = null
+
+/**
+ * One preprocessing renderer for the whole app (chat attachments, Save image as):
+ * a single hidden window, opened on the first job and closed a minute after the last.
+ * The intake feature names the deps at start-up; callers before that get null.
+ */
+export function bindSharedPreprocessor(deps: () => PreprocessDeps): void {
+  sharedDeps = deps
+}
+
+export function sharedPreprocessor(): ImageProcessor | null {
+  if (shared) return shared
+  if (!sharedDeps) return null
+  shared = createPreprocessor(sharedDeps())
+  return shared
 }

@@ -43,7 +43,7 @@ npm run smoke        # builds the app and drives it end to end in real Electron 
 
 `npm run smoke` takes a while; `ATELIER_SMOKE_ONLY=<group>` runs one part of it (`BROWSER`, `VOICE-PASSWORDS`,
 `FILES-CONNECTORS`, `AGENT-WORKSPACE`, `MAINTENANCE`, `TWEAKS`, `MEDIA`, `PRIVACY`, `TRANSLATE`, `READER`, `PACKS`,
-`DECISIONS` or `LAYOUT`; several with commas). See
+`PAGE-TOOLS`, `DECISIONS` or `LAYOUT`; several with commas). See
 [docs/architecture.md](docs/architecture.md#testing) for what each suite covers.
 
 ## Finding your way around

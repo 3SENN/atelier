@@ -8,7 +8,7 @@ import { BrowserWindow, dialog, nativeImage, shell } from 'electron'
 import { devRendererUrl } from '../appProtocol'
 import { mainT } from '../i18n/mainT'
 import { engineHasOwnAccount } from '@shared/engine'
-import { preprocessAllow, createPreprocessor } from '../intake/preprocess'
+import { bindSharedPreprocessor, createPreprocessor, preprocessAllow, sharedPreprocessor } from '../intake/preprocess'
 import { setupIntake, type IntakeHost } from '../intake/service'
 import { IntakeError } from '../intake/prepare'
 import { log } from '../log'
@@ -124,11 +124,8 @@ function hostFor(ctx: AppContext): IntakeHost {
       },
       record: (connectorId, uri) => ctx.content.connectors.readRecord(connectorId, uri),
     },
-    images: createPreprocessor({
-      session: sandboxSession(PREPROCESS_PARTITION),
-      rendererRoot: join(__dirname, '../renderer'),
-      devUrl: devRendererUrl(),
-    }),
+    // The one hidden renderer the app shares (bound in app() below), so Save image as never opens a second.
+    images: sharedPreprocessor() ?? createPreprocessor(preprocessDeps()),
     pdf: workerPdfReader(),
     heic(path) {
       if (process.platform !== 'darwin') return null
@@ -182,6 +179,8 @@ function hostFor(ctx: AppContext): IntakeHost {
   }
 }
 
+const preprocessDeps = () => ({ session: sandboxSession(PREPROCESS_PARTITION), rendererRoot: join(__dirname, '../renderer'), devUrl: devRendererUrl() })
+
 /** The running intake, for the intake smoke checks (main-only reads such as prepared files). */
 let running: ReturnType<typeof setupIntake> | null = null
 export const intakeSmokeHooks = (): ReturnType<typeof setupIntake> | null => (process.env.ATELIER_SMOKE === '1' ? running : null)
@@ -196,6 +195,7 @@ export function createIntakeFeature(): Feature {
       const dev = devRendererUrl()
       const devOrigin = dev ? new URL(dev).origin : undefined
       sandboxSession(PREPROCESS_PARTITION, (d) => preprocessAllow(d.url, devOrigin))
+      bindSharedPreprocessor(preprocessDeps)
       const started = setupIntake({ dataDir: ctx.dataDir, broadcast: ctx.broadcast, host: hostFor(ctx) })
       intake = started
       running = started

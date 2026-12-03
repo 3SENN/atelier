@@ -131,7 +131,7 @@ gives a page, and Atelier hosts it in the pack's sandbox at that place).
 | `commands` | list | drawn: command bar rows | commands |
 | `page.menu` | list | drawn: page, selection and link menu items | menus |
 | `share` | list | drawn: Send to <app> for a page, selection, link or file the person picks | – |
-| `open.with` | keyed by file type | drawn: Open with <app> in downloads and the file viewer | – |
+| `open.with` | keyed by file type | drawn: Open with <app> on downloads, in the file viewer and on pictures in a page (PK-19) | `contributes.openWith` |
 | `chat.cards` | list | drawn: a card in a chat from structured data (an invite, a result) | – |
 | `float` | list | hosted: a small always-on-top window | – |
 | `settings` | list | hosted: the app's own section in Settings › Apps | – |
@@ -480,6 +480,31 @@ That is how a remake of a game the player owns can ship its code without the
 original's art: the player adds the files from their own copy, the way
 OpenRCT2 and ScummVM work.
 
+### Files people send it
+
+An app that declares `contributes.openWith` (PK-19) is offered as Open with
+<app> wherever a file of those types is: a download, the file viewer, Files,
+and as Open image with on a picture in a page. What the person sends arrives
+through one call:
+
+```js
+atelier.files.onOpen((files) => {
+  // [{ name, type, size, url }], at once with what the app opened with, then each time more arrive.
+  for (const f of files) addImage(f.name, f.url)
+})
+```
+
+- Nothing is copied. A file on the computer is read where it is; a picture
+  from a page is held in memory for the app. Each gets an unguessable,
+  read-only address in the app's own origin, served as data with its own type
+  and never as a page that runs; another pack's origin gets a 404.
+- An app already open in a tab gets the files there and comes to the front;
+  otherwise the app opens and its page gets them when it registers.
+- No `files` permission is needed to receive: the person chose to send it. To
+  save results, use `atelier.files.save` (which needs `files`).
+- Addresses last until the pack is turned off, updated or removed, or for 12
+  hours; keep what you need in `atelier.storage` or save it.
+
 ## The kit
 
 The kit is what makes an app look like Atelier: the libraries, the art, the
@@ -499,6 +524,12 @@ Kit 1 today (built by `scripts/kit/build.mjs` into `out/kit/1/`, served at `/__a
 | `atelier-kit/world.js` | `createWorldView(world)`: a world file as a three.js scene (tiled ground on an earth base, props, place outlines and names, the sky's light, background and fog), with `rebuild(world)` for an editor; `SKIES` |
 | `atelier-kit/ui.css` | Atelier UI for apps: the browser's tokens (light and dark), Inter as an inline font, base type and the `ax-*` components (see [Atelier UI](#atelier-ui)) |
 | `companion/` | the companion art the runtime loads, with its `LICENSE.md` ([Atelier Companion Art License](../ART-LICENSE.md); see *The cast*) |
+| `fflate` | ZIP and gzip, compress and extract (fflate's browser build, MIT): `import { zipSync, unzipSync } from 'fflate'` |
+| `pdfjs-dist`, `pdfjs-dist/worker` | pdf.js (Apache-2.0): read PDFs, draw their pages to a canvas, take their text. Set `GlobalWorkerOptions.workerSrc` to `/__atelier/kit/1/pdfjs/pdf.worker.min.mjs` |
+
+Libraries for tools that work on files are in the kit so every pack shares
+one copy on disk and none carries its own: a pack that imports nothing pays
+nothing, and one that does loads them from its own origin, offline.
 
 Planned for kit 1 (not built yet):
 
@@ -563,7 +594,10 @@ hands it the real thing instead:
 - **build_app apps** get it first in their `<head>` as they're served
   (`src/main/apps/ui.ts`), with the accent of the companion that built them.
 - **Pack apps** link `/__atelier/kit/1/atelier-kit/ui.css`; the starters do, and
-  read canvas and scene colours from its tokens.
+  read canvas and scene colours from its tokens. Every pack page gets the
+  person's accent and mode on `<html>` before its scripts run and whenever
+  they change (PK-21), so ui.css draws it in their colours, live; a page that
+  draws its own colours can read `--atelier-accent` and `data-atelier-theme`.
 - **The design notes** (`src/shared/appDesign.ts`) ride in build_app's
   description and in the build guide's `design` part: the tokens, the
   components, how an Atelier app should feel, every state, numbers and words,
@@ -953,7 +987,12 @@ answers. The `atelier-pack` scheme gains `stream` so audio and video seek.
 Big packs aren't held in memory. The store keeps a pack's manifest, code and
 small files in memory as today, and reads the rest from disk when served;
 the hash check that catches files changed on disk runs in the background
-after start-up instead of blocking it.
+after start-up instead of blocking it. A pack whose code all runs in its
+sandbox (apps, asset sets, panels, cards) is checked in a quiet minute after
+start-up, later while the memory or energy saver holds back, and always
+before any of its files is served; one that reaches past its sandbox (skills,
+tweaks, tools) is checked a few seconds after start-up. A linked folder's app
+files are read when served too.
 
 ## Your own servers, keys and settings
 

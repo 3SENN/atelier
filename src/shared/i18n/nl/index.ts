@@ -55,6 +55,7 @@ import { reader } from './reader'
 import { translate } from './translate'
 import { decisions } from './decisions'
 import { permissionsHub } from './permissionsHub'
+import { pageTools } from './pageTools'
 // The engines a build adds besides the API key (empty from the public stubs).
 import { engines } from '@engines/i18n/nl'
 
@@ -106,6 +107,7 @@ export const NL_FRAGMENTS = {
   reader,
   translate,
   permissionsHub,
+  pageTools,
   decisions,
   engines,
 } as const

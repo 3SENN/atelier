@@ -209,6 +209,9 @@ export function baseNativeMenus(state: MenuState, data: MenuData): Record<MenuTa
     // ⌘S belongs to the sidebar, so Save Page As has no shortcut.
     cmd('save-page', t('menus.file.savePage')),
     cmd('save-as-pdf', t('menus.file.savePdf')),
+    // PT-02, PT-03: the page tools, beside the other ways to keep a page.
+    cmd('take-screenshot', t('menus.main.takeScreenshot')),
+    cmd('pick-color', t('menus.main.pickColor')),
     ...(mac ? [cmd('share', t('menus.file.share'))] : []),
     cmd('open-as-app', t('menus.file.openAsApp')),
     sep('file-4'),
@@ -577,6 +580,8 @@ export function mainMenuItems(state: MenuState, data: MenuData, owners?: Map<str
         submenu: [
           { id: 'copy-markdown', label: t('menus.main.copyMarkdown'), enabled: data.active?.web ?? false },
           { id: 'screenshot', label: t('menus.main.screenshot'), enabled: data.active !== null },
+          cmd('take-screenshot', t('menus.main.takeScreenshot'), { enabled: data.active !== null }),
+          cmd('pick-color', t('menus.main.pickColor'), { enabled: data.active !== null }),
           cmd('save-as-pdf', t('menus.main.savePdf'), { enabled: data.active?.web ?? false }),
           cmd('save-page', t('menus.main.savePage'), { enabled: data.active?.web ?? false }),
           ...(mac ? [cmd('share', t('menus.main.share'), { enabled: data.active?.web ?? false })] : []),

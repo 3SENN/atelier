@@ -48,7 +48,7 @@ export interface SmokeGroup {
     | /* profiles, attachments, files, connectors, rich chat replies, extensions (src/main/smokeFilesConnectors) */ 'FILES-CONNECTORS'
     | /* the workspace, agent requests and approvals, memory, skills and routines, apps, chat tools, setup (src/main/smokeAgentWorkspace) */ 'AGENT-WORKSPACE'
     | /* diagnostics, migrations, updates, system, native, release and languages (src/main/smokeMaintenance) */ 'MAINTENANCE'
-    | /* the layout audit (src/main/smokeLayout) */ 'LAYOUT' | /* tweaks (src/main/tweaks/smoke.ts) */ 'TWEAKS' | /* the media hub (src/main/smokeMedia) */ 'MEDIA' | /* the privacy pack (src/main/privacy/smoke.ts) */ 'PRIVACY' | /* page translation (src/main/translate/smoke.ts) */ 'TRANSLATE' | /* the reader (src/main/reader/smoke.ts) */ 'READER' | /* packs (src/main/packs/smoke.ts) */ 'PACKS' | /* quick decisions (src/main/decisions/smoke.ts) */ 'DECISIONS'
+    | /* the layout audit (src/main/smokeLayout) */ 'LAYOUT' | /* tweaks (src/main/tweaks/smoke.ts) */ 'TWEAKS' | /* the media hub (src/main/smokeMedia) */ 'MEDIA' | /* the privacy pack (src/main/privacy/smoke.ts) */ 'PRIVACY' | /* page translation (src/main/translate/smoke.ts) */ 'TRANSLATE' | /* the reader (src/main/reader/smoke.ts) */ 'READER' | /* packs (src/main/packs/smoke.ts) */ 'PACKS' | /* page tools and Open with (src/main/pageTools/smoke.ts) */ 'PAGE-TOOLS' | /* quick decisions (src/main/decisions/smoke.ts) */ 'DECISIONS'
   checks: SmokeCheck[]
   shots: ShotSpec[]
 }

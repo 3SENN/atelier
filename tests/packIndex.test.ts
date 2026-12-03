@@ -147,6 +147,21 @@ describe('the service', () => {
     await service.checkUpdates()
     expect(fetched).toEqual([INDEX])
   })
+
+  it('downloads a pack from an index for the update check only when the index lists a newer version', async () => {
+    const UPDATE = 'https://x.test/mine.atelierpack'
+    const index: Record<string, unknown> = { format: 'atelier-pack-index', packs: [entry({ id: 'mine', version: '1.0.0', url: UPDATE })] }
+    const { author, service, fetched } = setup(index)
+    const mine = files('mine')
+    const m = JSON.parse((mine.get(PACK_MANIFEST_FILE) as Buffer).toString('utf8'))
+    mine.set(PACK_MANIFEST_FILE, Buffer.from(JSON.stringify({ ...m, updateUrl: UPDATE })))
+    service.confirmInstall(service.reviewArchive(encodeArchive(mine, author.sign(packHash(mine))), { kind: 'index', url: INDEX }).token)
+    await service.checkUpdates()
+    expect(fetched).toEqual([INDEX])
+    index.packs = [entry({ id: 'mine', version: '1.1.0', url: UPDATE })]
+    await service.checkUpdates()
+    expect(fetched).toEqual([INDEX, INDEX, UPDATE])
+  })
 })
 
 describe('a private index (the organisation’s, behind its sign-in)', () => {

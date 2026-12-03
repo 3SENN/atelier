@@ -25,6 +25,7 @@ import { PackDetail } from '../packs/PackDetail'
 import { ReviewSheet } from '../packs/ReviewSheet'
 import { cardOpens, filterBrowse, filterPacks, kindCounts, packKind, packsWithUpdates, rowStatus, showKindFilter, sortDrafts, sortPacks, type PackKind } from '../packs/logic'
 import { BrowseCard } from '../packs/BrowseCard'
+import { FeaturedPacks } from '../packs/FeaturedPacks'
 import { DestinationEmpty, DestinationFrame } from '../settings/destinations/common'
 import { DestinationToolbar, FilterChip, Notice, PageHeader, TextArea, TextInput } from '../settings/kit'
 import { useEvent, useResource } from '../settings/data'
@@ -699,6 +700,8 @@ function BrowsePanel({ state, onReview, find, search, kind, onKind, onSources }:
   const matches = entries ? filterBrowse(entries, kind, search) : []
   return (
     <div className="pk-view">
+      {/* PK-20: what comes with the browser, first and always there, index or not. */}
+      {(kind === 'all' || kind === 'app') && <FeaturedPacks state={state} search={search} />}
       {state.policy.indexesLocked && <p className="pk-muted pk-small">{t('packs.policy.indexesLocked')}</p>}
       {state.indexes.map((index) =>
         index.signIn && !index.signIn.signedIn ? (

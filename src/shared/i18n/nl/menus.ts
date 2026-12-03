@@ -154,6 +154,8 @@ export const menus = {
   'menus.main.saveShare': 'Bewaar en deel',
   'menus.main.copyMarkdown': 'Kopieer pagina als Markdown',
   'menus.main.screenshot': 'Kopieer schermafbeelding van tabblad',
+  'menus.main.takeScreenshot': 'Schermafbeelding maken…',
+  'menus.main.pickColor': 'Kleur kiezen op pagina',
   'menus.main.savePdf': 'Bewaar als pdf…',
   'menus.main.savePage': 'Bewaar pagina als…',
   'menus.main.openAsApp': 'Open als app',

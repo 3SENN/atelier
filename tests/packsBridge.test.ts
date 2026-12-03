@@ -84,7 +84,7 @@ function bridgeWith(page: WebContents | null, over: Partial<BridgeDeps> = {}) {
     copy: vi.fn(),
     open: vi.fn(),
     installedGrants: () => null,
-    plugin: { call: vi.fn(async () => 'served'), provide: vi.fn(), emit: vi.fn(), listen: vi.fn(), status: vi.fn(), request: vi.fn(async () => ({ granted: false })), assets: vi.fn(() => null), files: vi.fn(async () => null), schedule: vi.fn(() => null), cast: vi.fn(async () => []), testState: vi.fn(), ai: { text: vi.fn(async () => 'ai answer'), json: vi.fn(async () => ({})), decide: vi.fn(async () => ({ answers: { ok: { type: 'noul' as const, noul: 0.9 } }, model: 'test-model', source: 'model' as const })), decidesOnModel: vi.fn(() => true), stream: vi.fn(async () => ''), turn: vi.fn(async () => ({ text: '', history: [] })) } },
+    plugin: { call: vi.fn(async () => 'served'), provide: vi.fn(), emit: vi.fn(), listen: vi.fn(), status: vi.fn(), request: vi.fn(async () => ({ granted: false })), assets: vi.fn(() => null), files: vi.fn(async () => null), opened: vi.fn(() => []), schedule: vi.fn(() => null), cast: vi.fn(async () => []), testState: vi.fn(), ai: { text: vi.fn(async () => 'ai answer'), json: vi.fn(async () => ({})), decide: vi.fn(async () => ({ answers: { ok: { type: 'noul' as const, noul: 0.9 } }, model: 'test-model', source: 'model' as const })), decidesOnModel: vi.fn(() => true), stream: vi.fn(async () => ''), turn: vi.fn(async () => ({ text: '', history: [] })) } },
     ...over,
   }
   return { bridge: createBridge(deps), deps, log }

@@ -10,12 +10,42 @@
 // permission before doing anything.
 import { BRAND_NAME } from '@shared/branding'
 import { contextBridge, ipcRenderer, webFrame } from 'electron'
-import { PACK_IPC, type PackBridgeReply, type PackEventMessage, type PackServiceCallMessage, type PackToolCallMessage } from '@shared/packs'
+import { PACK_IPC, type PackBridgeReply, type PackEventMessage, type PackOpenedFile, type PackPageTheme, type PackServiceCallMessage, type PackToolCallMessage } from '@shared/packs'
 import { SERVER_EVENT_BATCH, type ServerEvent, type ServerRequestInfo, type ServerStopReason } from '@shared/localServer'
 
 type ToolHandler = (name: string, input: unknown, ctx: PackToolCallMessage['ctx']) => unknown
 
-const info = location.protocol === 'atelier-pack:' && window.top === window ? (ipcRenderer.sendSync(PACK_IPC.info) as { id: string; name: string; version: string; env?: Record<string, string> } | null) : null
+const info = location.protocol === 'atelier-pack:' && window.top === window ? (ipcRenderer.sendSync(PACK_IPC.info) as { id: string; name: string; version: string; env?: Record<string, string>; theme?: PackPageTheme } | null) : null
+
+/**
+ * The browser's look on <html> (PK-21): the accent's variables the kit's ui.css
+ * reads, and data-atelier-theme. Set before the page's own scripts run, then
+ * again whenever the person changes it, so every pack page follows along.
+ */
+function applyTheme(theme: PackPageTheme | null | undefined): void {
+  if (!theme) return
+  const root = document.documentElement
+  // Before the parser has made <html> there's nothing to set it on yet.
+  if (!root) return void document.addEventListener('DOMContentLoaded', () => applyTheme(theme), { once: true })
+  for (const [name, value] of Object.entries(theme.vars)) if (/^--[a-z0-9-]+$/.test(name)) root.style.setProperty(name, value)
+  root.dataset.atelierTheme = theme.dark ? 'dark' : 'light'
+}
+if (info) applyTheme(info.theme)
+ipcRenderer.on(PACK_IPC.theme, (_event, theme: PackPageTheme) => applyTheme(theme))
+
+// atelier.files.onOpen (PK-19): files the person sends this app, now and while it's open.
+const openHandlers = new Set<(files: PackOpenedFile[]) => void>()
+const deliver = (files: PackOpenedFile[]): void => {
+  if (!Array.isArray(files) || files.length === 0) return
+  for (const fn of openHandlers) {
+    try {
+      fn(files.map((f) => ({ ...f })))
+    } catch (err) {
+      void call('log', `An atelier.files.onOpen handler threw: ${text(err)}`).catch(() => undefined)
+    }
+  }
+}
+ipcRenderer.on(PACK_IPC.opened, (_event, files: PackOpenedFile[]) => deliver(files))
 
 async function call(op: string, ...args: unknown[]): Promise<unknown> {
   const reply = (await ipcRenderer.invoke(PACK_IPC.bridge, { op, args })) as PackBridgeReply | undefined
@@ -402,6 +432,17 @@ if (info) {
       /** Copies files of the person's own into the app's private space: { files } (paths for ownUrl). */
       own: (options?: { accept?: string[]; multiple?: boolean; folder?: boolean; note?: string }) => call('files.own', options ?? {}),
       ownUrl: (path: string) => `${location.origin}/__atelier/own/${String(path).split('/').map(encodeURIComponent).join('/')}`,
+      /**
+       * Files the person sends this app (Open with): fn([{ name, type, size, url }]),
+       * at once with what it was opened with, then each time more arrive. Returns the stop.
+       */
+      onOpen: (fn: (files: PackOpenedFile[]) => void) => {
+        if (typeof fn !== 'function') throw new Error('atelier.files.onOpen takes a function.')
+        const first = openHandlers.size === 0
+        openHandlers.add(fn)
+        if (first) void (call('files.opened') as Promise<PackOpenedFile[]>).then(deliver, (err: unknown) => console.error(err))
+        return () => void openHandlers.delete(fn)
+      },
     },
     assets: {
       /** What fills one of this app's asset slots now: { pack, packName, set, setName }, or null for the app's own files. */

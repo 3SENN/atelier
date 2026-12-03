@@ -26,6 +26,7 @@ import type { SiteEvent, SiteServices } from './services/sites'
 import type { SplitServiceAdditions, TabEvent, TabServices, TabsServiceAdditions } from './services/tabs'
 import type { DiagnosticsEvent, DiagnosticsServices } from './diagnostics'
 import type { HapticsServices } from './haptics'
+import type { OpenWithServices } from './openWith'
 import type { MigrationsEvent, MigrationsServices } from './migrations'
 import type { SystemEvent, SystemServices } from './system'
 import type { UpdatesEvent, UpdatesServices } from './updates'
@@ -58,7 +59,7 @@ import type { UsageServices } from './usage'
 import type { WorkspaceEvent, WorkspaceServices } from './workspace'
 import type { MediaEvent, MediaServices } from './media' // media hub (MD-01)
 import type { TweaksEvent, TweaksServices } from './tweaks' // tweaks (TWK-01)
-import type { PacksEvent, PacksServices, PackStatusEvent } from './packs' // packs (docs/packs.md)
+import type { PackCardsEvent, PackLogEvent, PacksEvent, PacksServices, PackStatusEvent } from './packs' // packs (docs/packs.md)
 import type { DecisionsServices } from './decisions' // quick decisions (docs/decisions.md)
 import type { PrivacyPackServices } from './privacyPack' // privacy pack (HTTPS-First, cookie banners)
 import type { ReaderServices } from './reader' // reader (RD-01)
@@ -249,7 +250,7 @@ export interface LayoutBounds {
   radius?: number
 }
 
-export interface Services extends CoreServices, AddressServices, TabServices, SiteServices, MenuServices, ChatServices, SettingsServices, UpdatesServices, DiagnosticsServices, MigrationsServices, SystemServices, HapticsServices {
+export interface Services extends CoreServices, AddressServices, TabServices, SiteServices, MenuServices, ChatServices, SettingsServices, UpdatesServices, DiagnosticsServices, MigrationsServices, SystemServices, HapticsServices, OpenWithServices {
   /** This month's spend on your own key and your budget (DS-18); Atelier sells nothing. */
   spend: {
     view(): SpendView
@@ -582,6 +583,8 @@ export type AppEvent =
   | MediaEvent // media hub (MD-01)
   | TweaksEvent // tweaks (TWK-01)
   | PacksEvent // packs (docs/packs.md)
+  | PackLogEvent // a pack's log grew (its page reads it again)
+  | PackCardsEvent // a new-tab card says something new
   | PackStatusEvent // an app's status on its sidebar row (docs/apps.md)
   | { type: 'downloads'; items: DownloadInfo[] }
   | { type: 'find'; result: FindResult }

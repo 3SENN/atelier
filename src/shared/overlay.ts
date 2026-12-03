@@ -31,6 +31,7 @@ import { SYSTEM_SURFACES, type SystemSurfaceProps } from './overlay/system'
 import { UPDATES_SURFACES, type UpdatesSurfaceProps } from './overlay/updates'
 // MD-01
 import { MEDIA_SURFACES, type MediaSurfaceProps } from './overlay/media'
+import { PAGE_TOOLS_SURFACES, type PageToolsSurfaceProps } from './overlay/pageTools'
 // TR-11
 import { TRANSLATE_SURFACES, type TranslateSurfaceProps } from './overlay/translate'
 // Atelier.server's bar
@@ -98,6 +99,8 @@ export const SURFACE_IDS = [
   ...TRANSLATE_SURFACES,
   // ── packs surface ids ──
   ...PACKS_SURFACES,
+  // ── page tools surface ids ──
+  ...PAGE_TOOLS_SURFACES,
 ] as const
 
 export type SurfaceId = (typeof SURFACE_IDS)[number]
@@ -128,7 +131,9 @@ export type SurfacePropsMap = CoreSurfaceProps &
   // translate surface props
   TranslateSurfaceProps &
   // packs surface props
-  PacksSurfaceProps
+  PacksSurfaceProps &
+  // page tools surface props
+  PageToolsSurfaceProps
 // Append `& AutofillSurfaceProps` above
 
 export type SurfaceProps<S extends SurfaceId> = S extends keyof SurfacePropsMap ? SurfacePropsMap[S] : Record<string, unknown>

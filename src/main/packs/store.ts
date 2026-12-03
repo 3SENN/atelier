@@ -13,7 +13,8 @@
 // say) loads switched off, with its problems.
 import { BRAND_NAME } from '@shared/branding'
 import { EventEmitter } from 'node:events'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFile as appendFileAsync, mkdir as mkdirAsync, readFile as readFileAsync, stat as statAsync, writeFile as writeFileAsync } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import {
@@ -48,6 +49,17 @@ import { NO_POLICY, policyRefusal, type PackPolicy } from './policy'
 export interface FirstPartyPack {
   files: PackFiles
   enabledByDefault: boolean
+}
+
+/**
+ * A featured pack (PK-20): one that comes with the browser in a folder of its
+ * own (out/featured/<id>/, inside the app), listed under Featured in Browse and
+ * added with one click. Until then nothing of it is read but its manifest; once
+ * added it loads like an installed pack, its app's files served from that folder.
+ */
+export interface FeaturedPackSource {
+  id: string
+  dir: string
 }
 
 interface IndexEntry {
@@ -135,6 +147,15 @@ export interface DraftInfo {
   problems: string[]
 }
 
+/** What the Packs page shows of a draft: its DraftInfo without the files, and their hash. */
+export interface DraftLook {
+  updatedAt: number
+  manifest: PackManifest | null
+  problems: string[]
+  /** The draft's pack hash, or null when its files couldn't be read. */
+  hash: string | null
+}
+
 /** The file the keys people enter for their packs are kept in, encrypted (docs/apps.md › Keys). */
 export const PACK_SECRETS_FILE = 'pack-keys.bin'
 /** The tokens of the sign-ins packs' apps run (encrypted like the keys). */
@@ -151,7 +172,12 @@ const NO_CIPHER: SecretCipher = {
   },
 }
 
-export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
+/**
+ * `changed`: what the runtime applies may have changed; `log`: a pack's log has
+ * new lines; `shown`: only something the Packs page shows changed (a key
+ * entered, a sign-in, the person's own files), so there is nothing to apply.
+ */
+export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown: [] }> {
   readonly root: string
   /** The keys people entered for packs' secrets; read only in main. */
   readonly secrets: PackSecrets
@@ -167,14 +193,29 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
   readonly #logs: string
   readonly #now: () => number
   readonly #firstParty: Map<string, FirstPartyPack>
+  /** Featured packs by id: the folder each comes in (PK-20). */
+  readonly #featured: Map<string, string>
   #index: IndexFile = { version: 1, packs: [], indexes: [], lastUpdateCheck: null, seeded: false }
-  readonly #loaded = new Map<string, LoadedPack>()
+  readonly #loaded = new LoadedMap(() => {
+    this.#sorted = null
+  })
+  /** all(), sorted once for every change of #loaded: the runtime asks for it on every request a pack page makes. */
+  #sorted: LoadedPack[] | null = null
 
   /** Installed packs whose app files were stubbed at start-up, still to be checked against their hash. */
   readonly #toVerify = new Set<string>()
+  /** Checks under way, so a page served while its pack is being checked waits for that check. */
+  readonly #verifying = new Map<string, Promise<void>>()
   readonly #verifyDelayMs: number
+  #verifyTimer: ReturnType<typeof setTimeout> | null = null
+  /**
+   * Whether the memory or energy saver asks Atelier to hold back now
+   * (feature.ts sets it): checking a pack whose code all runs in its
+   * sandbox, which is checked anyway before it is served, waits until then.
+   */
+  holdBack: () => boolean = () => false
 
-  constructor(dataDir: string, options: { firstParty?: FirstPartyPack[]; now?: () => number; defaultIndexes?: ReadonlyArray<{ url: string; name: string }>; verifyDelayMs?: number; cipher?: SecretCipher } = {}) {
+  constructor(dataDir: string, options: { firstParty?: FirstPartyPack[]; featured?: FeaturedPackSource[]; now?: () => number; defaultIndexes?: ReadonlyArray<{ url: string; name: string }>; verifyDelayMs?: number; cipher?: SecretCipher } = {}) {
     super()
     this.root = join(dataDir, 'packs')
     this.secrets = new PackSecrets(join(this.root, PACK_SECRETS_FILE), options.cipher ?? NO_CIPHER)
@@ -186,6 +227,7 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
     this.#logs = join(this.root, 'logs')
     this.#now = options.now ?? Date.now
     this.#firstParty = new Map()
+    this.#featured = new Map((options.featured ?? []).filter((f) => PACK_ID_PATTERN.test(f.id)).map((f) => [f.id, f.dir]))
     for (const fp of options.firstParty ?? []) {
       const check = validatePack(fp.files)
       if (!check.ok) {
@@ -238,8 +280,9 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
       if (this.#firstParty.has(entry.id)) continue
       let files: PackFiles
       const dir = this.#dirOf(entry)
-      // An installed app's own files aren't read at start-up: their sizes are enough to load it, and verifyNow checks their hash afterwards.
-      const raw = entry.source.kind === 'dev' ? null : folderManifest(dir)
+      // An app's own files aren't read at start-up: their sizes are enough to load it, and verifyNow checks an
+      // installed one's hash afterwards (a linked folder's is read when served, and again whole when it changes).
+      const raw = folderManifest(dir)
       const roots = [...manifestAppRoots(raw), ...manifestAssetRoots(raw)]
       const icons = new Set(roots.length > 0 ? appIcons(raw) : [])
       const sizes = new Map<string, number>()
@@ -249,35 +292,83 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
         console.warn(`Pack ${entry.id} could not be read:`, err instanceof Error ? err.message : err)
         continue
       }
+      // A featured pack comes inside the app, checked with it: it loads as the browser's own.
+      if (this.#isFeatured(entry)) {
+        this.#load(entry, withBrand(files), true, sizes.size > 0 ? sizes : undefined)
+        continue
+      }
       this.#load(entry, files, false, sizes.size > 0 ? sizes : undefined)
     }
     // Entries whose folder is gone are dropped.
     this.#index.packs = this.#index.packs.filter((e) => this.#loaded.has(e.id))
-    if (this.#toVerify.size > 0) setTimeout(() => void this.verifyNow(), this.#verifyDelayMs).unref?.()
+    if (this.#toVerify.size > 0) this.#verifyLater(this.#verifyDelayMs, false)
+  }
+
+  /** The next look at the packs still to be checked; `all` includes those that can wait (see verifyNow). */
+  #verifyLater(ms: number, all: boolean): void {
+    if (this.#verifyTimer) clearTimeout(this.#verifyTimer)
+    this.#verifyTimer = setTimeout(() => {
+      this.#verifyTimer = null
+      void this.verifyNow(all)
+    }, ms)
+    this.#verifyTimer.unref?.()
   }
 
   /**
    * Checks the packs whose app files were only stubbed at start-up: a pack
    * whose files changed on disk since it was installed loads switched off, as
-   * one without an app does at once.
+   * one without an app does at once. One at a time, with a pause between.
+   *
+   * A pack whose code all runs in its sandbox (apps, asset sets, panels,
+   * cards) is checked anyway before any of its files is served (verifying),
+   * so its check may wait: for a quiet minute after start-up (`all` false
+   * leaves it for then), and while a saver holds back. Every other pack
+   * (skills, tweaks, tools, anything that reaches past its sandbox) is
+   * checked at the first look, as before.
    */
-  async verifyNow(): Promise<void> {
+  async verifyNow(all = true): Promise<void> {
+    let waiting = false
     for (const id of [...this.#toVerify]) {
-      this.#toVerify.delete(id)
       const pack = this.#loaded.get(id)
-      if (!pack || pack.firstParty || pack.entry.source.kind === 'dev') continue
+      if (pack && servedOnly(pack.manifest) && (!all || this.holdBack())) {
+        waiting = true
+        continue
+      }
+      await this.#verify(id)
+      await new Promise((resolve) => setImmediate(resolve))
+    }
+    if (waiting) this.#verifyLater(all ? VERIFY_AGAIN_MS : VERIFY_QUIET_MS, true)
+  }
+
+  /** A pack still to be checked is checked first (the sandbox waits for this before serving it); null when there's nothing to wait for. */
+  verifying(id: string): Promise<void> | null {
+    if (this.#toVerify.has(id)) return this.#verify(id)
+    return this.#verifying.get(id) ?? null
+  }
+
+  #verify(id: string): Promise<void> {
+    const under = this.#verifying.get(id)
+    if (under) return under
+    this.#toVerify.delete(id)
+    const check = (async () => {
+      const pack = this.#loaded.get(id)
+      if (!pack || pack.firstParty || pack.entry.source.kind === 'dev') return
       const hash = await packHashOnDisk(this.#dirOf(pack.entry), pack.files, pack.onDisk.keys())
-      if (hash === pack.entry.hash || this.#loaded.get(id) !== pack) continue
+      if (hash === pack.entry.hash || this.#loaded.get(id) !== pack) return
       pack.problems = ['The pack’s files changed on disk after it was installed.']
       this.emit('changed')
-    }
+    })().finally(() => this.#verifying.delete(id))
+    this.#verifying.set(id, check)
+    return check
   }
 
   #load(entry: IndexEntry, files: PackFiles, firstParty: boolean, stubbed?: Map<string, number>): void {
     const check = validatePack(files)
     if (check.ok) {
       // A linked folder changes on purpose: its hash follows it. Stubbed files are checked by verifyNow.
-      if (stubbed) this.#toVerify.add(entry.id)
+      // A featured pack (first-party) comes inside the app, checked with it: nothing to wait for.
+      if (stubbed && !firstParty && entry.source.kind !== 'dev') this.#toVerify.add(entry.id)
+      else this.#toVerify.delete(entry.id)
       const changed = !stubbed && !firstParty && entry.source.kind !== 'dev' && packHash(files) !== entry.hash
       const problems = changed ? ['The pack’s files changed on disk after it was installed.'] : []
       const kept = new Map(files)
@@ -285,7 +376,7 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
       // An app's and an asset set's files stay on disk; an app's icon stays in memory, since the sidebar draws it as a data URL.
       const apps = check.pack.manifest.contributes.apps ?? []
       const sets = check.pack.manifest.contributes.assets ?? []
-      if (!firstParty && (apps.length > 0 || sets.length > 0)) {
+      if ((!firstParty || this.#isFeatured(entry)) && (apps.length > 0 || sets.length > 0)) {
         for (const [p, data] of files) {
           const app = packAppAt(apps, p)
           const inSet = sets.some((s) => p.startsWith(`${s.root}/`))
@@ -305,7 +396,8 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
   // ---- installed packs ----
 
   all(): LoadedPack[] {
-    return [...this.#loaded.values()].sort((a, b) => (a.firstParty === b.firstParty ? a.manifest.name.localeCompare(b.manifest.name) : a.firstParty ? 1 : -1))
+    this.#sorted ??= [...this.#loaded.values()].sort((a, b) => (a.firstParty === b.firstParty ? a.manifest.name.localeCompare(b.manifest.name) : a.firstParty ? 1 : -1))
+    return [...this.#sorted]
   }
 
   /** Packs that are on and loaded without problems: what the runtime applies. */
@@ -387,7 +479,7 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
     const check = validatePack(files)
     if (!check.ok) throw new PackFileError(check.problems.join('\n'))
     const id = check.pack.manifest.id
-    if (this.#firstParty.has(id)) throw new PackFileError(`This id belongs to a pack that comes with ${BRAND_NAME}.`)
+    if (this.#firstParty.has(id) || this.#featured.has(id)) throw new PackFileError(`This id belongs to a pack that comes with ${BRAND_NAME}.`)
     const linked = info.source.kind === 'dev'
     if (linked && (!info.source.url || !isAbsolute(info.source.url))) throw new PackFileError('A linked folder needs its full path.')
     // A linked folder stays where it is; everything else is copied in.
@@ -434,6 +526,7 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
   /** Where an entry's files are: its linked folder, or its copy under installed/. */
   #dirOf(entry: IndexEntry | undefined): string {
     if (!entry) throw new PackFileError('This pack isn’t installed.')
+    if (this.#isFeatured(entry)) return this.#featured.get(entry.id) as string
     return entry.source.kind === 'dev' && entry.source.url ? entry.source.url : join(this.#installed, entry.id)
   }
 
@@ -504,6 +597,34 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
     return join(this.root, 'own', id)
   }
 
+  /**
+   * The bytes of the person's own files each pack keeps, measured once (by
+   * `measure`, a walk of the folder) and again only after it keeps more, or
+   * after the pack is installed afresh: walking every own/ folder for each
+   * Packs page update was slow with big ones.
+   */
+  readonly #ownBytes = new Map<string, { installedAt: number; bytes: number }>()
+
+  ownBytes(id: string, measure: (dir: string) => number): number {
+    const installedAt = this.#loaded.get(id)?.entry.installedAt ?? -1
+    const kept = this.#ownBytes.get(id)
+    if (kept && kept.installedAt === installedAt) return kept.bytes
+    const bytes = measure(this.ownDir(id))
+    this.#ownBytes.set(id, { installedAt, bytes })
+    return bytes
+  }
+
+  /** A pack kept more of the person's own files: measured again, and the Packs page told. */
+  ownChanged(id: string): void {
+    this.#ownBytes.delete(id)
+    this.noteShown()
+  }
+
+  /** Something the Packs page shows changed that nothing applies (a key entered, a sign-in): it is published again. */
+  noteShown(): void {
+    this.emit('shown')
+  }
+
   /** The folder a pack may read and write, or null to take it back. */
   setFolder(id: string, folder: string | null): void {
     const entry = this.#entry(id)
@@ -556,6 +677,8 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
     const entry = this.#entry(id)
     const pack = this.#loaded.get(id)
     if (!entry || !pack) return
+    // The daily check finds nothing new for nearly every pack: nothing to write, and nothing for the runtime to sync.
+    if (JSON.stringify(entry.update ?? null) === JSON.stringify(update)) return
     entry.update = update
     pack.entry.update = update
     this.#writeIndex()
@@ -569,6 +692,62 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
   noteUpdateCheck(at = this.#now()): void {
     this.#index.lastUpdateCheck = at
     this.#writeIndex()
+  }
+
+  // ---- featured packs (PK-20) ----
+
+  #isFeatured(entry: IndexEntry): boolean {
+    return entry.source.kind === 'first-party' && this.#featured.has(entry.id)
+  }
+
+  /** The featured packs: each one's manifest (read from its folder, nothing else) and whether it was added. */
+  featured(): Array<{ id: string; manifest: PackManifest | null; added: boolean }> {
+    return [...this.#featured].map(([id, dir]) => {
+      let manifest: PackManifest | null = this.#loaded.get(id)?.manifest ?? null
+      if (!manifest) {
+        const raw = folderManifest(dir) as PackManifest | null
+        manifest = raw && typeof raw === 'object' && raw.id === id ? raw : null
+      }
+      return { id, manifest, added: this.#loaded.has(id) }
+    })
+  }
+
+  isFeatured(id: string): boolean {
+    const entry = this.#entry(id)
+    return entry ? this.#isFeatured(entry) : false
+  }
+
+  /** Adds a featured pack, switched on; an added one is switched on again. */
+  addFeatured(id: string): LoadedPack {
+    const dir = this.#featured.get(id)
+    if (!dir) throw new PackFileError('There is no featured pack with that id.')
+    const existing = this.#loaded.get(id)
+    if (existing) return existing.entry.enabled ? existing : this.setEnabled(id, true)
+    const raw = folderManifest(dir)
+    const roots = [...manifestAppRoots(raw), ...manifestAssetRoots(raw)]
+    const icons = new Set(roots.length > 0 ? appIcons(raw) : [])
+    const sizes = new Map<string, number>()
+    let files: PackFiles
+    try {
+      files = withBrand(readPackFolder(dir, undefined, roots.length > 0 ? { stub: (p) => !icons.has(p) && roots.some((r) => p.startsWith(`${r}/`)), sizes } : {}))
+    } catch (err) {
+      throw new PackFileError(err instanceof Error ? err.message : String(err))
+    }
+    const now = this.#now()
+    const entry: IndexEntry = { id, enabled: true, source: { kind: 'first-party' }, installedAt: now, updatedAt: now, hash: packHash(files), signature: 'first-party', keyId: null, update: null, granted: null, assets: null, folder: null, schedules: [], cast: null }
+    this.#index.packs = [...this.#index.packs.filter((e) => e.id !== id), entry]
+    this.#writeIndex()
+    this.#load(entry, files, true, sizes.size > 0 ? sizes : undefined)
+    const loaded = this.require(id)
+    if (loaded.problems.length > 0) {
+      // A featured pack that doesn't load (a build without its files) is taken back rather than listed broken.
+      this.#index.packs = this.#index.packs.filter((e) => e.id !== id)
+      this.#loaded.delete(id)
+      this.#writeIndex()
+      throw new PackFileError(loaded.problems.join(' '))
+    }
+    this.emit('changed')
+    return loaded
   }
 
   remove(id: string): void {
@@ -655,11 +834,28 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }
 
+  /**
+   * Reading, checking and hashing every draft was most of the cost of each
+   * Packs page update, so what the page shows of a draft is kept until the
+   * draft is written again through the store.
+   */
+  readonly #draftLooks = new Map<string, DraftLook>()
+
+  draftLook(id: string): DraftLook {
+    const kept = this.#draftLooks.get(id)
+    if (kept) return kept
+    const d = this.draft(id)
+    const look: DraftLook = { updatedAt: d.updatedAt, manifest: d.manifest, problems: d.problems, hash: d.files ? packHash(d.files) : null }
+    this.#draftLooks.set(id, look)
+    return look
+  }
+
   /** Writes a whole draft (Share as pack, Remix), replacing one with the same id. */
   writeDraft(id: string, files: PackFiles): void {
     if (!this.hasDraft(id) && this.draftIds().length >= PACK_LIMITS.drafts) throw new PackFileError(`You can keep up to ${PACK_LIMITS.drafts} drafts. Delete one first.`)
     mkdirSync(this.#dev, { recursive: true })
     writePackFolder(this.draftDir(id), files)
+    this.#draftLooks.delete(id)
     this.emit('changed')
   }
 
@@ -696,86 +892,340 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string] }> {
     const full = join(this.draftDir(id), ...path.split('/'))
     mkdirSync(dirname(full), { recursive: true })
     writeFileSync(full, content, 'utf8')
+    this.#draftLooks.delete(id)
     this.emit('changed')
   }
 
   deleteDraftFile(id: string, path: string): void {
     if (!isPackPath(path) || path === PACK_MANIFEST_FILE) throw new PackFileError(`${path} can't be deleted.`)
     rmSync(join(this.draftDir(id), ...path.split('/')), { force: true })
+    this.#draftLooks.delete(id)
     this.emit('changed')
   }
 
   removeDraft(id: string): void {
     rmSync(this.draftDir(id), { recursive: true, force: true })
+    this.#draftLooks.delete(id)
     this.emit('changed')
   }
 
   // ---- atelier.storage ----
+
+  /**
+   * How long storage sets and log lines wait to go to disk together: a game
+   * saving every frame or a page logging in a loop writes once, not every
+   * time. flush() writes what is waiting at once (at quit).
+   */
+  writeDelayMs = 500
+
+  /**
+   * Each pack's atelier.storage, kept in memory once read, so a get reads no
+   * file. A set changes it here at once (get after set sees it, as before)
+   * and is written a moment later, beside the file and renamed over it, so a
+   * crash never leaves half a file. Kept by the installedAt of the pack it was
+   * read for: a pack removed and installed again starts from what is on disk.
+   */
+  readonly #kept = new Map<string, KeptStorage>()
+  #storageTimer: ReturnType<typeof setTimeout> | null = null
 
   #dataPath(id: string): string {
     if (!PACK_ID_PATTERN.test(id)) throw new PackFileError('Not a pack.')
     return join(this.#data, `${id}.json`)
   }
 
-  storage(id: string): Record<string, unknown> {
+  /** Whether what is kept was read for the pack that is installed now (not for one since removed). */
+  #current(id: string, kept: KeptStorage): boolean {
+    return (this.#loaded.get(id)?.entry.installedAt ?? -1) === kept.installedAt
+  }
+
+  #keptStorage(id: string): KeptStorage {
+    const kept = this.#kept.get(id)
+    if (kept && this.#current(id, kept)) return kept
     const raw = readJson(this.#dataPath(id))
-    return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+    const data = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+    const fresh: KeptStorage = { data, text: '', installedAt: this.#loaded.get(id)?.entry.installedAt ?? -1, version: 0, written: 0, writing: false }
+    this.#kept.set(id, fresh)
+    return fresh
+  }
+
+  /** A copy: the bridge changes it before writing it back, and a write that's refused (too big) must leave nothing behind. */
+  storage(id: string): Record<string, unknown> {
+    return { ...this.#keptStorage(id).data }
   }
 
   writeStorage(id: string, data: Record<string, unknown>): void {
     const text = JSON.stringify(data)
     if (Buffer.byteLength(text) > PACK_LIMITS.storageBytes) throw new PackFileError('This pack’s storage is full (1 MB).')
-    writeAtomic(this.#dataPath(id), text)
+    const kept = this.#keptStorage(id)
+    kept.data = data
+    kept.text = text
+    kept.version++
+    this.#scheduleStorage()
+  }
+
+  #scheduleStorage(): void {
+    if (this.#storageTimer) return
+    this.#storageTimer = setTimeout(() => {
+      this.#storageTimer = null
+      void this.#writeStorage()
+    }, this.writeDelayMs)
+    this.#storageTimer.unref?.()
+  }
+
+  /** Writes each pack's changed storage, the bytes off the main thread. */
+  async #writeStorage(): Promise<void> {
+    for (const [id, kept] of [...this.#kept]) {
+      if (!this.#current(id, kept)) {
+        this.#kept.delete(id)
+        continue
+      }
+      if (kept.writing || kept.written >= kept.version) continue
+      kept.writing = true
+      const version = kept.version
+      const path = this.#dataPath(id)
+      // Not writeAtomic's temp name: flush() may write with that one while this write is under way.
+      const temp = `${path}.${process.pid}.later.tmp`
+      try {
+        await mkdirAsync(dirname(path), { recursive: true })
+        await writeFileAsync(temp, kept.text, { mode: 0o600 })
+        // Checked and renamed in one step, so a newer write made by flush() in between is never replaced by this older one.
+        if (this.#kept.get(id) === kept && kept.written < version && this.#current(id, kept)) {
+          renameSync(temp, path)
+          kept.written = version
+        } else rmSync(temp, { force: true })
+      } catch (err) {
+        rmSync(temp, { force: true })
+        this.log(id, { level: 'error', source: 'storage', message: `atelier.storage could not be saved: ${err instanceof Error ? err.message : String(err)}` })
+      } finally {
+        kept.writing = false
+      }
+      // Set again while it was being written: that goes too.
+      if (kept.written < kept.version && this.#kept.get(id) === kept) this.#scheduleStorage()
+    }
+  }
+
+  /** Writes what storage and the logs still hold back, now and synchronously (quit, Windows ending the session). */
+  flush(): void {
+    if (this.#storageTimer) clearTimeout(this.#storageTimer)
+    this.#storageTimer = null
+    for (const [id, kept] of this.#kept) {
+      if (kept.written >= kept.version || !this.#current(id, kept)) continue
+      try {
+        writeAtomic(this.#dataPath(id), kept.text)
+        kept.written = kept.version
+      } catch {
+        // Nothing more can be done while quitting.
+      }
+    }
+    if (this.#logTimer) clearTimeout(this.#logTimer)
+    this.#logTimer = null
+    for (const [id, lines] of [...this.#logQueue]) {
+      this.#logQueue.delete(id)
+      if (!this.#hasLog(id)) continue
+      try {
+        mkdirSync(this.#logs, { recursive: true })
+        appendFileSync(this.#logPath(id), lines.join(''), { mode: 0o600 })
+      } catch {
+        // A log line that can't be written is dropped.
+      }
+    }
+  }
+
+  /** Forgets what storage and the logs hold back without writing it (Reset, which removes the folder). */
+  dropPending(): void {
+    if (this.#storageTimer) clearTimeout(this.#storageTimer)
+    if (this.#logTimer) clearTimeout(this.#logTimer)
+    this.#storageTimer = this.#logTimer = null
+    this.#kept.clear()
+    this.#logQueue.clear()
+    for (const id of this.#logWriting.keys()) this.#logEpoch.set(id, (this.#logEpoch.get(id) ?? 0) + 1)
+    this.#logWriting.clear()
+    this.#logSizes.clear()
   }
 
   // ---- logs ----
+
+  /**
+   * Lines go to disk together, a moment later, appended off the main thread;
+   * a log is trimmed then too, once it has grown past what it keeps, rather
+   * than now and then on the line's way in. A pack logs at most LOG_RATE
+   * lines a second (an organisation's audit log keeps every line).
+   */
+  readonly #logQueue = new Map<string, string[]>()
+  /** The lines being appended right now, by pack: logLines shows them while they are on their way. */
+  readonly #logWriting = new Map<string, string>()
+  /** Bumped when a log is cleared, so lines appended from before the clear are removed again. */
+  readonly #logEpoch = new Map<string, number>()
+  /** Each log file's size as far as this run knows (read once, then counted). */
+  readonly #logSizes = new Map<string, number>()
+  readonly #logRate = new Map<string, { second: number; count: number }>()
+  #logTimer: ReturnType<typeof setTimeout> | null = null
+  #logChain: Promise<void> = Promise.resolve()
 
   #logPath(id: string): string {
     if (!PACK_ID_PATTERN.test(id)) throw new PackFileError('Not a pack.')
     return join(this.#logs, `${id}.log`)
   }
 
+  /** A log goes on only for a pack that is still here (installed, or a draft under test). */
+  #hasLog(id: string): boolean {
+    return this.#loaded.has(id) || this.hasDraft(id)
+  }
+
   log(id: string, line: Omit<PackLogLine, 'at'> & { at?: number }): void {
     if (!PACK_ID_PATTERN.test(id)) return
-    const full: PackLogLine = { at: line.at ?? this.#now(), level: line.level, source: line.source.slice(0, 80), message: line.message.slice(0, 2_000) }
-    try {
-      mkdirSync(this.#logs, { recursive: true })
-      const path = this.#logPath(id)
-      appendFileSync(path, `${JSON.stringify(full)}\n`, { mode: 0o600 })
-      // Trim now and then, not on every line; an audit log (far longer) only once it has grown well past what it keeps.
-      const audit = this.#policy.audit
-      if (statSync(path).size > (audit ? 4_000_000 : 400_000) || (!audit && Math.random() < 0.05)) {
-        const lines = readFileSync(path, 'utf8').split('\n').filter(Boolean)
-        const keep = audit ? PACK_LIMITS.auditLogLines : PACK_LIMITS.logLines
-        if (lines.length > keep) writeFileSync(path, `${lines.slice(-keep).join('\n')}\n`, { mode: 0o600 })
+    const at = line.at ?? this.#now()
+    if (!this.#policy.audit) {
+      const second = Math.floor(Date.now() / 1000)
+      const rate = this.#logRate.get(id)
+      if (!rate || rate.second !== second) this.#logRate.set(id, { second, count: 1 })
+      else if (++rate.count > LOG_RATE) {
+        if (rate.count === LOG_RATE + 1) this.#queueLog(id, { at, level: 'warn', source: 'atelier', message: `More than ${LOG_RATE} log lines in a second: the rest of that second is left out.` })
+        return
       }
-    } catch {
-      // A log line that can't be written is dropped.
+    }
+    this.#queueLog(id, { at, level: line.level, source: line.source.slice(0, 80), message: line.message.slice(0, 2_000) })
+  }
+
+  #queueLog(id: string, full: PackLogLine): void {
+    const lines = this.#logQueue.get(id) ?? []
+    lines.push(`${JSON.stringify(full)}\n`)
+    this.#logQueue.set(id, lines)
+    if (!this.#logTimer) {
+      this.#logTimer = setTimeout(() => {
+        this.#logTimer = null
+        this.#logChain = this.#logChain.then(() => this.#writeLogs())
+      }, this.writeDelayMs)
+      this.#logTimer.unref?.()
     }
     this.emit('log', id)
+  }
+
+  /** Appends every pack's waiting lines, and trims a log that has grown well past what it keeps. */
+  async #writeLogs(): Promise<void> {
+    const batch = [...this.#logQueue]
+    this.#logQueue.clear()
+    for (const [id, lines] of batch) {
+      if (!this.#hasLog(id)) continue
+      const path = this.#logPath(id)
+      const text = lines.join('')
+      const epoch = this.#logEpoch.get(id) ?? 0
+      this.#logWriting.set(id, text)
+      try {
+        await mkdirAsync(this.#logs, { recursive: true })
+        let size = this.#logSizes.get(id)
+        if (size === undefined) size = await statAsync(path).then((st) => st.size, () => 0)
+        await appendFileAsync(path, text, { mode: 0o600 })
+        this.#logSizes.set(id, size + Buffer.byteLength(text))
+        // Cleared, or the pack removed, while the lines were on their way: they go with the rest.
+        if ((this.#logEpoch.get(id) ?? 0) !== epoch || !this.#hasLog(id)) {
+          rmSync(path, { force: true })
+          this.#logSizes.delete(id)
+          continue
+        }
+        // An audit log (far longer) only once it has grown well past what it keeps.
+        const audit = this.#policy.audit
+        if (size + Buffer.byteLength(text) > (audit ? 4_000_000 : 400_000)) {
+          const keep = audit ? PACK_LIMITS.auditLogLines : PACK_LIMITS.logLines
+          const kept = `${(await readFileAsync(path, 'utf8')).split('\n').filter(Boolean).slice(-keep).join('\n')}\n`
+          if ((this.#logEpoch.get(id) ?? 0) === epoch) {
+            const temp = `${path}.${process.pid}.tmp`
+            await writeFileAsync(temp, kept, { mode: 0o600 })
+            renameSync(temp, path)
+            this.#logSizes.set(id, Buffer.byteLength(kept))
+          }
+        }
+      } catch {
+        // A log line that can't be written is dropped.
+      } finally {
+        if (this.#logWriting.get(id) === text) this.#logWriting.delete(id)
+      }
+    }
   }
 
   logLines(id: string): PackLogLine[] {
+    let text = ''
     try {
-      return readFileSync(this.#logPath(id), 'utf8')
-        .split('\n')
-        .filter(Boolean)
-        .slice(-(this.#policy.audit ? PACK_LIMITS.auditLogLines : PACK_LIMITS.logLines))
-        .flatMap((l) => {
-          try {
-            return [JSON.parse(l) as PackLogLine]
-          } catch {
-            return []
-          }
-        })
+      text = readFileSync(this.#logPath(id), 'utf8')
     } catch {
-      return []
+      // No log yet, or not a pack.
     }
+    // Lines still on their way: being appended (unless they already landed), then waiting.
+    const writing = this.#logWriting.get(id)
+    if (writing && !text.endsWith(writing)) text += writing
+    text += (this.#logQueue.get(id) ?? []).join('')
+    return text
+      .split('\n')
+      .filter(Boolean)
+      .slice(-(this.#policy.audit ? PACK_LIMITS.auditLogLines : PACK_LIMITS.logLines))
+      .flatMap((l) => {
+        try {
+          return [JSON.parse(l) as PackLogLine]
+        } catch {
+          return []
+        }
+      })
   }
 
   clearLog(id: string): void {
+    this.#logEpoch.set(id, (this.#logEpoch.get(id) ?? 0) + 1)
+    this.#logQueue.delete(id)
+    this.#logWriting.delete(id)
+    this.#logSizes.delete(id)
     rmSync(this.#logPath(id), { force: true })
     this.emit('log', id)
+  }
+}
+
+/** How long after the first look the packs that can wait are checked, and how long a saver holds them back again. */
+const VERIFY_QUIET_MS = 60_000
+const VERIFY_AGAIN_MS = 10 * 60_000
+
+/** Contributions that only run in the pack's sandbox, from files it serves: a pack with nothing else is checked before it is served. */
+const SERVED_ONLY = new Set(['apps', 'assets', 'panels', 'cards'])
+
+function servedOnly(m: PackManifest): boolean {
+  return (m.provides ?? []).length === 0 && Object.entries(m.contributes).every(([kind, items]) => SERVED_ONLY.has(kind) || !Array.isArray(items) || items.length === 0)
+}
+
+/** One pack's atelier.storage in memory: `version` counts its sets, `written` the last one on disk. */
+interface KeptStorage {
+  data: Record<string, unknown>
+  /** `data` as JSON, as the last set measured it. */
+  text: string
+  installedAt: number
+  version: number
+  written: number
+  writing: boolean
+}
+
+/** Log lines a pack may write in one second. */
+const LOG_RATE = 50
+
+/** The loaded packs, saying when they change, so what is derived from them (the sorted list) is made again only then. */
+class LoadedMap extends Map<string, LoadedPack> {
+  readonly #onChange: () => void
+
+  constructor(onChange: () => void) {
+    super()
+    this.#onChange = onChange
+  }
+
+  override set(key: string, value: LoadedPack): this {
+    super.set(key, value)
+    this.#onChange()
+    return this
+  }
+
+  override delete(key: string): boolean {
+    const had = super.delete(key)
+    if (had) this.#onChange()
+    return had
+  }
+
+  override clear(): void {
+    super.clear()
+    this.#onChange()
   }
 }
 
@@ -799,4 +1249,15 @@ function appIcons(raw: unknown): string[] {
   const apps = (raw as { contributes?: { apps?: unknown } } | null)?.contributes?.apps
   if (!Array.isArray(apps)) return []
   return apps.flatMap((a) => (a && typeof a === 'object' && typeof (a as { icon?: unknown }).icon === 'string' ? [(a as { icon: string }).icon] : []))
+}
+
+/** A featured pack's manifest names the browser as {brand} (one folder serves both brandings): the name goes in as it loads. */
+function withBrand(files: PackFiles): PackFiles {
+  const raw = files.get(PACK_MANIFEST_FILE)
+  if (!raw) return files
+  const text = raw.toString('utf8')
+  if (!text.includes('{brand}')) return files
+  const out = new Map(files)
+  out.set(PACK_MANIFEST_FILE, Buffer.from(text.replaceAll('{brand}', BRAND_NAME)))
+  return out
 }

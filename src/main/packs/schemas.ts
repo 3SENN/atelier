@@ -69,6 +69,8 @@ export const PACKS_SCHEMAS: SchemaMap<PacksServices> = {
     signInIndex: z.tuple([https]),
     removeIndex: z.tuple([z.string().min(1).max(2048)]),
     browse: z.tuple([]),
+    featured: z.tuple([]),
+    addFeatured: z.tuple([id]),
     browseImage: z.tuple([z.string().min(8).max(2048), id]),
     findInBrowse: z.tuple([id]),
     clearLog: z.tuple([id]),

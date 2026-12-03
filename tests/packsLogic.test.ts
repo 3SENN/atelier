@@ -38,6 +38,7 @@ const summary = (over: Partial<PackSummary> = {}): PackSummary => ({
   connectorsUsed: [],
   withdrawn: null,
   managed: false,
+  featured: false,
   waitingFor: [],
   worlds: [],
   optional: [],

@@ -1,0 +1,23 @@
+<!-- Copyright (c) 2026 The Atelier Authors. All rights reserved.
+   - This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this file,
+   - You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>Data tools</title>
+  <style>
+    .tile { fill: #6a4bff; }
+    .head { fill: #ffffff; fill-opacity: 0.28; }
+    .line { fill: none; stroke: #ffffff; stroke-width: 3; stroke-linecap: round; }
+    .cell { fill: #ffffff; }
+    @media (prefers-color-scheme: dark) {
+      .tile { fill: #8c72ff; }
+    }
+  </style>
+  <rect class="tile" x="4" y="4" width="56" height="56" rx="14" />
+  <path class="head" d="M4 18a14 14 0 0 1 14-14h28a14 14 0 0 1 14 14v6H4z" />
+  <path class="line" d="M4 24h56M24 24v32M4 39h56" />
+  <rect class="cell" x="30" y="29" width="22" height="5" rx="2.5" />
+  <rect class="cell" x="38" y="44" width="14" height="5" rx="2.5" />
+  <rect class="cell" x="10" y="29" width="9" height="5" rx="2.5" />
+  <rect class="cell" x="10" y="44" width="9" height="5" rx="2.5" />
+</svg>

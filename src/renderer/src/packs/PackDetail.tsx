@@ -38,6 +38,9 @@ export function PackDetail({ pack, onReview, focusKey, audited = false }: { pack
   const [busy, setBusy] = useState<string | null>(null)
   const [sharing, setSharing] = useState(false)
   useEvent('packs', () => void detail.reload())
+  useEvent('pack-log', (event) => {
+    if (event.packId === pack.id) void detail.reload()
+  })
   const firstParty = pack.source.kind === 'first-party'
   // Open works on a pack that is off (it turns on); only one that can't run says no.
   const openable = pack.problems.length === 0 && !(pack.enabled && pack.waiting.length > 0)
@@ -562,7 +565,7 @@ export function PackDetail({ pack, onReview, focusKey, audited = false }: { pack
             />
           )}
         </div>
-        {!firstParty && !pack.managed && (
+        {(!firstParty || pack.featured) && !pack.managed && (
           <Button size="sm" variant="ghost" icon={<Trash2 />} loading={busy === 'remove'} onClick={() => void remove()}>
             {t('packs.detail.remove')}
           </Button>

@@ -1,0 +1,18 @@
+<!-- Copyright (c) 2026 The Atelier Authors. All rights reserved.
+   - This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this file,
+   - You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<!-- Image tools' icon: a picture with a corner being resized, drawn in one stroke
+     like Atelier's own icons. It is shown as an image, so it can't read the page's
+     tokens; it uses the secondary text colour of Atelier's light and dark themes. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+  <style>
+    .line { stroke: #66615a; }
+    @media (prefers-color-scheme: dark) { .line { stroke: #aaa49d; } }
+  </style>
+  <path class="line" d="M13 3H6a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3v-7" />
+  <circle class="line" cx="8.5" cy="8.5" r="1.75" />
+  <path class="line" d="m21 16-4.5-4.5L6 21" />
+  <path class="line" d="M16 3h5v5" />
+  <path class="line" d="m21 3-6 6" />
+</svg>

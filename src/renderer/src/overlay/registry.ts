@@ -31,6 +31,8 @@ import { MEDIA_SURFACE_MAP } from './surfaces/media'
 import { TRANSLATE_SURFACE_MAP } from './surfaces/translate'
 // ── packs surface map ── (atelier.server's bar)
 import { PACKS_SURFACE_MAP } from './surfaces/packs'
+// ── page tools surface map ── (PT-02, PT-03: screenshots and the colour picker)
+import { PAGE_TOOLS_SURFACE_MAP } from './surfaces/page-tools'
 
 // Every domain's surface map, merged. An id that two maps
 // claim is a build error caught by tests; an unknown id is rejected.
@@ -61,6 +63,8 @@ export const SURFACE_MAPS: readonly SurfaceMap[] = [
   TRANSLATE_SURFACE_MAP,
   // ── packs surface map list ──
   PACKS_SURFACE_MAP,
+  // ── page tools surface map list ──
+  PAGE_TOOLS_SURFACE_MAP,
 ]
 
 const registry = new Map<SurfaceId, SurfaceModule<never>>()

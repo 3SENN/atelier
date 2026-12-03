@@ -1,0 +1,39 @@
+{
+  "format": "atelier-pack",
+  "manifestVersion": 2,
+  "id": "data-tools",
+  "name": "Data tools",
+  "version": "1.0.0",
+  "description": "Open CSV, TSV and JSON files as a table you can sort and filter, see what each column holds, and convert between formats. Everything stays on your computer.",
+  "author": { "name": "{brand}" },
+  "contributes": {
+    "apps": [
+      {
+        "id": "main",
+        "name": "Data tools",
+        "root": "app",
+        "entry": "index.html",
+        "build": "kit",
+        "kit": 1,
+        "kind": "tool",
+        "icon": "app/icon.svg"
+      }
+    ],
+    "openWith": [
+      {
+        "id": "data",
+        "app": "main",
+        "accept": ["text/csv", "text/tab-separated-values", "application/json", ".csv", ".tsv", ".json", ".jsonl", ".ndjson"]
+      }
+    ]
+  },
+  "permissions": {
+    "sites": [],
+    "network": [],
+    "pageScripts": false,
+    "notifications": false,
+    "model": false,
+    "clipboard": true,
+    "files": true
+  }
+}

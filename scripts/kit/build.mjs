@@ -15,6 +15,8 @@
 //   atelier-kit/world.js            a world file as a three.js scene (src/kit/world.ts)
 //   atelier-kit/ui.css              Atelier UI for apps: the browser's tokens and components (src/kit/ui.css), Inter inline
 //   companion/                   the companion art the runtime loads
+//   fflate/browser.js            ZIP and gzip (fflate, MIT), for packs that make or open archives
+//   pdfjs/                       pdf.js (Apache-2.0): reading and drawing PDFs, with its worker
 //   importmap.json               the import map Atelier adds to a kit app's pages
 //
 // Run by `npm run build` and `npm run smoke`; the output is generated, not committed.
@@ -96,13 +98,33 @@ const interFace = `@font-face {
 writeFileSync(join(out, 'atelier-kit', 'ui.css'), `${interFace}\n${readFileSync(join(root, 'src', 'kit', 'ui.css'), 'utf8')}`)
 cpSync(join(root, 'node_modules', '@fontsource-variable', 'inter', 'LICENSE'), join(out, 'atelier-kit', 'INTER-LICENSE'))
 
+// Libraries for tools that work on files, shared by every pack that imports them so no pack
+// carries its own copy (docs/apps.md › The kit): fflate (ZIP and gzip, MIT) and pdf.js
+// (reading and drawing PDFs, Apache-2.0). Nothing loads until a page imports it.
+mkdirSync(join(out, 'fflate'), { recursive: true })
+cpSync(join(root, 'node_modules', 'fflate', 'esm', 'browser.js'), join(out, 'fflate', 'browser.js'))
+cpSync(join(root, 'node_modules', 'fflate', 'LICENSE'), join(out, 'fflate', 'LICENSE'))
+mkdirSync(join(out, 'pdfjs'), { recursive: true })
+for (const file of ['pdf.min.mjs', 'pdf.worker.min.mjs']) cpSync(join(root, 'node_modules', 'pdfjs-dist', 'build', file), join(out, 'pdfjs', file))
+cpSync(join(root, 'node_modules', 'pdfjs-dist', 'LICENSE'), join(out, 'pdfjs', 'LICENSE'))
+
 const importMap = {
   imports: {
     three: `${base}/three/build/three.module.js`,
     'three/addons/': `${base}/three/examples/jsm/`,
     'three/examples/jsm/': `${base}/three/examples/jsm/`,
     'atelier-kit/': `${base}/atelier-kit/`,
+    fflate: `${base}/fflate/browser.js`,
+    'pdfjs-dist': `${base}/pdfjs/pdf.min.mjs`,
+    'pdfjs-dist/worker': `${base}/pdfjs/pdf.worker.min.mjs`,
   },
 }
 writeFileSync(join(out, 'importmap.json'), `${JSON.stringify(importMap, null, 2)}\n`)
-console.log(`Atelier kit ${MAJOR} built in ${relative(root, out)}: three ${JSON.parse(readFileSync(join(three, 'package.json'), 'utf8')).version}, ${seen.size} addon files, the companion art and atelier-kit (character, guide, props, world, ui.css).`)
+
+// The featured packs (docs/packs.md › Featured packs, PK-20): plain pack folders from src/firstParty/featured/,
+// copied as they are into out/featured/, where the app reads them (only once someone adds one).
+const featuredSrc = join(root, 'src', 'firstParty', 'featured')
+const featuredOut = join(root, 'out', 'featured')
+rmSync(featuredOut, { recursive: true, force: true })
+if (existsSync(featuredSrc)) cpSync(featuredSrc, featuredOut, { recursive: true })
+console.log(`Atelier kit ${MAJOR} built in ${relative(root, out)}: three ${JSON.parse(readFileSync(join(three, 'package.json'), 'utf8')).version}, ${seen.size} addon files, the companion art, atelier-kit (character, guide, props, world, ui.css), fflate and pdf.js.`)

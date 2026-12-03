@@ -1,0 +1,153 @@
+<!doctype html>
+<!-- Copyright (c) 2026 The Atelier Authors. All rights reserved.
+   - This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this file,
+   - You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Image tools</title>
+    <link rel="stylesheet" href="/__atelier/kit/1/atelier-kit/ui.css" />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./main.js"></script>
+  </head>
+  <body>
+    <div class="ax-app ax-app--wide">
+      <header class="ax-header it-header">
+        <div>
+          <h1 class="ax-title" data-t>Image tools</h1>
+          <p class="ax-subtitle" data-t>Convert, shrink and turn images. It all happens on this computer: nothing is uploaded.</p>
+        </div>
+        <div class="ax-cluster">
+          <button id="add" class="ax-btn" type="button">
+            <svg class="ax-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+            <span data-t>Add images</span>
+          </button>
+          <button id="zip" class="ax-btn ax-btn--primary" type="button" disabled>
+            <svg class="ax-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14" /></svg>
+            <span data-t>Save all as ZIP</span>
+          </button>
+        </div>
+      </header>
+
+      <p id="status" class="it-status" role="status" aria-live="polite"></p>
+
+      <div class="it-layout">
+        <section class="ax-card it-settings" aria-labelledby="settings-title">
+          <h2 id="settings-title" class="ax-section__title" data-t>For all images</h2>
+
+          <div class="ax-stack it-fields">
+            <div class="ax-field">
+              <span id="format-label" class="ax-label" data-t>Format</span>
+              <div id="format" class="ax-segmented ax-segmented--full" role="radiogroup" aria-labelledby="format-label">
+                <button type="button" role="radio" data-value="keep" data-t>Keep</button>
+                <button type="button" role="radio" data-value="png">PNG</button>
+                <button type="button" role="radio" data-value="jpeg">JPEG</button>
+                <button type="button" role="radio" data-value="webp">WebP</button>
+              </div>
+              <p id="keep-hint" class="ax-hint" data-t>Keep saves GIF, BMP and SVG as PNG, and AVIF as WebP.</p>
+            </div>
+
+            <div id="quality-field" class="ax-field">
+              <div class="it-label-row">
+                <label class="ax-label" for="quality" data-t>Quality</label>
+                <output id="quality-value" class="ax-num it-value" for="quality"></output>
+              </div>
+              <input id="quality" class="it-range" type="range" min="1" max="100" step="1" aria-describedby="quality-hint" />
+              <p id="quality-hint" class="ax-hint"></p>
+            </div>
+
+            <div class="ax-field">
+              <span id="resize-label" class="ax-label" data-t>Size</span>
+              <div id="resize" class="ax-segmented ax-segmented--full" role="radiogroup" aria-labelledby="resize-label">
+                <button type="button" role="radio" data-value="none" data-t>Original</button>
+                <button type="button" role="radio" data-value="percent" data-t>Percent</button>
+                <button type="button" role="radio" data-value="fit" data-t>Fit within</button>
+              </div>
+
+              <div id="percent-field" class="it-sub" hidden>
+                <label class="it-sublabel" for="percent" data-t>Scale</label>
+                <div class="it-unit">
+                  <input id="percent" class="ax-input ax-input--num" type="number" min="1" max="400" step="1" inputmode="numeric" aria-describedby="percent-hint" />
+                  <span class="ax-muted" aria-hidden="true">%</span>
+                </div>
+                <p id="percent-hint" class="ax-hint" data-t>Over 100% makes images bigger.</p>
+              </div>
+
+              <div id="fit-field" class="it-sub" hidden>
+                <div class="it-box">
+                  <div class="ax-field">
+                    <label class="it-sublabel" for="max-width" data-t>Max width</label>
+                    <input id="max-width" class="ax-input ax-input--num" type="number" min="1" max="20000" step="1" inputmode="numeric" aria-describedby="fit-hint" />
+                  </div>
+                  <span class="it-times ax-muted" aria-hidden="true">×</span>
+                  <div class="ax-field">
+                    <label class="it-sublabel" for="max-height" data-t>Max height</label>
+                    <input id="max-height" class="ax-input ax-input--num" type="number" min="1" max="20000" step="1" inputmode="numeric" aria-describedby="fit-hint" />
+                  </div>
+                </div>
+                <p id="fit-hint" class="ax-hint" data-t>In pixels. Leave one empty for no limit that way.</p>
+                <label class="ax-check">
+                  <input id="upscale" type="checkbox" />
+                  <span data-t>Also make smaller images bigger</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="ax-field">
+              <span id="turn-label" class="ax-label" data-t>Turn and flip</span>
+              <div class="ax-cluster it-turn" role="group" aria-labelledby="turn-label">
+                <button id="rotate-left" class="ax-btn ax-btn--icon" type="button" aria-label="Turn left" title="Turn left" data-t-label>
+                  <svg class="ax-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg>
+                </button>
+                <button id="rotate-right" class="ax-btn ax-btn--icon" type="button" aria-label="Turn right" title="Turn right" data-t-label>
+                  <svg class="ax-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /></svg>
+                </button>
+                <button id="flip-h" class="ax-btn ax-btn--icon it-toggle" type="button" aria-pressed="false" aria-label="Flip horizontally" title="Flip horizontally" data-t-label>
+                  <svg class="ax-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 7 5 5-5 5V7" /><path d="m21 7-5 5 5 5V7" /><path d="M12 2v2M12 8v2M12 14v2M12 20v2" /></svg>
+                </button>
+                <button id="flip-v" class="ax-btn ax-btn--icon it-toggle" type="button" aria-pressed="false" aria-label="Flip vertically" title="Flip vertically" data-t-label>
+                  <svg class="ax-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m17 3-5 5-5-5h10" /><path d="m17 21-5-5-5 5h10" /><path d="M2 12h2M8 12h2M14 12h2M20 12h2" /></svg>
+                </button>
+                <button id="turn-reset" class="ax-btn ax-btn--ghost ax-btn--sm" type="button" hidden data-t>Reset</button>
+              </div>
+              <p id="turn-state" class="ax-hint" aria-live="polite"></p>
+            </div>
+
+            <div class="ax-notice it-privacy">
+              <svg class="ax-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6l-7-3Z" /><path d="m9 12 2 2 4-4" /></svg>
+              <div class="ax-stack it-privacy__text">
+                <p data-t>Converted images leave out hidden details, like where a photo was taken and which camera took it.</p>
+                <p class="ax-muted" data-t>Moving GIFs keep only their first frame.</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="it-images" aria-labelledby="images-title">
+          <div class="it-images__head">
+            <h2 id="images-title" class="ax-section__title" data-t>Images</h2>
+            <span id="summary" class="ax-small ax-muted ax-num"></span>
+            <span class="ax-spacer"></span>
+            <button id="clear" class="ax-btn ax-btn--ghost ax-btn--sm" type="button" hidden data-t>Remove all</button>
+          </div>
+          <progress id="progress" class="ax-progress it-progress" max="1" value="0" aria-label="Images ready" data-t-label hidden></progress>
+
+          <div id="empty" class="ax-empty it-empty">
+            <svg class="ax-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3" /><circle cx="9" cy="9" r="2" /><path d="m21 15-4.5-4.5L6 21" /></svg>
+            <p class="ax-empty__title" data-t>No images yet</p>
+            <p data-t>Drop images here, paste one, or choose them from this computer. You can also open an image with Image tools from a download or a page.</p>
+            <button id="add-empty" class="ax-btn" type="button" data-t>Add images</button>
+          </div>
+
+          <ul id="list" class="ax-list ax-list--divided it-list" aria-labelledby="images-title" hidden></ul>
+        </section>
+      </div>
+    </div>
+
+    <div id="drop" class="it-drop" hidden>
+      <p class="it-drop__label" data-t>Drop to add</p>
+    </div>
+  </body>
+</html>

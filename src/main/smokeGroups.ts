@@ -28,6 +28,8 @@ import { readerSmoke } from './reader/smoke'
 import { packsSmoke } from './packs/smoke'
 // ── quick decisions smoke group ── (ATELIER_SMOKE_ONLY=decisions)
 import { decisionsSmoke } from './decisions/smoke'
+// ── page tools smoke group ── (ATELIER_SMOKE_ONLY=page-tools)
+import { pageToolsSmoke } from './pageTools/smoke'
 
 // Runs the smoke groups after the base checks, in this order.
 // ATELIER_SMOKE_ONLY=BROWSER,MAINTENANCE (any case) limits the run to those groups;
@@ -51,6 +53,8 @@ export const SMOKE_GROUPS: SmokeGroup[] = [
   readerSmoke,
   // ── packs smoke group ──
   packsSmoke,
+  // ── page tools smoke group ──
+  pageToolsSmoke,
   // ── quick decisions smoke group ──
   decisionsSmoke,
   // ── layout audit ── (last: it resizes the window through every width)
