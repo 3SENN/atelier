@@ -194,7 +194,7 @@ function fakeWindow(id: number, kind: WindowContext['kind'], urls: string[]): Wi
     activeId: () => tabs[0]?.id ?? null,
     split: () => null,
     snapshot: () => ({ groups: [] }),
-    serialize: () => tabs.map((t) => ({ url: info(t).url, title: 'T', pinned: false, groupId: null, entries: [{ url: info(t).url, title: 'T' }], index: 0 })),
+    serialize: () => tabs.map((t) => ({ url: info(t).url, title: 'T', pinned: false, groupId: null, entries: [{ url: info(t).url, title: 'T' }], index: 0, lastActiveAt: 1_000 })),
     create: (url: string, opts: unknown) => void created.push({ url, opts }),
   })
   return {
@@ -242,6 +242,24 @@ describe('the window manager', () => {
     expect(reopened.url).toBe('https://b.test/')
     expect(reopened.opts.index).toBe(1)
     expect(reopened.opts.history.entries).toHaveLength(1)
+  })
+
+  it('reopens a closed window with its tabs counted as just used, not their saved ages (SH-71)', () => {
+    const wm = new WindowManager()
+    const opened: SavedWindow[] = []
+    wm.setFactory((opts) => {
+      if (opts.saved) opened.push(opts.saved)
+      return { win: fakeWindow(9, 'normal', []), services: {} as never, initialState: () => ({}) as never }
+    })
+    wm.add(fakeWindow(1, 'normal', ['https://a.test/']))
+    const closing = fakeWindow(2, 'normal', ['https://b.test/', 'https://c.test/'])
+    wm.add(closing)
+    closing.window.emit('close', { preventDefault: () => undefined })
+    expect(wm.recentlyClosed()[0]).toMatchObject({ kind: 'window', tabCount: 2 })
+    // The closed window was saved with its tabs' ages (fakeWindow's serialize); reopening it leaves them out, so closing by age starts afresh.
+    expect(wm.reopen()).toBe(true)
+    expect(opened[0]?.tabs.map((t) => t.url)).toEqual(['https://b.test/', 'https://c.test/'])
+    expect(opened[0]?.tabs.map((t) => t.lastActiveAt)).toEqual([undefined, undefined])
   })
 
   it('holds a close behind the guard until closeNow', () => {

@@ -9,8 +9,9 @@ import { describe, expect, it } from 'vitest'
 import type { ChatSummary } from '../src/shared/chats'
 import type { TabInfo } from '../src/shared/ipc'
 import { fullAddress, middleEllipsis, pillParts } from '../src/renderer/src/components/address'
-import { addressMenu, backgroundMenu, chatCounts, chatMenu, mainMenu, tabMenu } from '../src/renderer/src/components/sidebar/logic/menus'
-import { closeChat, closeQuietChats, initialOpenChats, openChat, parseOpenChats, reopenChats, reorderChat, SEED_RECENT, syncOpenChats } from '../src/renderer/src/components/sidebar/logic/openChats'
+import { addressMenu, backgroundMenu, chatCounts, chatMenu, mainMenu, sweepable, tabMenu } from '../src/renderer/src/components/sidebar/logic/menus'
+import { chatLeavesAt, closeChat, closeQuietChats, initialOpenChats, openChat, parseOpenChats, reopenChats, reorderChat, SEED_RECENT, syncOpenChats } from '../src/renderer/src/components/sidebar/logic/openChats'
+import { closingSoonMap } from '../src/renderer/src/components/sidebar/logic/cues'
 import {
   chatIdOfUrl,
   dropIndex,
@@ -40,6 +41,7 @@ function tab(id: string, patch: Partial<TabInfo> = {}): TabInfo {
     agentChatId: null,
     needsInput: false,
     pinned: false,
+    kept: false,
     audible: false,
     muted: false,
     lastActiveAt: 0,
@@ -276,6 +278,49 @@ describe('open chats', () => {
     expect(syncOpenChats(closed, [...list.slice(1), chat('quiet', { lastActiveAt: later + 5 })]).order).toContain('quiet')
   })
 
+  it('says when a chat leaves the section by itself, by the same rule that closes it (SH-11a, SH-73)', () => {
+    const week = 7 * 86_400_000
+    const list = [
+      chat('quiet', { lastActiveAt: now }),
+      chat('pin', { pinned: true }),
+      chat('unread', { unread: true }),
+      chat('waiting', { needsInput: true }),
+      chat('approval', { status: 'needs-approval' }),
+      chat('working', { status: 'running' }),
+      chat('as-tab'),
+      chat('closed'),
+    ]
+    let state = { ...initialOpenChats(now), seeded: true, order: list.filter((c) => c.id !== 'closed').map((c) => c.id) }
+    const keep = new Set(['as-tab'])
+    const at = (id: string, s = state, limit: number | null = week) => chatLeavesAt(s, list.find((c) => c.id === id)!, limit, keep)
+    expect(at('quiet')).toBe(now + week)
+    for (const id of ['pin', 'unread', 'waiting', 'approval', 'working', 'as-tab', 'closed']) expect(at(id), id).toBeNull()
+    expect(at('quiet', state, null)).toBeNull()
+    // Opening it again counts as using it.
+    state = openChat(state, 'quiet', now + 3 * week)
+    expect(at('quiet')).toBe(now + 4 * week)
+    // closeQuietChats closes exactly when that time has come.
+    expect(closeQuietChats(state, list, now + 4 * week - 1, week, ['as-tab']).order).toContain('quiet')
+    expect(closeQuietChats(state, list, now + 4 * week, week, ['as-tab']).order).not.toContain('quiet')
+  })
+
+  it('marks what is in its last stretch, with the words for when (SH-73)', () => {
+    const DAY = 86_400_000
+    // A week's last stretch is 42 hours; a month's 7.5 days.
+    const entries = [
+      { id: 'soon', at: now + 1.5 * DAY },
+      { id: 'later', at: now + 3 * DAY },
+      { id: 'never', at: null },
+    ]
+    expect([...closingSoonMap(entries, now, 'week')]).toEqual([['soon', 'in 2 days']])
+    expect([...closingSoonMap(entries, now, 'month')]).toEqual([
+      ['soon', 'in 2 days'],
+      ['later', 'in 3 days'],
+    ])
+    expect(closingSoonMap(entries, now, 'never').size).toBe(0)
+    expect([...closingSoonMap([{ id: 'hours', at: now + 5 * 3_600_000 }], now, 'day')]).toEqual([['hours', 'in 5 hours']])
+  })
+
   it('reads stored state defensively', () => {
     expect(parseOpenChats('nonsense', now)).toEqual(initialOpenChats(now))
     const parsed = parseOpenChats({ order: ['a', 'a', 3, 'b'], closed: { x: 5, y: 'no' }, since: 7, seeded: true }, now)
@@ -296,6 +341,35 @@ describe('menus', () => {
     const inSplit = tabMenu({ tab: tabs[1] as TabInfo, tabs, split: { primaryId: 'a', secondaryId: 'b' }, closedCount: 2, bookmarked: true, splitCandidates: tabs })
     expect(inSplit.some((i) => i.id === 'split-separate')).toBe(true)
     expect(inSplit.some((i) => i.id === 'unbookmark')).toBe(true)
+  })
+
+  it('offers Keep open on a tab, and the bulk closes leave kept tabs as they leave pinned ones (SH-72)', () => {
+    const tabs = [tab('p', { pinned: true }), tab('a'), tab('k', { kept: true }), tab('c')]
+    const menu = (t: TabInfo, targets?: TabInfo[]) => Object.fromEntries(tabMenu({ tab: t, tabs, split: null, closedCount: 0, bookmarked: false, splitCandidates: tabs, targets }).map((i) => [i.id, i]))
+    const loose = menu(tabs[1] as TabInfo)
+    expect(loose['keep']?.label).toBe('Keep Open')
+    expect(loose['unkeep']).toBeUndefined()
+    expect(loose['close-others']?.label).toBe('Close Other Tabs')
+    expect(loose['close-below']?.label).toBe('Close Tabs Below')
+    expect(loose['close-unpinned']?.label).toBe('Close All 2 Unpinned Tabs')
+    expect(menu(tabs[2] as TabInfo)['unkeep']?.label).toBe('Don’t Keep Open')
+    // A pinned tab never closes by itself, so it has no Keep open.
+    const pinned = menu(tabs[0] as TabInfo)
+    expect(pinned['keep'] ?? pinned['unkeep']).toBeUndefined()
+    // Several: counted, and Don't keep only once every unpinned one is kept.
+    const many = menu(tabs[1] as TabInfo, [tabs[0] as TabInfo, tabs[1] as TabInfo, tabs[2] as TabInfo])
+    expect(many['keep']?.label).toBe('Keep 2 Tabs Open')
+    expect(menu(tabs[2] as TabInfo, [tabs[0] as TabInfo, tabs[2] as TabInfo])['unkeep']?.label).toBe('Don’t Keep 1 Tab Open')
+    expect(sweepable(tab('x'))).toBe(true)
+    expect(sweepable(tab('x', { kept: true }))).toBe(false)
+    expect(sweepable(tab('x', { pinned: true }))).toBe(false)
+  })
+
+  it('offers Open as app for a website, but not in a private window (WA-02, SH-32b)', () => {
+    const tabs = [tab('a', { url: 'https://mail.test/' })]
+    const base = { tab: tabs[0] as TabInfo, tabs, split: null, closedCount: 0, bookmarked: false, splitCandidates: tabs }
+    expect(tabMenu(base).find((i) => i.id === 'save-app')?.enabled).toBe(true)
+    expect(tabMenu({ ...base, privateWindow: true }).some((i) => i.id === 'save-app')).toBe(false)
   })
 
   it('switches the chat menu to its bulk version for several chats', () => {

@@ -36,7 +36,7 @@ async function pressClear(doc: Chrome, section: string): Promise<void> {
 }
 
 /** Presses Undo on the toast, wherever it draws (the overlay's toast, or the chrome's own). */
-async function pressUndo(win: WindowContext): Promise<void> {
+export async function pressUndo(win: WindowContext): Promise<void> {
   const label = mainT('menus.toast.undo')
   await waitFor(
     async () => {
@@ -141,6 +141,8 @@ const clearShot: ShotSpec = {
         await ctx.shot(`sidebar-clear${section.replace('.', '-').replace('-section', '')}`)
       }
     } finally {
+      // The focus leaves the Clear button, so a later key press isn't taken for a press in the sidebar.
+      await ctx.chrome.js(`if (document.activeElement instanceof HTMLElement) document.activeElement.blur()`).catch(() => undefined)
       if (ctx.tabs.find(tab.id)) ctx.tabs.close(tab.id)
       ctx.chats.remove([chat])
     }

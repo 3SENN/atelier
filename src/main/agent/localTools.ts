@@ -8,7 +8,7 @@ import type { BetaToolResultBlockParam } from '@anthropic-ai/sdk/resources/beta/
 import { LOCAL_TOOL_API_NAME, type LocalToolSnapshot, type ToolPolicy } from '@shared/connectors'
 import type { AgentEvent } from '@shared/ipc'
 import type { ConnectorRuntime } from '../connectors/runtime'
-import { untrusted } from './untrusted'
+import { isOwnBlock, untrusted } from './untrusted'
 
 // CH-40: local (stdio) connector tools as client tools. A chat
 // snapshots them at its first message, in a deterministic order and under
@@ -153,11 +153,30 @@ export async function callLocalTool(tool: LocalToolSnapshot, input: unknown, ctx
   return result.isError ? result : { ...result, content: asData(result.content, `the ${ctx.connectorName(tool.connectorId)} connector`) }
 }
 
-/** CH-52: a result's text blocks wrapped as data from `source`; pictures pass as they are. */
+/**
+ * CH-52: a result's text as data from `source`, one block for each run of
+ * text parts (one for a result that is only text); pictures pass as they are,
+ * where they were. CH-53's note on a cut stays after the block, as the
+ * browser's own words.
+ */
 export function asData(content: BetaToolResultBlockParam['content'], source: string): BetaToolResultBlockParam['content'] {
   if (content === undefined) return content
   if (typeof content === 'string') return untrusted(source, content)
-  return content.map((block) => (block.type === 'text' ? { ...block, text: untrusted(source, block.text) } : block))
+  const out: Exclude<BetaToolResultBlockParam['content'], string | undefined> = []
+  let run: string[] = []
+  const flush = (): void => {
+    if (run.length > 0) out.push({ type: 'text', text: untrusted(source, run.join('\n\n')) })
+    run = []
+  }
+  for (const block of content) {
+    if (block.type === 'text' && !isOwnBlock(block)) run.push(block.text)
+    else {
+      flush()
+      out.push(block)
+    }
+  }
+  flush()
+  return out
 }
 
 /** A local tool's result content as plain text (an engine's MCP route takes text and images). */

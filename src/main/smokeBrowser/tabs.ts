@@ -5,17 +5,25 @@
 
 import { GROUP_COLORS } from '@shared/tabs'
 import { core } from '../app'
+import { commands } from '../commands'
 import type { WindowContext } from '../features/types'
+import { mainT } from '../i18n/mainT'
+import { answerPopupMenus } from '../menu'
 import { Chrome, assert, sleep, waitFor } from '../smokeKit'
-import { tidyTabs, undoTidy } from '../features/tabs'
+import { closeUnusedTabs, tidyTabs, undoTidy } from '../features/tabs'
 import { registerScenario } from '../smokeClient'
+import { pressUndo } from './clear'
 import type { ShotSpec, SmokeCheck, SmokeContext } from './types'
 
 // The tabs smoke checks and light and dark shots: groups
 // collapse and skip their tabs in ⌘1–8, the selection drives bulk close,
-// split view takes its ratio and the empty pane's chooser, and the strip
-// sizes tabs. Every page is local (about:blank and atelier://); nothing
-// reaches the network.
+// split view takes its ratio and the empty pane's chooser, links join their
+// opener's group, tabs close by age with Undo, Keep open holds a tab and the
+// closing-soon marks warn first (SH-72, SH-73), and the strip sizes tabs.
+// Every page is local (about:blank, atelier:// and the fixture server);
+// nothing reaches the network.
+
+const DAY = 24 * 60 * 60_000
 
 function firstWindow(ctx: SmokeContext): WindowContext {
   const win = core()?.windows.all().find((w) => w.chrome === ctx.chrome.ui)
@@ -152,7 +160,239 @@ const tidy: SmokeCheck = {
   },
 }
 
-export const checks: SmokeCheck[] = [groups, selection, split, tidy]
+/** A local page at `path` (its title and text), with `body` after it (links). */
+function fixture(ctx: SmokeContext, path: string, body = ''): string {
+  ctx.server.route(path, (_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    res.end(`<!doctype html><title>${path}</title><p>${path}</p>${body}`)
+  })
+  return `${ctx.server.http}${path}`
+}
+
+const groupLinks: SmokeCheck = {
+  name: 'a link a grouped page opens joins its group; one from a tab an agent drives stays out, after the group (SH-23a)',
+  async run(ctx) {
+    const child = fixture(ctx, '/group-links/child')
+    const url = fixture(ctx, '/group-links/opener', `<a id="one" href="${child}?one" target="_blank">One</a><a id="two" href="${child}?two" target="_blank">Two</a>`)
+    const opened = (query: string): string | undefined => ctx.tabs.all().find((t) => ctx.tabs.info(t).url.endsWith(`/group-links/child?${query}`))?.id
+    const opener = ctx.tabs.create(url, { activate: false })
+    const sibling = ctx.tabs.create(`${url}?sibling`, { activate: false })
+    let group: string | null = null
+    try {
+      group = ctx.tabs.createGroup([opener.id, sibling.id], 'Smoke links').id
+      await waitFor(() => !opener.view.webContents.isLoading() && opener.view.webContents.getURL() === url, 8000, 'the opener page')
+      // A real click on a target=_blank link: the page's new tab goes through the window-open handler (app.ts).
+      const click = (id: string): Promise<unknown> => opener.view.webContents.executeJavaScript(`document.getElementById(${JSON.stringify(id)}).click()`, true)
+      await click('one')
+      await waitFor(() => opened('one') !== undefined, 8000, 'the tab the link opened')
+      assert(ctx.tabs.groupOf(opened('one') ?? '') === group, 'the link’s tab joins the opener’s group')
+      // The same link while an agent drives the page: the agent's tab stays out, after the group's block.
+      ctx.tabs.setAgentControlled(opener.id, true)
+      await click('two')
+      await waitFor(() => opened('two') !== undefined, 8000, 'the tab the agent’s page opened')
+      const agents = opened('two') ?? ''
+      assert(ctx.tabs.groupOf(agents) === null, 'a tab opened from a tab an agent drives joined its group')
+      const ids = ctx.tabs.all().map((t) => t.id)
+      const block = ids.flatMap((id, i) => (ctx.tabs.groupOf(id) === group ? [i] : []))
+      const [first, last] = [Math.min(...block), Math.max(...block)]
+      assert(last - first + 1 === block.length, `the group is no longer one block: ${JSON.stringify(block)}`)
+      assert(ids.indexOf(agents) === last + 1, 'the agent’s tab goes right after the group')
+    } finally {
+      ctx.tabs.setAgentControlled(opener.id, false)
+      const leftover = ctx.tabs.all().filter((t) => ctx.tabs.info(t).url.includes('/group-links/')).map((t) => t.id)
+      for (const id of leftover) if (ctx.tabs.find(id) && ctx.tabs.all().length > 1) ctx.tabs.close(id)
+      if (group && ctx.tabs.groups().some((g) => g.id === group)) ctx.tabs.ungroup(group)
+    }
+  },
+}
+
+const closeByAge: SmokeCheck = {
+  name: 'tabs nobody used for a day close by themselves: normal windows only, not in view, grouped or kept active; Undo brings them back as used (SH-70, SH-71)',
+  async run(ctx) {
+    const app = core()
+    assert(app, 'the app')
+    const keepSites = ctx.settings.get().tabSleepExceptions
+    const id = app.windows.open('normal', { url: fixture(ctx, '/unused/front') })
+    try {
+      await waitFor(() => Boolean(app.windows.get(id)), 8000, 'the window for closing by age')
+      const win = app.windows.get(id)!
+      await waitFor(() => !win.chrome.isLoading() && win.tabs.all().length === 1, 10_000, 'its chrome and first tab')
+      const urlOf = (tabId: string): string => {
+        const t = win.tabs.find(tabId)
+        return t ? win.tabs.info(t).url : ''
+      }
+      const front = win.tabs.all()[0]!
+      const loose = win.tabs.create(fixture(ctx, '/unused/loose'), { activate: false })
+      const grouped = win.tabs.create(fixture(ctx, '/unused/grouped'), { activate: false })
+      win.tabs.createGroup([grouped.id], 'Smoke unused')
+      await waitFor(() => [loose.id, grouped.id].every((t) => urlOf(t).includes('/unused/') && win.tabs.find(t)?.view.webContents.isLoading() === false), 8000, 'the pages to load')
+      // Every tab last used two days ago.
+      for (const t of win.tabs.all()) t.lastActiveAt = Date.now() - 2 * DAY
+      assert((await closeUnusedTabs({ ...win, kind: 'private' }, 'day')) === 0, 'a private window’s tabs closed by age')
+      assert((await closeUnusedTabs(win, 'never')) === 0, 'tabs closed by age with the setting at never')
+      // SS-07b: a site you keep active stays.
+      ctx.settings.update({ tabSleepExceptions: ['127.0.0.1'] })
+      assert((await closeUnusedTabs(win, 'day')) === 0, 'a site kept active closed by age')
+      ctx.settings.update({ tabSleepExceptions: keepSites })
+      const closed = await closeUnusedTabs(win, 'day')
+      assert(closed === 1 && !win.tabs.find(loose.id), `only the loose tab closes (closed ${closed})`)
+      assert(win.tabs.find(front.id) && win.tabs.find(grouped.id), 'the tab in view or the grouped one closed')
+      await pressUndo(win)
+      await waitFor(() => win.tabs.all().some((t) => urlOf(t.id).endsWith('/unused/loose')), 6000, 'the closed tab back after Undo')
+      const back = win.tabs.all().find((t) => urlOf(t.id).endsWith('/unused/loose'))!
+      assert(win.tabs.isAsleep(back.id), 'Undo brings the tab back asleep')
+      // SH-71: Undo counts as using it, so the next check leaves it.
+      assert(Date.now() - back.lastActiveAt < 60_000, 'the tab Undo brought back kept its old age')
+      assert((await closeUnusedTabs(win, 'day')) === 0, 'the tab Undo brought back closed again at the next check')
+    } finally {
+      ctx.settings.update({ tabSleepExceptions: keepSites })
+      app.windows.closeNow(id)
+    }
+  },
+}
+
+/** Switches the layout and waits for the chrome to draw it. */
+async function useLayout(ctx: SmokeContext, layout: 'sidebar' | 'horizontal'): Promise<void> {
+  if (ctx.settings.get().layout === layout) return
+  ctx.settings.update({ layout })
+  await ctx.chrome.until(`return document.querySelector('.app--${layout}') ? true : null`, 5000, `the ${layout} layout`)
+  await sleep(300)
+}
+
+/** Right-clicks a tab's row or strip tab in this chrome, as a person would; the answered popup picks the item. */
+async function rightClick(doc: Chrome, selector: string): Promise<void> {
+  await doc.until(`return document.querySelector(${JSON.stringify(selector)}) ? true : null`, 6000, selector)
+  await doc.js(`const el = document.querySelector(${JSON.stringify(selector)}); const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 8, clientY: r.top + 8 }))`)
+}
+
+/** A new normal window on a local page, its chrome loaded. */
+async function openWindow(ctx: SmokeContext, path: string): Promise<{ id: number; win: WindowContext }> {
+  const app = core()
+  assert(app, 'the app')
+  const id = app.windows.open('normal', { url: fixture(ctx, path) })
+  await waitFor(() => Boolean(app.windows.get(id)), 8000, `the window for ${path}`)
+  const win = app.windows.get(id)!
+  await waitFor(() => !win.chrome.isLoading() && win.tabs.all().length === 1, 10_000, 'its chrome and first tab')
+  return { id, win }
+}
+
+const keepOpen: SmokeCheck = {
+  name: 'Keep open from the tab menu marks the tab in the sidebar and the strip, and closing by age and Clear leave it; the Tabs menu command toggles it (SH-72)',
+  async run(ctx) {
+    const app = core()
+    assert(app, 'the app')
+    const layout = ctx.settings.get().layout
+    await useLayout(ctx, 'sidebar')
+    const { id, win } = await openWindow(ctx, '/keep/front')
+    const doc = new Chrome(win.chrome)
+    const picked: string[][] = []
+    try {
+      const kept = win.tabs.create(fixture(ctx, '/keep/kept'), { activate: false })
+      const loose = win.tabs.create(fixture(ctx, '/keep/loose'), { activate: false })
+      await waitFor(() => [kept, loose].every((t) => win.tabs.find(t.id)?.view.webContents.isLoading() === false), 8000, 'the pages to load')
+      // The real tab menu: its Keep Open item, picked from the popup the row's right-click opens.
+      answerPopupMenus((items) => {
+        picked.push(items.map((i) => i.id))
+        return items.some((i) => i.id === 'keep') ? 'keep' : items.some((i) => i.id === 'unkeep') ? 'unkeep' : null
+      })
+      await rightClick(doc, `.sidebar [data-tab-ids="${kept.id}"]`)
+      await waitFor(() => win.tabs.find(kept.id)?.kept === true, 5000, 'the tab kept from the sidebar’s tab menu')
+      assert(picked.at(-1)?.includes('keep'), `the tab menu offers Keep Open (${JSON.stringify(picked.at(-1))})`)
+      await doc.until(`return document.querySelector('.sidebar [data-tab-ids="${kept.id}"] [data-row-mark="kept"]') ? true : null`, 5000, 'the kept mark in the row')
+      const label = await doc.js<string>(`return document.querySelector('.sidebar [data-tab-ids="${kept.id}"] [data-row-mark="kept"]').getAttribute('aria-label')`)
+      assert(label === mainT('tabs.kept.tip'), `the mark says what it means (${label})`)
+      assert(win.tabs.info(kept).pinned === false && win.tabs.all()[1]?.id === kept.id, 'Keep open moved the tab or pinned it')
+      // Closing by age: both tabs two days unused; only the loose one goes.
+      for (const t of [kept, loose]) t.lastActiveAt = Date.now() - 2 * DAY
+      const closed = await closeUnusedTabs(win, 'day')
+      assert(closed === 1 && !win.tabs.find(loose.id) && win.tabs.find(kept.id), `closing by age left the kept tab only (closed ${closed})`)
+      // The sidebar's Clear leaves it too.
+      win.tabs.create(fixture(ctx, '/keep/other'), { activate: false })
+      await doc.until(`return document.querySelector('.sidebar .tabs-section .side-clear') ? true : null`, 6000, 'Clear in Your tabs')
+      await doc.js(`document.querySelector('.sidebar .tabs-section .side-clear').click()`)
+      await waitFor(() => win.tabs.all().length === 1, 5000, 'Clear to close the other tabs')
+      assert(win.tabs.all()[0]?.id === kept.id, 'Clear closed the kept tab')
+      // The Tabs menu's Keep Tab Open: a checkbox for the tab in front.
+      win.tabs.activate(kept.id)
+      assert(commands.available(win)['keep-tab']?.checked === true, 'the Tabs menu item is ticked for a kept tab')
+      await commands.run('keep-tab', win)
+      assert(win.tabs.find(kept.id)?.kept === false && commands.available(win)['keep-tab']?.checked === false, 'the Tabs menu command let the tab go')
+      await commands.run('keep-tab', win)
+      assert(win.tabs.find(kept.id)?.kept === true, 'the Tabs menu command kept the tab again')
+      // The strip shows the mark too, and its tab menu lets it go.
+      win.tabs.create(fixture(ctx, '/keep/strip'), { activate: true })
+      await useLayout(ctx, 'horizontal')
+      await doc.until(`return document.querySelector('.tabstrip [data-tab-ids="${kept.id}"] [data-row-mark="kept"]') ? true : null`, 5000, 'the kept mark in the strip')
+      await rightClick(doc, `.tabstrip [data-tab-ids="${kept.id}"]`)
+      await waitFor(() => win.tabs.find(kept.id)?.kept === false, 5000, 'the tab let go from the strip’s tab menu')
+      assert(picked.at(-1)?.includes('unkeep'), 'the strip’s tab menu offers Don’t Keep Open')
+      await doc.until(`return document.querySelector('.tabstrip [data-tab-ids="${kept.id}"] [data-row-mark]') ? null : true`, 5000, 'the mark gone from the strip')
+    } finally {
+      answerPopupMenus(null)
+      await useLayout(ctx, layout)
+      app.windows.closeNow(id)
+    }
+  },
+}
+
+const closingSoon: SmokeCheck = {
+  name: 'a tab in its last stretch shows the hourglass, says when it closes, and its card’s Keep open keeps it; never with the setting at never (SH-73)',
+  async run(ctx) {
+    const app = core()
+    assert(app, 'the app')
+    const layout = ctx.settings.get().layout
+    const choice = ctx.settings.get().autoCloseTabs
+    await useLayout(ctx, 'sidebar')
+    ctx.settings.update({ autoCloseTabs: 'week' })
+    const { id, win } = await openWindow(ctx, '/soon/front')
+    const doc = new Chrome(win.chrome)
+    try {
+      const old = win.tabs.create(fixture(ctx, '/soon/old'), { activate: false })
+      const fresh = win.tabs.create(fixture(ctx, '/soon/fresh'), { activate: false })
+      await waitFor(() => [old, fresh].every((t) => win.tabs.find(t.id)?.view.webContents.isLoading() === false), 8000, 'the pages to load')
+      // Six days unused of a week: it closes in a day, inside the last 42 hours.
+      old.lastActiveAt = Date.now() - 6 * DAY
+      win.tabs.refresh()
+      const at = win.tabs.info(old).closesAt
+      assert(at !== null && Math.abs(at - (old.lastActiveAt + 7 * DAY)) < 1000, `closesAt is its last use plus a week (${at})`)
+      assert(win.tabs.info(fresh).closesAt !== null, 'a loose tab has no closing time')
+      assert(win.tabs.info(win.tabs.all()[0]!).closesAt === null, 'the tab in view has a closing time')
+      const row = `.sidebar [data-tab-ids="${old.id}"]`
+      await doc.until(`return document.querySelector('${row}.tab-row--closing [data-row-mark="closing"]') ? true : null`, 5000, 'the hourglass on the old tab')
+      const words = mainT('tabs.closingSoon.tab', { when: mainT('tabs.closesIn.days', { count: 1 }) })
+      const label = await doc.js<string>(`return document.querySelector('${row} [data-row-mark="closing"]').getAttribute('aria-label')`)
+      assert(label === words, `the mark says when (${label})`)
+      assert(!(await doc.js<boolean>(`return Boolean(document.querySelector('.sidebar [data-tab-ids="${fresh.id}"] [data-row-mark]'))`)), 'a tab used just now shows the hourglass')
+      // Its tooltip, drawn in the overlay.
+      await doc.js(`document.querySelector('${row} [data-row-mark="closing"]').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }))`)
+      await waitFor(() => win.overlay.openSurfaces().some((s) => s.surface === 'tooltip'), 5000, 'the hourglass’s tooltip')
+      await doc.js(`document.querySelector('${row} [data-row-mark="closing"]').dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }))`)
+      // The hover card says it too, and its Keep open keeps the tab.
+      await doc.js(`document.querySelector('${row}').dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))`)
+      await drawn(win, '.tab-card .tab-card__keep-action')
+      const card = new Chrome(win.overlay.tierWebContents('interactive')!)
+      const text = await card.js<string>(`return document.querySelector('.tab-card .tab-card__keep-text').textContent`)
+      assert(text === words, `the card says when (${text})`)
+      await card.js(`document.querySelector('.tab-card .tab-card__keep-action').click()`)
+      await waitFor(() => win.tabs.find(old.id)?.kept === true, 5000, 'the card’s Keep open to keep the tab')
+      assert(win.tabs.info(old).closesAt === null, 'a kept tab still has a closing time')
+      await doc.until(`return document.querySelector('${row} [data-row-mark="kept"]') ? true : null`, 5000, 'the anchor instead of the hourglass')
+      // With the setting at never nothing shows, and nothing has a time.
+      win.tabs.setKept(old.id, false)
+      await doc.until(`return document.querySelector('${row} [data-row-mark="closing"]') ? true : null`, 5000, 'the hourglass back')
+      ctx.settings.update({ autoCloseTabs: 'never' })
+      await doc.until(`return document.querySelector('.sidebar [data-row-mark="closing"]') ? null : true`, 5000, 'no hourglass with the setting at never')
+      assert(win.tabs.all().every((t) => win.tabs.info(t).closesAt === null), 'a tab has a closing time with the setting at never')
+    } finally {
+      win.overlay.closeAll((s) => s === 'tab-hover-card' || s === 'tooltip')
+      ctx.settings.update({ autoCloseTabs: choice })
+      await useLayout(ctx, layout)
+      app.windows.closeNow(id)
+    }
+  },
+}
+
+export const checks: SmokeCheck[] = [groups, selection, split, tidy, groupLinks, closeByAge, keepOpen, closingSoon]
 
 const groupColours: ShotSpec = {
   name: 'tabs-group-colours',
@@ -270,4 +510,76 @@ const tidyTour: ShotSpec = {
   },
 }
 
-export const shots: ShotSpec[] = [groupColours, splitMenu, tidyTour]
+/** Pages for the keep tour: one you keep open, one in its last stretch, and two you use. */
+const KEEP_PAGES: ReadonlyArray<readonly [path: string, title: string]> = [
+  ['handbook', 'Team handbook · Docs'],
+  ['forecast', 'Weekend forecast · Weather'],
+  ['recipe', 'Shakshuka for two · Recipes'],
+  ['tickets', 'Concert tickets, March · Events'],
+]
+
+/**
+ * The keep tour (SH-72, SH-73) for the feature overview: a sidebar with a tab
+ * kept open (the anchor) and one in its last stretch (the hourglass, dimmed),
+ * its hover card saying when it closes with Keep open; then the Settings rows
+ * for the automatic clean-up of tabs and chats.
+ */
+const keepTour: ShotSpec = {
+  name: 'tabs-keep-tour',
+  async run(ctx) {
+    for (const [path, title] of KEEP_PAGES) {
+      ctx.server.route(`/keep-tour/${path}`, (_req, res) => {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        res.end(`<!doctype html><title>${title}</title><h1>${title}</h1>`)
+      })
+    }
+    const layout = ctx.settings.get().layout
+    const choice = ctx.settings.get().autoCloseTabs
+    await useLayout(ctx, 'sidebar')
+    ctx.settings.update({ autoCloseTabs: 'week' })
+    // What earlier checks left open folds into one collapsed group, so the shots show the tour's tabs.
+    const before = ctx.tabs.all().filter((t) => !t.pinned && ctx.tabs.groupOf(t.id) === null).map((t) => t.id)
+    let earlier: string | null = null
+    if (before.length > 0) {
+      earlier = ctx.tabs.createGroup(before, 'Earlier').id
+      ctx.tabs.updateGroup(earlier, { collapsed: true, color: 'graphite' })
+    }
+    const opened = KEEP_PAGES.map(([path]) => ctx.tabs.create(`${ctx.server.http}/keep-tour/${path}`, { activate: false }).id)
+    const win = firstWindow(ctx)
+    let settingsTab: string | null = null
+    try {
+      await waitFor(() => opened.every((id) => ctx.tabs.find(id)?.view.webContents.isLoading() === false), 8000, 'the keep tour pages')
+      const [handbook, forecast, recipe] = opened
+      assert(handbook && forecast && recipe, 'the tour’s tabs')
+      ctx.tabs.activate(forecast)
+      ctx.tabs.setKept(handbook, true)
+      // The recipe was last used six days ago: it closes in a day unless you use it.
+      const old = ctx.tabs.get(recipe)
+      old.lastActiveAt = Date.now() - 6 * DAY
+      ctx.tabs.get(handbook).lastActiveAt = Date.now() - 20 * DAY
+      ctx.tabs.refresh()
+      const row = `.sidebar [data-tab-ids="${recipe}"]`
+      await ctx.chrome.until(`return document.querySelector('${row} [data-row-mark="closing"]') && document.querySelector('.sidebar [data-tab-ids="${handbook}"] [data-row-mark="kept"]') ? true : null`, 6000, 'the anchor and the hourglass')
+      await ctx.chrome.js(`document.querySelector('${row}').dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))`)
+      await drawn(win, '.tab-card .tab-card__keep-action')
+      await sleep(700)
+      await ctx.shot('tidy-4-closing-soon')
+      win.overlay.closeAll((s) => s === 'tab-hover-card')
+      ctx.tabs.openInternal('atelier://settings/general?highlight=close-quiet-chats', { newTab: true })
+      await waitFor(() => ctx.tabs.snapshot().tabs.some((t) => t.url.startsWith('atelier://settings/general')), 5000, 'Settings › General')
+      settingsTab = ctx.tabs.snapshot().tabs.find((t) => t.url.startsWith('atelier://settings/general'))?.id ?? null
+      await sleep(900)
+      await ctx.shot('tidy-5-settings')
+    } finally {
+      win.overlay.closeAll((s) => s === 'tab-hover-card')
+      if (settingsTab && ctx.tabs.find(settingsTab) && ctx.tabs.all().length > 1) ctx.tabs.close(settingsTab)
+      const leftover = ctx.tabs.all().filter((t) => ctx.tabs.info(t).url.includes('/keep-tour/')).map((t) => t.id)
+      for (const id of leftover) if (ctx.tabs.find(id) && ctx.tabs.all().length > 1) ctx.tabs.close(id)
+      if (earlier && ctx.tabs.groups().some((g) => g.id === earlier)) ctx.tabs.ungroup(earlier)
+      ctx.settings.update({ autoCloseTabs: choice })
+      await useLayout(ctx, layout)
+    }
+  },
+}
+
+export const shots: ShotSpec[] = [groupColours, splitMenu, tidyTour, keepTour]

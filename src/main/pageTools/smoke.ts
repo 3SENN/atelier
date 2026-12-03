@@ -23,6 +23,7 @@ import { openWithTargetId, openWithTargets } from '../openWith'
 import { packsRuntime } from '../packs/feature'
 import { encodeArchive } from '../packs/files'
 import type { PackFiles } from '../packs/manifest'
+import type { FileHandoff } from '../packs/runtime'
 import type { SmokeContext, SmokeGroup } from '../smokeBrowser/types'
 import { assert, waitFor } from '../smokeKit'
 import { waitForPage } from '../smokeLoad'
@@ -288,7 +289,7 @@ function fileServiceFixtures(): { provider: PackFiles; caller: PackFiles } {
     description: 'Doubles a text file for the smoke test.',
     contributes: {},
     permissions: { ...NO_PACK_PERMISSIONS },
-    provides: [{ service: 'smoke-files', description: 'Doubles text files.', module: 'svc/files.js', agent: true, methods: { double: { description: 'Doubles a text file.', input: { type: 'object', properties: { file: { type: 'object', 'x-atelier-file': true } }, required: ['file'] } }, boom: { description: 'Always fails.', input: { type: 'object' } }, pair: { description: 'Joins two text files.', input: { type: 'object', properties: { a: { type: 'object', 'x-atelier-file': true }, b: { type: 'object', 'x-atelier-file': true } }, required: ['a', 'b'] } } } }],
+    provides: [{ service: 'smoke-files', description: 'Doubles text files.', module: 'svc/files.js', agent: true, methods: { double: { description: 'Doubles a text file.', input: { type: 'object', properties: { file: { type: 'object', 'x-atelier-file': true } }, required: ['file'] } }, boom: { description: 'Always fails.', input: { type: 'object', properties: { file: { type: 'object', 'x-atelier-file': true } } } }, pair: { description: 'Joins two text files.', input: { type: 'object', properties: { a: { type: 'object', 'x-atelier-file': true }, b: { type: 'object', 'x-atelier-file': true } }, required: ['a', 'b'] } } } }],
   }
   const caller: PackManifest = {
     format: 'atelier-pack',
@@ -363,22 +364,20 @@ async function filesThroughServices(): Promise<void> {
     await waitFor(() => runtime.isRunning(SERVICE_ID) && runtime.isRunning(CALLER_ID), 5000, 'both fixtures to run')
     // As the companion: a ref in, a file out, through a handoff (the companion's saves to the Library).
     const delivered: Array<{ name: string; text: string }> = []
-    const answer = (await runtime.callService(
-      'companion',
-      'smoke-files',
-      'double',
-      { file: { $file: 'note' } },
-      {
-        resolve: async (ref) => ({ name: `${ref}.txt`, type: 'text/plain', size: 3, bytes: new TextEncoder().encode('hi!') }),
-        deliver: async (file) => {
-          delivered.push({ name: file.name, text: new TextDecoder().decode(file.bytes) })
-          return { saved: file.name }
-        },
+    const handoff: FileHandoff = {
+      resolve: async (ref) => ({ name: `${ref}.txt`, type: 'text/plain', size: 3, bytes: new TextEncoder().encode('hi!') }),
+      deliver: async (file) => {
+        delivered.push({ name: file.name, text: new TextDecoder().decode(file.bytes) })
+        return { saved: file.name }
       },
-    )) as { file: unknown; from: string; size: number }
+    }
+    const answer = (await runtime.callService('companion', 'smoke-files', 'double', { file: { $file: 'note' } }, handoff)) as { file: unknown; from: string; size: number }
     assert(answer.from === 'note.txt' && answer.size === 3, `the service didn’t get the file: ${JSON.stringify(answer)}`)
     assert(delivered.length === 1 && delivered[0]?.name === 'doubled-note.txt' && delivered[0].text === 'hi!hi!', `the output didn’t come back: ${JSON.stringify(delivered)}`)
     assert(JSON.stringify(answer.file) === JSON.stringify({ saved: 'doubled-note.txt' }), `the placeholder wasn’t swapped: ${JSON.stringify(answer.file)}`)
+    // Only a field the schema marks "x-atelier-file" takes a file.
+    const unmarked = await runtime.callService('companion', 'smoke-files', 'double', { file: { $file: 'note' }, extra: { $file: 'note' } }, handoff).then(() => 'sent', (err: Error) => err.message)
+    assert(/^extra isn’t a file field/.test(unmarked), `a file went into a field not marked as one: ${unmarked}`)
     // From another pack: its own output goes in, the answer's file comes back as an opened file in its origin.
     const relayed = (await runtime.callTool(CALLER_ID, 'installed', 'relay', {}, { chatId: null, companionId: null, target: null })) as { ok: boolean; value?: { back: string; url: string; failed: string; joined: string; again: string }; error?: string }
     assert(relayed.ok && relayed.value?.back === 'abab' && relayed.value.url.startsWith(`atelier-pack://${CALLER_ID}/__atelier/opened/`), `pack to pack: ${JSON.stringify(relayed)}`)

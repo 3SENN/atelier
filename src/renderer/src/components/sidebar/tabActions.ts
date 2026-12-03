@@ -14,8 +14,9 @@ import { closeCard } from './hoverCard'
 import { dropUrl } from './logic/drops'
 import { menuTargets, rangeSelection, toggleSelection } from './logic/selection'
 import { folderList } from '@shared/bookmarks'
-import { ADD_TO_GROUP, BOOKMARK_IN, SPLIT_PAGE, SPLIT_WITH, groupMenu, splitRowMenu, tabMenu, type TabMenuContext } from './logic/menus'
+import { ADD_TO_GROUP, BOOKMARK_IN, SPLIT_PAGE, SPLIT_WITH, groupMenu, splitRowMenu, sweepable, tabMenu, type TabMenuContext } from './logic/menus'
 import { openTabsSurface } from '../../overlay/surfaces/tabs/open'
+import { isPrivateWindow } from '../../privateWindow'
 import { copyText } from './util'
 import { SPACE_MOVE_PREFIX, handleSpaceMenu, spaceSubmenu } from '../../workspace/spaceActions'
 
@@ -38,7 +39,7 @@ function fail(what: string) {
   }
 }
 
-/** Clear (the tab list's header, Close All Tabs): closes every unpinned tab in this window, with Undo in the toast. */
+/** Clear (the tab list's header, Close All Tabs): closes every unpinned tab in this window but kept ones (SH-72), with Undo in the toast. */
 export async function clearTabs(): Promise<void> {
   const cleared = await call('tabs', 'clearTabs').catch((err: unknown) => void fail(t('tabs.clear.what'))(err))
   if (!cleared || cleared.closed === 0) return
@@ -78,6 +79,7 @@ function contextFor({ tab, snapshot, shown, bookmarks }: TabMenuOptions, targets
     targets,
     groups: snapshot.groups ?? [],
     windowTabCount: snapshot.tabs.length,
+    privateWindow: isPrivateWindow(),
   }
 }
 
@@ -135,7 +137,8 @@ export async function runTabMenu(id: string, options: TabMenuOptions, targets: r
     return
   }
   const index = shown.findIndex((t) => t.id === tab.id)
-  const unpinned = (list: readonly TabInfo[]): string[] => list.filter((t) => !t.pinned).map((t) => t.id)
+  // The bulk closes leave pinned tabs and tabs you keep open (SH-72).
+  const unpinned = (list: readonly TabInfo[]): string[] => list.filter(sweepable).map((t) => t.id)
   const each = (fn: (t: TabInfo) => Promise<unknown>): void => void Promise.all(targets.map(fn)).catch(fail(t('tabs.error.tabs')))
   switch (id) {
     case 'new-tab-next':
@@ -185,6 +188,11 @@ export async function runTabMenu(id: string, options: TabMenuOptions, targets: r
     case 'pin':
     case 'unpin':
       each((x) => call('tabs', 'setPinned', x.id, id === 'pin'))
+      break
+    case 'keep':
+    case 'unkeep':
+      // SH-72: pinned tabs stay as they are; they never close by themselves anyway.
+      void Promise.all(targets.filter((x) => !x.pinned).map((x) => call('tabs', 'setKept', x.id, id === 'keep'))).catch(fail(t('tabs.error.tabs')))
       break
     case 'mute':
     case 'unmute': {

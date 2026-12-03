@@ -5,6 +5,9 @@
 
 import { describe, expect, it } from 'vitest'
 import { DESTINATIONS } from '@shared/url'
+import { t, type MessageKey } from '@shared/i18n/core'
+import { textScore } from '@shared/omnibox'
+import { SETTINGS_INDEX } from '@shared/settingsIndex'
 import { NESTED_GROUP_SCOPES, SETTINGS, settingScope, settingsOfScope, topLevelKeysOfScope, type SettingDef } from '@shared/settingsRegistry'
 import { APP_KEYS, NESTED_SETTINGS_REGISTRY, DEFAULT_SETTINGS, PROFILE_KEYS, REGISTERED_DESTINATIONS } from '../src/main/settings'
 
@@ -58,5 +61,21 @@ describe('settings registry (ST-06)', () => {
     expect(settingsOfScope('profile')).toContain('autofill')
     // A group's leaves all share one scope, so the group can move as a whole.
     expect(new Set(Object.keys(SETTINGS).filter((k) => k.startsWith('sidebar.')).map((k) => settingScope(k)))).toEqual(new Set(['profile']))
+  })
+})
+
+describe('the automatic clean-up (SH-70, SH-11a, SH-72, SH-73)', () => {
+  it('is on by default: unused tabs after a week, quiet chats after a week', () => {
+    expect(SETTINGS.autoCloseTabs.default).toBe('week')
+    expect(DEFAULT_SETTINGS.autoCloseTabs).toBe('week')
+    expect(SETTINGS['sidebar.closeChatsAfter'].default).toBe('week')
+    expect(DEFAULT_SETTINGS.sidebar.closeChatsAfter).toBe('week')
+  })
+
+  it('is found by settings search with the words people use for it', () => {
+    const found = (word: string): string[] => SETTINGS_INDEX.filter((e) => textScore(t(e.title as MessageKey), '', word) > 0 || e.keywords.some((k) => textScore(k, '', word) > 0)).map((e) => e.id)
+    for (const word of ['auto', 'clean', 'archive', 'keep', 'auto close', 'clean up']) {
+      expect(found(word), word).toEqual(expect.arrayContaining(['close-unused-tabs', 'close-quiet-chats']))
+    }
   })
 })

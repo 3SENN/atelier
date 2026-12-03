@@ -34,6 +34,7 @@ import { writeAtomic } from '../settings'
 import { measureStorage, storageCategories } from '../storage'
 import { ChatSizes, registerCoreStorage, removeChatImages } from '../coreStorage'
 import { clampZoom, zoomPatch } from '../uiZoom'
+import { browserWindowFor } from '../webApps'
 import { followingLanguages } from './i18n'
 import type { AppContext, Feature, WindowContext } from './types'
 
@@ -90,7 +91,10 @@ function focusWindow(win: WindowContext): void {
 }
 
 function focusTarget(ctx: AppContext, target: NotificationTarget): void {
-  const win = (target.windowId !== undefined ? ctx.windows.get(target.windowId) : undefined) ?? ctx.windows.focused()
+  let win = (target.windowId !== undefined ? ctx.windows.get(target.windowId) : undefined) ?? ctx.windows.focused()
+  // WA-02: an app window keeps to its page; anything but its own tab opens in the browser window behind it
+  // (with none open, the app window hands the page on and a browser window opens).
+  if (win?.kind === 'app' && !(target.tabId && win.tabs.find(target.tabId))) win = browserWindowFor(win, ctx.windows.byRecent().filter((w) => !w.window.isDestroyed())) ?? win
   if (!win) return
   focusWindow(win)
   if (target.chatId) win.tabs.openInternal(`atelier://chat/${target.chatId}`)
@@ -109,12 +113,16 @@ export function notifyRoutineResult(routine: { name: string }, run: { ok: boolea
   })
 }
 
-/** ST-62: once a month, when the budget first pauses a scheduled routine, naming it. */
-export function notifyBudgetPaused(routine: { name: string }): void {
+/**
+ * ST-62: the budget paused background work (AgentHost.budgetPaused calls this
+ * once a month): a scheduled routine, named, or the nightly tidy or an
+ * activity note. It asks you to decide about the budget, so it's Needs you.
+ */
+export function notifyBudgetPaused(name?: string): void {
   notifications.notify({
-    category: 'routine-results',
+    category: 'needs-you',
     title: mainT('settings.notify.budget.title'),
-    body: mainT('settings.notify.budget.body', { name: routine.name }),
+    body: name ? mainT('settings.notify.budget.body', { name }) : mainT('settings.notify.budget.bodyBackground'),
     target: { url: 'atelier://settings/you' },
   })
 }

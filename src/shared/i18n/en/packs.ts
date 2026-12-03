@@ -425,6 +425,8 @@ export const packs = {
   'packs.command.openPageGone': 'That tab is gone.',
   'packs.command.openPageNotTaken': 'What this page is isn’t something that app opens.',
   'packs.command.openPageTooBig': 'This file is too big to hand to an app (200 MB at most).',
+  'packs.opened.tooMany': 'An app can be sent at most {count} files at once.',
+  'packs.opened.tooBig': '{name} is too big to send to an app ({size} at most).',
   'packs.cards.label': 'From your packs',
   'packs.cards.open': 'Open',
   'packs.cards.error': 'This card couldn’t load.',
@@ -443,7 +445,7 @@ export const packs = {
   'packs.storage.reset': 'Installed packs, drafts and what packs stored',
   'packs.storage.resetKey': 'Your pack author key',
   // The Packs page as cards (2026-11-06): what each pack is, a filter by type, and its sheet.
-  'packs.page.lede': 'Add apps, games, worlds, skills and looks to {brand}. You see what a pack can do before it installs.',
+  'packs.page.lede': 'Add apps, games, worlds, skills and looks to {brand}. You see what a pack can do before it installs, and its apps are in Workspace › Apps.',
   'packs.page.add': 'Add',
   'packs.add.file': 'From a file…',
   'packs.add.link': 'From a link…',

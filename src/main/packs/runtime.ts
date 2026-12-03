@@ -69,6 +69,7 @@ import {
 import type { Skill } from '@shared/skills'
 import { packAccentChoice, setPackAccents } from '@shared/theme'
 import { registerClientTool, unregisterClientTool, type ClientTool } from '../agent/tools/registry'
+import { untrusted } from '../agent/untrusted'
 import { setPackTweakRules } from '../tweaks/feature'
 import type { AppContext, SessionInfo, WindowContext } from '../features/types'
 import { mainLanguage, mainT } from '../i18n/mainT'
@@ -100,7 +101,7 @@ import type { LoadedPack, PackStore } from './store'
 import { jsonPayload, resolvePlugins, ServiceRouter, type PluginState, type WaitReason } from './services'
 import { PackToolHost, type ToolOutcome } from './toolHost'
 import { OpenedFiles } from './opened'
-import { Outbox, findFileRefs, outputName, swapFileRefs, type OutboxFile } from './fileRefs'
+import { Outbox, findFileRefs, outputName, swapFileRefs, unmarkedFileRef, type OutboxFile } from './fileRefs'
 import { companionHandoff } from './companionFiles'
 import { packResultBlock } from './toolResult'
 import { packTheme, watchPackTheme } from './theme'
@@ -1185,7 +1186,7 @@ Say it in ${languageName(language)}.`
     if (!svc || !spec) throw new Error(`${service} has no method ${method}.`)
     // PK-22: files go by placeholder; another pack's are its own opened files and outputs.
     const files = handoff ?? (from !== 'companion' ? this.packHandoff(from) : undefined)
-    const sent = await this.#filesIn(input, providerId, files)
+    const sent = await this.#filesIn(input, providerId, files, spec.input)
     let ok = false
     try {
       const payload = jsonPayload(sent.value)
@@ -1210,11 +1211,17 @@ Say it in ${languageName(language)}.`
     }
   }
 
-  /** Placeholders in an input become opened files in the provider's origin (PK-22); `granted` are their urls, to take back if the call fails. */
-  async #filesIn(input: unknown, providerId: string, handoff: FileHandoff | undefined): Promise<{ value: unknown; granted: string[] }> {
+  /**
+   * Placeholders in an input become opened files in the provider's origin
+   * (PK-22), only in the fields its schema marks "x-atelier-file"; `granted`
+   * are their urls, to take back if the call fails.
+   */
+  async #filesIn(input: unknown, providerId: string, handoff: FileHandoff | undefined, schema: unknown): Promise<{ value: unknown; granted: string[] }> {
     const granted: string[] = []
     if (findFileRefs(input, 1).length === 0) return { value: input, granted }
     if (!handoff) throw new Error('This caller can’t send files.')
+    const unmarked = unmarkedFileRef(input, schema)
+    if (unmarked) throw new Error(`${unmarked} isn’t a file field: only fields the schema marks "x-atelier-file": true take {"$file": …}.`)
     if (findFileRefs(input, PACK_OPEN_LIMITS.files + 1).length > PACK_OPEN_LIMITS.files) throw new Error(`At most ${PACK_OPEN_LIMITS.files} files go in one call.`)
     try {
       const value = await swapFileRefs(input, async (ref) => {
@@ -2023,7 +2030,7 @@ Say it in ${languageName(language)}.`
         const handoff = companionHandoff(this.#app, ctx)
         let sent: { value: unknown; granted: string[] }
         try {
-          sent = await this.#filesIn(input, packId, handoff)
+          sent = await this.#filesIn(input, packId, handoff, inputSchema)
         } catch (err) {
           return { content: `The ${tool} tool can’t have that file: ${err instanceof Error ? err.message : String(err)}`, isError: true }
         }
@@ -2031,7 +2038,8 @@ Say it in ${languageName(language)}.`
         let done = false
         try {
           const outcome = await this.callTool(packId, 'installed', tool, sent.value, { chatId: ctx.chatId, companionId: ctx.companionId, target: this.chatTarget(ctx.chatId), signal: ctx.signal })
-          if (!outcome.ok) return { content: `The ${tool} tool failed: ${outcome.error}`, isError: true }
+          // CH-52: the failure is in the pack's own words, so it comes as data.
+          if (!outcome.ok) return { content: `The ${tool} tool failed.\n${untrusted(`the ${packId} pack`, outcome.error)}`, isError: true }
           const delivered = await this.#filesOut(outcome.value, packId, handoff)
           done = true
           return { content: packResultBlock(pack.manifest.id, tool, typeof delivered === 'string' ? delivered : JSON.stringify(delivered ?? null)) }

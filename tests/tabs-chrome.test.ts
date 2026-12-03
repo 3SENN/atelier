@@ -33,6 +33,7 @@ function tab(id: string, patch: Partial<TabInfo> = {}): TabInfo {
     agentChatId: null,
     needsInput: false,
     pinned: false,
+    kept: false,
     audible: false,
     muted: false,
     lastActiveAt: 0,

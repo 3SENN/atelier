@@ -426,6 +426,8 @@ export const packs = {
   'packs.command.openPageGone': 'Dat tabblad is er niet meer.',
   'packs.command.openPageNotTaken': 'Wat deze pagina is, opent die app niet.',
   'packs.command.openPageTooBig': 'Dit bestand is te groot om aan een app te geven (hooguit 200 MB).',
+  'packs.opened.tooMany': 'Een app kan hooguit {count} bestanden tegelijk krijgen.',
+  'packs.opened.tooBig': '{name} is te groot om naar een app te sturen (hooguit {size}).',
   'packs.cards.label': 'Uit je packs',
   'packs.cards.open': 'Openen',
   'packs.cards.error': 'Deze kaart kon niet laden.',
@@ -444,7 +446,7 @@ export const packs = {
   'packs.storage.reset': 'Geïnstalleerde packs, concepten en wat packs hebben bewaard',
   'packs.storage.resetKey': 'Je auteurssleutel voor packs',
   // De Packs-pagina als kaarten (2026-11-06): wat elk pack is, een filter op soort, en het paneel.
-  'packs.page.lede': 'Voeg apps, games, werelden, skills en looks toe aan {brand}. Je ziet wat een pack kan voordat het wordt geïnstalleerd.',
+  'packs.page.lede': 'Voeg apps, games, werelden, skills en looks toe aan {brand}. Je ziet wat een pack kan voordat het wordt geïnstalleerd, en zijn apps staan in Werkruimte › Apps.',
   'packs.page.add': 'Toevoegen',
   'packs.add.file': 'Uit een bestand…',
   'packs.add.link': 'Via een link…',

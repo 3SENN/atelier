@@ -26,7 +26,7 @@ export const serverBar: SurfaceModule<ServerBarProps> = {
     .strict(),
   policy: { tier: 'interactive', size: 'fixed', outsideClick: 'ignore', blocksPage: false, onTabSwitch: 'hide-until-return', layer: 'hint', focus: false, exitMs: 120 },
   placement: 'top-center',
-  // The bar's own frame holds the 8 px to the pane's top, with room for its shadow.
+  // The bar's own frame holds the 8 px to the pane's top; its shadow fades in the overlay's small room (OV-01a).
   gap: 0,
 }
 

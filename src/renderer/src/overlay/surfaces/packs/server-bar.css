@@ -6,11 +6,11 @@
 /* Atelier's bar over an app whose web server runs (atelier.server): the sharing
    bar's shape, in the accent rather than the camera's red. */
 
-/* Room for the shadow inside the frame (the overlay view is cut to it, so a
-   shadow past the frame would end in a hard edge): the gap to the pane's top
-   is this padding's top. */
+/* The gap to the pane's top. The shadow fades in the small room the overlay
+   leaves around the frame (OV-01a), so the frame holds no more of the page
+   than the bar: a page click beside or under it reaches the page. */
 .sv-room {
-  padding: 8px 20px 26px;
+  padding-top: 8px;
 }
 
 .sv-bar {

@@ -40,6 +40,8 @@ export interface TabMenuContext {
   windowTabCount?: number
   /** The bookmark folders, for Bookmark In (SH-19); without them the item saves to the bar. */
   bookmarkFolders?: readonly { id: string; title: string; depth: number }[]
+  /** A private window's menu has no Open as app (WA-02, SH-32b): an app is kept and opens outside the window. */
+  privateWindow?: boolean
 }
 
 /** Save the page in a folder: `bookmark-in:<folder id>`. */
@@ -48,6 +50,11 @@ export const BOOKMARK_IN = 'bookmark-in:'
 export const SPLIT_WITH = 'split-with:'
 /** Add to an existing group: `add-to-group:<id>`. */
 export const ADD_TO_GROUP = 'add-to-group:'
+
+/** Bulk closes (Clear, close others, below, all) leave pinned tabs and tabs you keep open (SH-10, SH-72). */
+export function sweepable(tab: Pick<TabInfo, 'pinned' | 'kept'>): boolean {
+  return !tab.pinned && !tab.kept
+}
 
 /**
  * Whether Group tabs (DC-18) has something to work with: two ungrouped,
@@ -62,16 +69,16 @@ export function canAutoGroup(tabs: readonly TabInfo[], groups: readonly TabGroup
  * The tab context menu (SH-19). With several selected tabs it becomes the
  * bulk version: counts on bulk items, and split pairs the two directly.
  */
-export function tabMenu({ tab, tabs, split, closedCount, bookmarked, splitCandidates, targets: given, groups = [], windowTabCount, bookmarkFolders = [] }: TabMenuContext): MenuItemSpec[] {
+export function tabMenu({ tab, tabs, split, closedCount, bookmarked, splitCandidates, targets: given, groups = [], windowTabCount, bookmarkFolders = [], privateWindow = false }: TabMenuContext): MenuItemSpec[] {
   const targets = given && given.length > 0 ? given : [tab]
   const n = targets.length
   const many = n > 1
   const counted = (key: MessageKey): string => t(key, { count: n })
   const inSplit = split !== null && (split.primaryId === tab.id || split.secondaryId === tab.id)
-  const unpinnedOthers = tabs.filter((t) => !t.pinned && t.id !== tab.id).length
+  const unpinnedOthers = tabs.filter((t) => sweepable(t) && t.id !== tab.id).length
   const index = tabs.findIndex((t) => t.id === tab.id)
-  const below = index === -1 ? 0 : tabs.slice(index + 1).filter((t) => !t.pinned).length
-  const unpinned = tabs.filter((t) => !t.pinned).length
+  const below = index === -1 ? 0 : tabs.slice(index + 1).filter(sweepable).length
+  const unpinned = tabs.filter(sweepable).length
   const web = isWebUrl(tab.url)
   const candidates = splitCandidates.filter((t) => t.id !== tab.id).slice(0, 8)
   const allPinned = targets.every((x) => x.pinned)
@@ -80,6 +87,17 @@ export function tabMenu({ tab, tabs, split, closedCount, bookmarked, splitCandid
   const groupable = targets.filter((x) => !x.pinned)
   const total = windowTabCount ?? tabs.length
   const unpinnedTargets = targets.filter((x) => !x.pinned).length
+  // SH-72: Keep open is for unpinned tabs; a pinned tab never closes by itself anyway.
+  const keepable = targets.filter((x) => !x.pinned)
+  const allKept = keepable.length > 0 && keepable.every((x) => x.kept)
+  const keepItem: MenuItemSpec[] =
+    keepable.length === 0
+      ? []
+      : [
+          many
+            ? { id: allKept ? 'unkeep' : 'keep', label: t(allKept ? 'tabs.menu.dontKeepManyOpen' : 'tabs.menu.keepManyOpen', { count: keepable.length }) }
+            : { id: allKept ? 'unkeep' : 'keep', label: allKept ? t('tabs.menu.dontKeepOpen') : t('tabs.menu.keepOpen') },
+        ]
 
   const splitItem: MenuItemSpec = many
     ? { id: 'split-pair', label: t('tabs.menu.splitPair'), enabled: n === 2 && !inSplit }
@@ -123,6 +141,7 @@ export function tabMenu({ tab, tabs, split, closedCount, bookmarked, splitCandid
       { id: 'reload', label: counted('tabs.menu.reloadMany') },
       { id: 'duplicate', label: counted('tabs.menu.duplicateMany') },
       { id: allPinned ? 'unpin' : 'pin', label: counted(allPinned ? 'tabs.menu.unpinMany' : 'tabs.menu.pinMany') },
+      ...keepItem,
       { id: allMuted ? 'unmute' : 'mute', label: counted(allMuted ? 'tabs.menu.unmuteMany' : 'tabs.menu.muteMany') },
       { id: 'bookmark-many', label: counted('tabs.menu.bookmarkMany'), enabled: targets.some((x) => isWebUrl(x.url)) },
       sep(4),
@@ -142,6 +161,7 @@ export function tabMenu({ tab, tabs, split, closedCount, bookmarked, splitCandid
     { id: 'duplicate', label: t('tabs.sidebarMenus.duplicate') },
     { id: 'copy-link', label: t('tabs.sidebarMenus.copyLink'), enabled: web },
     { id: tab.pinned ? 'unpin' : 'pin', label: tab.pinned ? t('tabs.sidebarMenus.unpinTab') : t('tabs.sidebarMenus.pinTab') },
+    ...keepItem,
     { id: tab.muted ? 'unmute' : 'mute', label: tab.muted ? t('tabs.sidebarMenus.unmuteSite') : t('tabs.sidebarMenus.muteSite'), enabled: web },
     ...(bookmarked
       ? [
@@ -158,8 +178,8 @@ export function tabMenu({ tab, tabs, split, closedCount, bookmarked, splitCandid
             },
           ]
         : [{ id: 'bookmark', label: t('tabs.sidebarMenus.bookmarkPage'), enabled: web }]),
-    // WA-01, WA-02: a site you use a lot, kept as an app in its own window (Workspace › Apps).
-    { id: 'save-app', label: t('platform.webApps.openAsApp'), enabled: web },
+    // WA-01, WA-02: a site you use a lot, kept as an app in its own window (Workspace › Apps); never from a private window.
+    ...(privateWindow ? [] : [{ id: 'save-app', label: t('platform.webApps.openAsApp'), enabled: web }]),
     sep(3),
     { id: 'close', label: t('tabs.sidebarMenus.closeTab'), accelerator: 'CmdOrCtrl+W' },
     { id: 'close-others', label: unpinnedOthers > 1 ? t('tabs.sidebarMenus.closeOtherTabs', { unpinnedOthers }) : t('tabs.sidebarMenus.closeOtherTabs2'), enabled: unpinnedOthers > 0 },
@@ -254,7 +274,7 @@ export interface ShellMenuContext {
   sidebarOpen: boolean
   theme: ThemePreference
   closedCount: number
-  /** Unpinned tabs, for "close all". */
+  /** Tabs "close all" would close: not pinned and not kept open (SH-72). */
   unpinnedCount: number
   /** Open web pages not bookmarked yet. */
   bookmarkable: number

@@ -77,11 +77,11 @@ export function GeneralPage({ settings, update, tabId }: SettingsPageProps): Rea
               onChange={(c) => void update({ tabSleepMinutes: c === 'never' ? null : Number(c) })}
             />
           </Row>
-          {/* SH-70: pinned and grouped tabs never close by themselves; Undo brings the rest back. */}
+          {/* SH-70: the automatic clean-up, on by default; Keep open (SH-72) holds a tab, the hourglass (SH-73) warns first, Never turns it off. */}
           <Row anchor="close-unused-tabs" title={t('settings.general.autoCloseTabs')} description={t('settings.general.autoCloseTabs.description')} htmlFor="settings-close-unused-tabs">
             <Select id="settings-close-unused-tabs" size="sm" value={settings.autoCloseTabs} options={closeAfterOptions} onChange={(autoCloseTabs) => void update({ autoCloseTabs })} />
           </Row>
-          {/* SH-11a: the chat stays in All chats and comes back with new activity. */}
+          {/* SH-11a: the chat stays in All chats and comes back with new activity; Pin keeps it (SH-73). */}
           <Row anchor="close-quiet-chats" title={t('settings.general.closeChatsAfter')} description={t('settings.general.closeChatsAfter.description')} htmlFor="settings-close-quiet-chats">
             <Select id="settings-close-quiet-chats" size="sm" value={settings.sidebar.closeChatsAfter} options={closeAfterOptions} onChange={(closeChatsAfter) => void update({ sidebar: { closeChatsAfter } })} />
           </Row>

@@ -19,7 +19,8 @@ import { CLEAN_URL_RULES, DEBOUNCE_RULES, QUERY_FILTER_RULES, type BounceRule, t
 // - PV-07 Bounce tracking: a top-level navigation to a known click-tracking
 //   redirector (affiliate and email-link trackers) goes straight to the
 //   address it carries, when that is an http(s) page on another site, so the
-//   tracker never sees the visit. At most MAX_HOPS skips per navigation.
+//   tracker never sees the visit. At most MAX_HOPS redirects per navigation,
+//   one count for skips and parameter cleans together.
 //   Brave's debounce/core/browser/debounce_rule.cc.
 // - PV-08 AMP: Google's AMP viewer (google.com/amp/s/…) and the AMP caches
 //   (*.cdn.ampproject.org/c/s/…, turbopages.org) open the publisher's own
@@ -32,7 +33,7 @@ import { CLEAN_URL_RULES, DEBOUNCE_RULES, QUERY_FILTER_RULES, type BounceRule, t
 // Sign-in pages (signInHosts.ts) are never touched, and neither is a site
 // where ads and trackers are allowed (protections down, as Shields down).
 
-/** Skips per navigation, as Brave's redirect-chain limit, so two rules can never bounce a tab back and forth. */
+/** Redirects per navigation, bounce skips and parameter cleans together, as Brave's redirect-chain limit, so two rules can never bounce a tab back and forth. */
 export const MAX_HOPS = 7
 /** Hosts Brave never filters: a link rewriter whose links stop working without their parameters. */
 const EXEMPT_HOSTS = new Set(['urldefense.com'])

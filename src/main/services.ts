@@ -276,6 +276,7 @@ export const SERVICE_SCHEMAS: { [S in ServiceName]: { [M in keyof Services[S]]: 
     setOrder: z.tuple([z.array(orderEntry).max(2000)]),
     move: z.tuple([tabId, z.number().int().min(0).max(10_000)]),
     setPinned: z.tuple([tabId, z.boolean()]),
+    setKept: z.tuple([tabId, z.boolean()]),
     setMuted: z.tuple([tabId, z.boolean()]),
     duplicate: z.tuple([tabId]),
     closeMany: z.tuple([z.array(tabId).max(2000)]),

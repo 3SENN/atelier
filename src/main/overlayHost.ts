@@ -64,6 +64,8 @@ interface Tier {
   tier: OverlayTier
   wc: WebContents
   ready: boolean
+  /** It finished a load before: a later load is a reload, which starts with nothing drawn. */
+  loaded: boolean
   queue: [channel: string, payload: unknown][]
   budget: CrashBudget
 }
@@ -166,7 +168,7 @@ export class OverlayHost {
     checkPropsSize(props)
     if (!this.#state.update(instanceId, props)) return
     const i = this.#state.get(instanceId)
-    if (i) this.#show(i, true)
+    if (i && this.#show(i, true)) this.#layout()
   }
 
   close(instanceId: string, reason: OverlayDismissReason = 'closed'): void {
@@ -182,9 +184,9 @@ export class OverlayHost {
     return this.#tiers.some((t) => !t.wc.isDestroyed() && t.wc.id === webContentsId)
   }
 
-  /** The open instances (the smoke test and the ⌘W close order read it). */
-  openSurfaces(): { instanceId: string; surface: SurfaceId; tier: OverlayTier; layer: SurfacePolicy['layer'] }[] {
-    return this.#state.open().map((i) => ({ instanceId: i.id, surface: i.surface, tier: i.tier, layer: this.#state.policyOf(i).layer }))
+  /** The open instances (the smoke test and the ⌘W close order read it), with the rect each drew and whether it is hidden. */
+  openSurfaces(): { instanceId: string; surface: SurfaceId; tier: OverlayTier; layer: SurfacePolicy['layer']; rect: Rect | null; hidden: boolean }[] {
+    return this.#state.open().map((i) => ({ instanceId: i.id, surface: i.surface, tier: i.tier, layer: this.#state.policyOf(i).layer, rect: i.rect, hidden: i.hidden || i.paneless }))
   }
 
   /** The interactive view's bounds in window px while visible (smoke and tests). */
@@ -353,9 +355,11 @@ export class OverlayHost {
     this.#apply(this.#state.tabSwitched(tabs.activeId(), tabs.visibleIds()))
   }
 
-  /** Tab panes move (split, sidebar, layout): tab-anchored surfaces follow. */
+  /** Tab panes move (split, sidebar, layout): tab-anchored surfaces follow, and hide while their tab has no pane. */
   #reanchorTabs(): void {
-    for (const i of this.#state.open()) if (i.tabId !== null && i.anchor.kind === 'tab') this.#show(i, true)
+    let changed = false
+    for (const i of this.#state.open()) if (i.tabId !== null && i.anchor.kind === 'tab' && this.#show(i, true)) changed = true
+    if (changed) this.#layout()
   }
 
   #resendAll(): void {
@@ -381,12 +385,14 @@ export class OverlayHost {
     return pane ? toCssPx(pane, this.#zoom()) : null
   }
 
-  #show(i: OverlayInstance, update: boolean): void {
+  /** Sends a surface to its renderer; true when whether its tab has a pane changed, so the caller lays out again. */
+  #show(i: OverlayInstance, update: boolean): boolean {
     const tier = this.#tierOf(i)
-    if (!tier) return
+    if (!tier) return false
     const rect = resolveAnchorRect(i.anchor, this.#paneOf)
-    // A tab-anchored surface whose tab has no pane right now waits, hidden.
-    const hidden = i.hidden || (i.tabId !== null && i.anchor.kind === 'tab' && rect === null)
+    // A tab-anchored surface whose tab has no pane right now waits, hidden; it doesn't count as drawn here either.
+    const changed = this.#state.setPaneless(i.id, i.tabId !== null && i.anchor.kind === 'tab' && rect === null)
+    const hidden = i.hidden || i.paneless
     const message: OverlayOpenMessage = {
       instanceId: i.id,
       surface: i.surface,
@@ -401,6 +407,7 @@ export class OverlayHost {
     }
     if (!tier.wc.isDestroyed()) tier.wc.setZoomFactor(this.#zoom())
     this.#send(tier, UI.overlayShow, message)
+    return changed
   }
 
   #send(tier: Tier, channel: string, payload: unknown): void {
@@ -589,15 +596,18 @@ export class OverlayHost {
 
   /** Readiness, queued messages and crash recovery for one tier's renderer (SS-08). */
   #guardTier(tier: OverlayTier, wc: WebContents): Tier {
-    const t: Tier = { tier, wc, ready: false, queue: [], budget: new CrashBudget() }
+    const t: Tier = { tier, wc, ready: false, loaded: false, queue: [], budget: new CrashBudget() }
     const uiOrigin = uiOriginOf(this.#opts?.uiUrl ?? 'app://atelier')
     wc.on('did-start-loading', () => {
       t.ready = false
     })
     wc.on('did-finish-load', () => {
       if (uiOrigin === null || uiOriginOf(wc.getURL()) !== uiOrigin) return
+      const reload = t.loaded
+      t.loaded = true
       t.ready = true
       wc.setZoomFactor(this.#zoom())
+      if (reload) this.#reloaded(t)
       for (const [channel, payload] of t.queue.splice(0)) wc.send(channel, payload)
     })
     const recover = (why: string): void => {
@@ -619,6 +629,24 @@ export class OverlayHost {
       if (isMainFrame && code !== -3) recover(`load failed (${code})`)
     })
     return t
+  }
+
+  /**
+   * A tier's renderer loaded again (a reload, or a reload after a crash) and draws nothing: what main still has
+   * open in it is sent again, so the renderer draws it and reports its rect; until then it isn't counted where it
+   * was. Exits that were playing are over. Shows and hides queued during the load are covered by this.
+   */
+  #reloaded(t: Tier): void {
+    t.queue = t.queue.filter(([channel]) => channel !== UI.overlayShow && channel !== UI.overlayHide)
+    for (const i of this.#state.all().filter((x) => x.tier === t.tier)) {
+      if (i.closing) {
+        this.#drop(i.id)
+        continue
+      }
+      this.#state.setRect(i.id, null)
+      this.#show(i, false)
+    }
+    this.#layout()
   }
 
   #closeEverything(reason: OverlayDismissReason): void {

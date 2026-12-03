@@ -13,7 +13,7 @@ import type { HistoryStore } from './history'
 import type { SettingsStore } from './settings'
 import type { BaseCheckState } from './smokeBase'
 import type { SmokeClient } from './smokeClient'
-import { captureWindow, docWith, sleep, waitFor, type Chrome } from './smokeKit'
+import { captureWindow, docWith, sleep, waitFor, within, type Chrome } from './smokeKit'
 import { captureScene } from './smokeScene'
 import type { BookmarkStore, ConnectorStore, RoutineStore, SkillStore } from './stores'
 import type { Tab, TabManager } from './tabs'
@@ -69,7 +69,9 @@ const liveProbes: OverlayProbes = async () => {
 /**
  * Runs in an overlay tier: true once every named surface has a frame that is
  * placed and sized (or hidden on purpose), no finite animation is still
- * running, and two frames have been drawn since.
+ * running, and two frames have been drawn since. With nothing visible (only
+ * frames hidden until their tab returns) or a hidden tier, which draws no
+ * frames at all, it doesn't wait for one.
  */
 export function drawnScript(surfaces: readonly string[]): string {
   return `(() => {
@@ -79,16 +81,24 @@ export function drawnScript(surfaces: readonly string[]): string {
     const moving = document.getAnimations().some((a) => a.playState === 'running' && a.effect && a.effect.getTiming().iterations !== Infinity)
     const visible = frames.some((f) => !f.hidden && f.hasAttribute('data-placed'))
     if (!drawn || moving) return { ready: false, visible }
-    return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r({ ready: true, visible }))))
+    if (!visible || document.visibilityState === 'hidden') return { ready: true, visible }
+    return new Promise((r) => {
+      const done = () => r({ ready: true, visible })
+      requestAnimationFrame(() => requestAnimationFrame(done))
+      setTimeout(done, 500)
+    })
   })()`
 }
+
+/** How long one look into a tier may take; a tier that doesn't answer counts as not drawn yet. */
+const TIER_SCRIPT_MS = 1000
 
 async function tierReady(probe: OverlayProbe, tier: Tier): Promise<boolean> {
   const surfaces = probe.openSurfaces().filter((s) => s.tier === tier).map((s) => s.surface)
   if (surfaces.length === 0) return true
   const wc = probe.tierWebContents(tier)
   if (!wc || wc.isDestroyed()) return true
-  const state = (await wc.executeJavaScript(drawnScript(surfaces), true).catch(() => null)) as { ready: boolean; visible: boolean } | null
+  const state = (await within(wc.executeJavaScript(drawnScript(surfaces), true).catch(() => null), TIER_SCRIPT_MS, null)) as { ready: boolean; visible: boolean } | null
   if (!state?.ready) return false
   // The interactive view is sized to the drawn surfaces; until then the capture has nothing to draw.
   if (tier === 'interactive' && state.visible) return (probe.interactiveBounds()?.width ?? 0) > 0
@@ -153,10 +163,33 @@ function seed({ skills, routines, connectors, history, bookmarks, base }: ShotDe
   if (!bookmarks.findByUrl(base)) bookmarks.toggle(base, 'Smoke test')
 }
 
+/**
+ * The tour. However it ends (done, failed, or cancelled when its check ran out of time), it puts back what it
+ * changed for the checks after it, and a failure says how far it got.
+ */
 export async function captureTour(deps: ShotDeps): Promise<string[]> {
-  const { chrome, tabs, client, settings, windowState, first, baseState, dir } = deps
-  const ui = chrome.ui
+  const { tabs, client, settings, windowState, first, baseState } = deps
   const written: string[] = []
+  const layout = settings.get().layout
+  const sidebarOpen = windowState.state().sidebarOpen
+  try {
+    await tour(deps, written)
+    return written
+  } catch (err) {
+    const reached = written.length ? `after ${written.length} shots, the last ${written[written.length - 1]}` : 'before the first shot'
+    throw new Error(`${err instanceof Error ? err.message : String(err)} (${reached})`, { cause: err })
+  } finally {
+    if (baseState.runningChatId) tabs.setAgentControlled(first.id, false)
+    if (baseState.pinnedTabIds[1]) tabs.setNeedsInput(baseState.pinnedTabIds[1], false)
+    client.release()
+    if (settings.get().layout !== layout) settings.update({ layout })
+    windowState.setSidebarOpen(sidebarOpen)
+  }
+}
+
+async function tour(deps: ShotDeps, written: string[]): Promise<void> {
+  const { chrome, tabs, settings, windowState, first, baseState, dir } = deps
+  const ui = chrome.ui
   const shoot = async (name: string, wait = 400): Promise<void> => {
     await sleep(wait)
     await settleOverlays()
@@ -376,10 +409,4 @@ export async function captureTour(deps: ShotDeps): Promise<string[]> {
   await open('atelier://welcome', '.welcome', 'welcome', 1500)
   await chrome.click(/^Get started$/).catch(() => undefined)
   await shoot('welcome-companion', 2500)
-
-  // Put things back for anything that runs after.
-  if (baseState.runningChatId) tabs.setAgentControlled(first.id, false)
-  if (baseState.pinnedTabIds[1]) tabs.setNeedsInput(baseState.pinnedTabIds[1], false)
-  client.release()
-  return written
 }

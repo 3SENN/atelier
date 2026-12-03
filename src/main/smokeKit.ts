@@ -3,6 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { BrowserWindow, nativeImage, webContents as allWebContents, type NativeImage, type WebContents } from 'electron'
 import type { TabManager } from './tabs'
 
@@ -14,12 +15,63 @@ export function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message)
 }
 
-export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+// The check each wait belongs to. A check that ran out of time is cancelled (smoke.ts check()): its next
+// sleep, wait or chrome script throws, so it stops instead of driving the window under the checks after it.
+const running = new AsyncLocalStorage<AbortSignal>()
 
+/** Runs `fn` as a check that `signal` cancels. */
+export function cancellable<T>(signal: AbortSignal, fn: () => Promise<T>): Promise<T> {
+  return running.run(signal, fn)
+}
+
+/** Throws once the running check was cancelled. */
+export function throwIfCancelled(): void {
+  running.getStore()?.throwIfAborted()
+}
+
+export function sleep(ms: number): Promise<void> {
+  const signal = running.getStore()
+  if (!signal) return new Promise((r) => setTimeout(r, ms))
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason)
+    const cancel = (): void => {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', cancel)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', cancel, { once: true })
+  })
+}
+
+/** A promise's value, or `fallback` once `ms` passed without one (a renderer that never answers). */
+export function within<T, F>(promise: Promise<T>, ms: number, fallback: F): Promise<T | F> {
+  // One that settles after the fallback won settles unheard.
+  promise.catch(() => undefined)
+  let timer: NodeJS.Timeout | undefined
+  return Promise.race([promise, new Promise<F>((r) => (timer = setTimeout(() => r(fallback), ms)))]).finally(() => clearTimeout(timer))
+}
+
+const LATE = Symbol('late')
+
+/** How long a condition still running at the deadline may take to answer: as long as the wait, at most 5 s. */
+export const lateGrace = (timeoutMs: number): number => Math.min(5_000, Math.max(0, timeoutMs))
+
+/**
+ * Waits until `condition` holds. The time limit holds even while a condition is still running (a script in
+ * a renderer that never answers): one that started in time gets `lateGrace` to answer, because its answer
+ * may already have acted (a script that clicked Send and waits on the page that hands over), and a wait
+ * never outlasts its limit by more than that.
+ */
 export async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs: number, what = 'the browser to be ready'): Promise<void> {
-  const start = Date.now()
-  while (!(await condition())) {
-    if (Date.now() - start > timeoutMs) throw new Error(`Timed out waiting for ${what}.`)
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    throwIfCancelled()
+    const met = await within(Promise.resolve().then(condition), Math.max(0, deadline - Date.now()) + lateGrace(timeoutMs), LATE)
+    if (met !== LATE && met) return
+    if (met === LATE || Date.now() >= deadline) throw new Error(`Timed out waiting for ${what}.`)
     await sleep(50)
   }
 }
@@ -30,6 +82,7 @@ export class Chrome {
 
   /** Runs a script in the chrome and returns its JSON-safe result. */
   async js<T = unknown>(script: string): Promise<T> {
+    throwIfCancelled()
     // DOM nodes come back as true: React's fiber fields on them are circular.
     const raw: unknown = await this.ui.executeJavaScript(
       `Promise.resolve((() => { ${script} })()).then((v) => JSON.stringify(v === undefined ? null : v, (_k, x) => (x instanceof Node ? true : x)))`,
@@ -186,8 +239,12 @@ export async function captureWindow(ui: WebContents, tabs: TabManager): Promise<
   // The overlay tiers draw above the pages; their transparent pixels let the window show through.
   for (const layer of overlayLayers?.(ui) ?? []) {
     if (layer.wc.isDestroyed() || layer.bounds.width === 0 || layer.bounds.height === 0) continue
-    const image = await captureWithRetry(() => layer.wc.capturePage())
-    if (image.isEmpty()) continue
+    // A hidden tier (the passive window while a modal is open, or with only a hidden bar) shows nothing, and
+    // a capture there may never return.
+    const own = BrowserWindow.fromWebContents(layer.wc)
+    if (own && own !== window && !own.isVisible()) continue
+    const image = await within(captureWithRetry(() => layer.wc.capturePage()), 5000, null)
+    if (!image || image.isEmpty()) continue
     const scaled = image.resize({ width: layer.bounds.width, height: layer.bounds.height, quality: 'best' })
     blendOver(bitmap, width, Buffer.from(scaled.toBitmap()), layer.bounds)
   }

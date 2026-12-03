@@ -1514,6 +1514,30 @@
   opacity: 0.62;
 }
 
+/* SH-72, SH-73: a 12 px mark after the title: an anchor on a tab you keep
+   open, an hourglass in the last stretch before a tab closes or a chat
+   leaves by itself. Faint at rest, never a warning colour. */
+.side-row__mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 20px;
+  flex: none;
+  color: var(--chrome-faint);
+}
+
+/* SH-73: closing soon reads a step quieter: the secondary tone, never a lower opacity, so the title stays readable. */
+.tab-row--closing,
+.chat-row--closing {
+  color: var(--text-secondary);
+}
+
+.tab-row--closing:is(:hover, :focus-visible),
+.chat-row--closing:is(:hover, :focus-visible) {
+  color: var(--chrome-strong);
+}
+
 .side-row__title--restoring {
   display: flex;
   align-items: center;

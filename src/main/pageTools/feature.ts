@@ -33,11 +33,12 @@ import { toast } from './feedback'
 // Each tool is a command (the command bar and the main menu) as well as a menu item,
 // so it is reachable the same ways as everything else.
 
-/** Which file a surface's subject is, with its bytes' whereabouts. */
-function fileOf(ctx: AppContext, subject: OpenWithSubject): OpenWithFile {
+/** Which file a surface's subject is, with its bytes' whereabouts; `win` is the window asking. */
+function fileOf(ctx: AppContext, subject: OpenWithSubject, win: WindowContext): OpenWithFile {
   if (subject.kind === 'download') {
     const d = downloadManager()?.list().find((x) => x.id === subject.id)
-    if (!d) throw new Error(mainT('pageTools.openWith.gone'))
+    // A private window's download is listed in private windows only (SH-32b), which offer no pack's app (below).
+    if (!d || (d.private && win.kind !== 'private')) throw new Error(mainT('pageTools.openWith.gone'))
     if (d.state !== 'completed') throw new Error(mainT('pageTools.openWith.notReady'))
     if (!d.path || !existsSync(d.path)) throw new Error(mainT('pageTools.openWith.gone'))
     // Servers often send files as octet-stream: then the name says more about what it is.
@@ -63,17 +64,21 @@ function fileOf(ctx: AppContext, subject: OpenWithSubject): OpenWithFile {
 
 const viewOf = (t: { id: string; title: string; owner: string | null; icon: string | null }): OpenWithTargetView => ({ id: t.id, title: t.title, owner: t.owner, icon: t.icon })
 
-/** The places a subject can open, without the one it's already in (the viewer doesn't offer itself). */
-function targetsFor(ctx: AppContext, subject: OpenWithSubject): OpenWithTargetView[] {
+/** A private window keeps nothing, while a pack's app keeps what it's sent: only the browser's own targets there (PT-04). */
+const allowedIn = (win: WindowContext, target: { owner: string | null }): boolean => win.kind !== 'private' || target.owner === null
+
+/** The places a subject can open from a window, without the one it's already in (the viewer doesn't offer itself). */
+function targetsFor(ctx: AppContext, subject: OpenWithSubject, win: WindowContext): OpenWithTargetView[] {
   let file: OpenWithFile
   try {
-    file = fileOf(ctx, subject)
+    file = fileOf(ctx, subject, win)
   } catch {
     return []
   }
   return openWithTargets([file])
     .filter((t) => !(subject.kind === 'viewer' && t.id === VIEWER_TARGET))
     .filter((t) => !t.local || Boolean(file.path))
+    .filter((t) => allowedIn(win, t))
     .map(viewOf)
 }
 
@@ -191,13 +196,12 @@ export function createPageToolsFeature(): Feature {
     window(win): ServiceParts {
       return {
         openWith: {
-          // A private window keeps nothing, while a pack's app keeps what it's sent: only the browser's own viewer there.
-          targets: (subject) => (appCtx ? targetsFor(appCtx, subject).filter((t) => win.kind !== 'private' || t.owner === null) : []),
+          targets: (subject) => (appCtx ? targetsFor(appCtx, subject, win) : []),
           async open(subject, targetId) {
             if (!appCtx) throw new Error(mainT('pageTools.openWith.failed'))
             const target = openWithTarget(targetId)
-            if (!target || (win.kind === 'private' && target.owner !== null)) throw new Error(mainT('pageTools.openWith.failed'))
-            const file = fileOf(appCtx, subject)
+            if (!target || !allowedIn(win, target)) throw new Error(mainT('pageTools.openWith.failed'))
+            const file = fileOf(appCtx, subject, win)
             try {
               await target.open([file], win)
             } catch (err) {

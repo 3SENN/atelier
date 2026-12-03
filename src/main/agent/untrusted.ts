@@ -30,6 +30,19 @@ export function untrusted(source: string, text: string): string {
   return `<${UNTRUSTED_TAG} source="${name}">\n${untrustedNotice(name)}\n${defuseTag(text)}\n</${UNTRUSTED_TAG}>`
 }
 
+/** Blocks the browser itself adds to an outside result (CH-53's note on a cut), known by the object, so nothing a source sends can pose as one. */
+const ownBlocks = new WeakSet<object>()
+
+/** Marks a block as the browser's own words: wrapping a result as data leaves it outside the block. */
+export function ownBlock<T extends object>(block: T): T {
+  ownBlocks.add(block)
+  return block
+}
+
+export function isOwnBlock(block: object): boolean {
+  return ownBlocks.has(block)
+}
+
 /** A page's name as a source: "the page at example.com", or just "the page" without a web address. */
 export function pageSource(url: string): string {
   try {

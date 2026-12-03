@@ -332,6 +332,8 @@ export function baseNativeMenus(state: MenuState, data: MenuData): Record<MenuTa
     sep('tabs-2'),
     { id: 'duplicate-tab', label: t('menus.tabs.duplicate'), enabled: data.active !== null },
     { id: 'mute-site', label: data.active?.muted ? t('menus.tabs.unmuteSite') : t('menus.tabs.muteSite'), enabled: data.active?.web ?? false },
+    // SH-72: checked while the tab in front is kept open.
+    cmd('keep-tab', t('menus.tabs.keepOpen'), { type: 'checkbox' }),
     cmd('close-tab', t('menus.file.closeTab'), { id: 'tabs:close-tab', accelerator: undefined }),
     sep('tabs-3'),
     cmd('search-tabs-chats', t('menus.tabs.searchTabsChats')),

@@ -9,18 +9,20 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AutoGroupResult, SplitServiceAdditions, TabServices, TabsServiceAdditions, TidyResult } from '@shared/services/tabs'
-import { UI } from '@shared/ipc'
+import { UI, type Settings } from '@shared/ipc'
 import { OMNIBOX_GROUPS, matchRanges, textScore } from '@shared/omnibox'
 import { isInternalUrl, samePage } from '@shared/url'
 import type { CloseAfter, SplitZonesBlock } from '@shared/tabs'
 import { APP_ORIGIN, devRendererUrl } from '../appProtocol'
+import type { CommandOptions } from '../commands'
 import { decider } from '../decisions/service'
 import { toasts } from '../dialogs'
 import { mainT } from '../i18n/mainT'
 import { log } from '../log'
 import { omnibox } from '../omnibox'
 import { groupTabs } from '../tabAutoGroup'
-import { closeAfterMs, duplicateTabs, idleGroups, staleTabs, type TidyTab } from '../tabCleanup'
+import { closeAfterMs, closesAt, duplicateTabs, idleGroups, staleTabs, type TidyTab } from '../tabCleanup'
+import type { Tab } from '../tabs'
 import { organizeTarget, registerOrganizeTabs } from '../agent/tools/organizeTabs'
 import { captureTracker } from '../capture'
 import { MediaSessions } from '../mediaSessions'
@@ -64,6 +66,12 @@ function windowOf(win: WindowContext | null): WindowContext | null {
   return win ?? app?.windows.focused() ?? null
 }
 
+/** SH-72: the tab Keep open acts on: the one in front, unless it is pinned or a destination covers it. */
+function keepable(win: WindowContext | null): Tab | null {
+  const tab = win?.tabs.active() ?? null
+  return tab && !tab.pinned && win?.tabs.rail() === null ? tab : null
+}
+
 /** Why a dragged tab can't drop on the split zones right now (SH-30). */
 function splitBlock(win: WindowContext, tabId: string): SplitZonesBlock {
   if (win.tabs.split()) return 'already-split'
@@ -78,12 +86,12 @@ function splitBlock(win: WindowContext, tabId: string): SplitZonesBlock {
 function registerCommands(ctx: AppContext): void {
   // Test contexts can come without a command registry.
   if (typeof ctx.commands?.register !== 'function') return
-  const register = (id: Parameters<typeof ctx.commands.register>[0], run: (win: WindowContext) => void): void => {
+  const register = (id: Parameters<typeof ctx.commands.register>[0], run: (win: WindowContext) => void, opts?: CommandOptions): void => {
     try {
       appDisposers.push(ctx.commands.register(id, (w) => {
         const win = windowOf(w)
         if (win) run(win)
-      }))
+      }, opts))
     } catch (err) {
       // Another feature registered it first; theirs stays.
       log.warn('tabs', `Command ${id} was already registered`, { error: err instanceof Error ? err.message : String(err) })
@@ -101,6 +109,14 @@ function registerCommands(ctx: AppContext): void {
   register('toggle-split', (win) => (win.tabs.split() ? win.tabs.closeSplit() : win.tabs.openSplit()))
   register('group-tabs', (win) => void autoGroup(win).catch((err: unknown) => log.warn('tabs', 'Group tabs failed', { error: err instanceof Error ? err.message : String(err) })))
   register('tidy-tabs', (win) => void tidyTabs(win).catch((err: unknown) => log.warn('tabs', 'Tidy tabs failed', { error: err instanceof Error ? err.message : String(err) })))
+  // SH-72: Keep open for the tab in front, from the Tabs menu (a checkbox) and the command bar. A pinned tab is kept already.
+  register('keep-tab', (win) => {
+    const tab = keepable(win)
+    if (tab) win.tabs.setKept(tab.id, !tab.kept)
+  }, {
+    enabled: (w) => keepable(windowOf(w)) !== null,
+    checked: (w) => keepable(windowOf(w))?.kept === true,
+  })
   // ⌘W with a selection closes the selection, before the active tab (never more than one target per press).
   appDisposers.push(
     ctx.commands.intercept('close-tab', {
@@ -172,18 +188,44 @@ const AUTO_CLOSE_FIRST_MS = 60_000
 /** A page that doesn't answer the edited-forms check in time counts as edited, so it stays open. */
 const FORMS_CHECK_MS = 1_500
 
-/** The window's tabs as a tidy-up sees them (tabCleanup.ts); `keep` marks the ones it must never close. */
-function tidyTabsOf(win: WindowContext): TidyTab[] {
+/**
+ * One tab as a tidy-up sees it (tabCleanup.ts); `keep` marks a tab it must
+ * never close right now. Built without the tab's info, so the closesAt
+ * decorator can use it too.
+ */
+function tidyTabOf(win: WindowContext, t: Tab): TidyTab {
   const { tabs } = win
   const split = tabs.split()
-  const active = tabs.activeId()
-  return tabs.all().map((t) => {
-    const info = tabs.info(t)
-    const visible = t.id === active || (split !== null && (split.primaryId === t.id || split.secondaryId === t.id))
-    const { capture } = info
-    const busy = info.audible || capture.camera || capture.microphone || capture.screen || captureTracker.isShared(t.id) || (!t.view.webContents.isDestroyed() && isServing(t.view.webContents.id))
-    return { id: t.id, url: info.url, pinned: t.pinned, groupId: tabs.groupOf(t.id), lastActiveAt: t.lastActiveAt, keep: visible || busy || t.agentControlled || t.sandbox !== undefined }
-  })
+  const visible = t.id === tabs.activeId() || (split !== null && (split.primaryId === t.id || split.secondaryId === t.id))
+  const wc = t.view.webContents
+  const alive = !wc.isDestroyed()
+  const capture = captureTracker.state(t.id)
+  const busy = (alive && wc.isCurrentlyAudible()) || capture.camera || capture.microphone || capture.screen || captureTracker.isShared(t.id) || (alive && isServing(wc.id))
+  return { id: t.id, url: tabs.urlOf(t), pinned: t.pinned, kept: t.kept, groupId: tabs.groupOf(t.id), lastActiveAt: t.lastActiveAt, keep: visible || busy || t.agentControlled || t.sandbox !== undefined }
+}
+
+/** The window's tabs as a tidy-up sees them. */
+function tidyTabsOf(win: WindowContext): TidyTab[] {
+  return win.tabs.all().map((t) => tidyTabOf(win, t))
+}
+
+/**
+ * SH-70, SH-73: the tabs closing by age may take, on top of tabCleanup's
+ * rules: normal windows only (not private, app or popup windows), and never
+ * a site you keep active (SS-07b). closeUnusedTabs and the closing-soon cue
+ * both ask here, so the cue shows what the next check will do.
+ */
+function ageCandidates(win: WindowContext, tabs: readonly TidyTab[], keepSites: readonly string[]): TidyTab[] {
+  if (win.kind !== 'normal') return []
+  return tabs.filter((t) => !keptActive(t.url, keepSites))
+}
+
+/** SH-73: when closing by age takes this tab (TabInfo.closesAt), or null when it won't. */
+function closesAtOf(win: WindowContext, t: Tab, choice: CloseAfter, keepSites: readonly string[]): number | null {
+  const limit = closeAfterMs(choice)
+  if (limit === null) return null
+  const [candidate] = ageCandidates(win, [tidyTabOf(win, t)], keepSites)
+  return candidate ? closesAt(candidate, limit) : null
 }
 
 /** These tabs without the ones whose page has edited form fields: closing those would lose what you typed. */
@@ -264,15 +306,15 @@ export function undoTidy(id: string): void {
 /**
  * SH-70: closes the window's ungrouped, unpinned tabs nobody used for the
  * chosen time (Settings › General › Tabs), with a toast whose Undo brings them
- * back asleep. Normal windows only; never a tab in view, playing, sharing,
- * driven by a companion or with edited form fields. Returns how many closed.
+ * back asleep. Normal windows only; never a tab you keep open (SH-72), in
+ * view, playing, sharing, driven by a companion or with edited form fields.
+ * Returns how many closed.
  */
 export async function closeUnusedTabs(win: WindowContext, choice: CloseAfter, now = Date.now()): Promise<number> {
   const limit = closeAfterMs(choice)
   if (limit === null || win.kind !== 'normal' || win.window.isDestroyed()) return 0
-  // SS-07b: a site you keep active doesn't close by age either.
   const keepSites = app?.settings.get().tabSleepExceptions ?? []
-  const ids = await withoutEditedForms(win, staleTabs(tidyTabsOf(win).filter((t) => !keptActive(t.url, keepSites)), now, limit))
+  const ids = await withoutEditedForms(win, staleTabs(ageCandidates(win, tidyTabsOf(win), keepSites), now, limit))
   if (ids.length === 0 || win.window.isDestroyed()) return 0
   const done = win.tabs.closeWithUndo(ids)
   if (!done) return 0
@@ -321,6 +363,26 @@ function registerGroupRow(ctx: AppContext): void {
     )
   } catch (err) {
     log.warn('tabs', 'The Tidy tabs row was already registered', { error: err instanceof Error ? err.message : String(err) })
+  }
+  // SH-72: the command bar's Keep open row for the tab in front, worded for what it will do.
+  try {
+    appDisposers.push(
+      omnibox.registerProvider({
+        id: 'tabs.keep',
+        group: OMNIBOX_GROUPS.commands,
+        order: 83,
+        maxRows: 1,
+        query: async (text, q) => {
+          const tab = keepable(ctx.windows.get(q.windowId) ?? null)
+          if (!tab) return []
+          const title = mainT(tab.kept ? 'tabs.keep.commandOff' : 'tabs.keep.command')
+          if (textScore(title, '', text) < 55) return []
+          return [{ id: 'commands:command:keep-tab', group: OMNIBOX_GROUPS.commands, title, subtitle: mainT(tab.kept ? 'tabs.keep.subtitleOff' : 'tabs.keep.subtitle'), icon: 'command', match: matchRanges(title, text.trim()), action: { kind: 'command', id: 'keep-tab' } }]
+        },
+      }),
+    )
+  } catch (err) {
+    log.warn('tabs', 'The Keep open row was already registered', { error: err instanceof Error ? err.message : String(err) })
   }
 }
 
@@ -456,6 +518,15 @@ export const tabsFeature: Feature = {
     app = ctx
     registerCommands(ctx)
     registerGroupRow(ctx)
+    // SH-73: the times tabs close by age follow the setting and the sites you keep active.
+    if (typeof ctx.settings?.on === 'function') {
+      const onSettings = (next: Settings, previous: Settings): void => {
+        if (next.autoCloseTabs === previous.autoCloseTabs && next.tabSleepExceptions === previous.tabSleepExceptions) return
+        for (const w of ctx.windows.all()) if (!w.window.isDestroyed()) w.tabs.refresh()
+      }
+      ctx.settings.on('changed', onSettings)
+      appDisposers.push(() => ctx.settings.off('changed', onSettings))
+    }
     // CH-51: the companion arranges tabs and groups in its chat's window.
     registerOrganizeTabs({ window: (chatId, isPrivate) => organizeTarget(ctx, chatId, isPrivate), autoGroup: (win, only) => autoGroup(win, only), tidy: (win) => tidyTabs(win) })
     tearOff = new TearOff({
@@ -563,11 +634,17 @@ export const tabsFeature: Feature = {
       sleep: (id) => tabs.sleep(id),
     })
 
-    // SH-70: tabs nobody used for the chosen time close by themselves (normal windows; smoke runs drive it directly).
+    // SH-70: tabs nobody used for the chosen time close by themselves (normal windows). Smoke runs keep
+    // the timers off and call closeUnusedTabs themselves (smokeBrowser/tabs.ts).
     const closeUnused = (): void =>
       void closeUnusedTabs(win, ctx.settings.get().autoCloseTabs).catch((err: unknown) => log.warn('tabs', 'Closing unused tabs failed', { error: err instanceof Error ? err.message : String(err) }))
     const autoClose = win.kind === 'normal' && !ctx.smoke ? setInterval(closeUnused, AUTO_CLOSE_CHECK_MS) : null
     const autoCloseFirst = autoClose ? setTimeout(closeUnused, AUTO_CLOSE_FIRST_MS) : null
+    // SH-73: each tab says when closing by age will take it, from the same rules as closeUnusedTabs.
+    const offClosesAt = tabs.decorate((tab) => {
+      const s = ctx.settings.get()
+      return { closesAt: closesAtOf(win, tab, s.autoCloseTabs, s.tabSleepExceptions) }
+    })
 
     // Memory running short, or the power cable coming out: don't wait for the next minute's check.
     const offResources = onResourceChange((state, before) => {
@@ -589,6 +666,7 @@ export const tabsFeature: Feature = {
         sleeper.dispose()
         if (autoClose) clearInterval(autoClose)
         if (autoCloseFirst) clearTimeout(autoCloseFirst)
+        offClosesAt()
       },
     }
     perWindow.set(win.id, parts)

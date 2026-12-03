@@ -6,7 +6,7 @@
 import type { ReactElement } from 'react'
 import type { TabHoverCardProps } from '@shared/overlay/tabs'
 import type { ChatPreview } from '@shared/services/chat'
-import { CalendarClock, ChevronRight } from 'lucide-react'
+import { Anchor, CalendarClock, ChevronRight, Hourglass } from 'lucide-react'
 import { useT, type T } from '../../../i18n/useT'
 import { RelativeTime, cx } from '../../../ui'
 import type { SurfaceComponentProps } from '../../types'
@@ -16,7 +16,9 @@ import { PageFavicon, PageThumb, useCardLifetime, useGlide } from './cardParts'
 // and host; both pages of a split pair; a chat's latest request, reply and
 // progress; or the Routines row's upcoming runs. It sits right of a sidebar
 // row or below a strip tab, glides between rows, and leaves shortly after
-// the pointer does unless the pointer is on the card.
+// the pointer does unless the pointer is on the card. A tab you keep open
+// says so (SH-72); one that closes by itself soon says when, with Keep open,
+// and a chat that leaves the sidebar soon says when too (SH-73).
 
 function sourceLabel(t: T, source: NonNullable<ChatPreview['lastRequest']>['source']): string {
   switch (source) {
@@ -66,6 +68,12 @@ function ChatCard({ props, t }: { props: Extract<TabHoverCardProps, { kind: 'cha
         </div>
       )}
       {!p && <div className="tab-card__reply tab-card__reply--empty">{t('tabs.card.noPreview')}</div>}
+      {props.leavesIn && (
+        <div className="tab-card__keep tab-card__keep--closing">
+          <Hourglass size={12} aria-hidden />
+          <span className="tab-card__keep-text">{t('tabs.closingSoon.chat', { when: props.leavesIn })}</span>
+        </div>
+      )}
     </>
   )
 }
@@ -84,6 +92,23 @@ export function TabHoverCard({ props, close, resolve }: SurfaceComponentProps<Ta
             <PageFavicon src={props.page.favicon} />
             <span>{props.page.host}</span>
           </div>
+          {/* SH-72, SH-73: a kept tab says so; one closing soon says when, with Keep open. */}
+          {props.kept ? (
+            <div className="tab-card__keep">
+              <Anchor size={12} aria-hidden />
+              <span>{t('tabs.kept.tip')}</span>
+            </div>
+          ) : (
+            props.closesIn && (
+              <div className="tab-card__keep tab-card__keep--closing">
+                <Hourglass size={12} aria-hidden />
+                <span className="tab-card__keep-text">{t('tabs.closingSoon.tab', { when: props.closesIn })}</span>
+                <button type="button" className="tab-card__keep-action" onClick={() => resolve({ keep: props.page.tabId })}>
+                  {t('tabs.card.keepOpen')}
+                </button>
+              </div>
+            )
+          )}
         </>
       )}
       {props.kind === 'split' && (

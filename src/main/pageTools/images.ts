@@ -16,8 +16,10 @@ import { saveTarget, savedToast, toast } from './feedback'
 // PT-01 Save image as, and PT-04 Open image with: the picture's bytes come
 // through the tab's own session (so the page's cookies apply, as they did when
 // the page showed it), from a data: address, or for a blob: from the page
-// itself in a world of its own. Main never decodes them: converting happens in
-// the sandboxed preprocessing renderer, which drops EXIF and GPS on the way.
+// itself, by a script in an isolated world of its own (READ_WORLD), so the
+// page's scripts can't see the read or replace the fetch it uses. Main never
+// decodes them: converting happens in the sandboxed preprocessing renderer,
+// which drops EXIF and GPS on the way.
 
 /** Scripts that read the page run in a world of their own, out of the page's reach (as the page actions do). */
 const READ_WORLD = 1051
@@ -94,8 +96,9 @@ export async function saveImageAs(win: WindowContext, tab: Tab, src: string, for
     return
   }
   try {
-    const image = await imageFromTab(tab, src)
     if (format === 'original') {
+      // A data: or blob: picture's extension is what its bytes are, so it is read before the dialog.
+      const image = await imageFromTab(tab, src)
       const ext = imageExtension(image.type)
       const path = await saveTarget(win, image.name, ext, mainT('pageTools.image.filter', { format: ext.toUpperCase() }))
       if (!path) return
@@ -106,9 +109,12 @@ export async function saveImageAs(win: WindowContext, tab: Tab, src: string, for
     const spec = IMAGE_FORMATS[format]
     const processor = sharedPreprocessor()
     if (!processor) throw new ImageError(mainT('pageTools.image.failed'))
-    // Ask where first, so a cancel costs nothing; convert while the dialog's answer is fresh.
-    const path = await saveTarget(win, image.name, spec.ext, mainT('pageTools.image.filter', { format: spec.label }))
+    // Ask where first, so a cancel fetches nothing; the name comes from the address alone.
+    const wc = tab.view.webContents
+    const name = imageBaseName(src, wc.isDestroyed() ? '' : wc.getURL())
+    const path = await saveTarget(win, name, spec.ext, mainT('pageTools.image.filter', { format: spec.label }))
     if (!path) return
+    const image = await imageFromTab(tab, src)
     const out = await processor.encode(image.bytes, image.type, spec.mediaType)
     await writeFile(path, out.bytes)
     savedToast(win, path, mainT('pageTools.image.savedClean', { format: spec.label }), tab.id)

@@ -24,7 +24,7 @@ export function ServerBar({ props, resolve }: SurfaceComponentProps<ServerBarPro
     setBusy(true)
     resolve('stop')
   }
-  // The outer frame leaves room for the bar's shadow: the overlay view is cut to the frame, and a shadow cut at its edge shows as grey corners.
+  // The outer frame holds the gap to the pane's top; the overlay leaves the room for the bar's shadow around it (OV-01a).
   return (
     <div className="sv-room">
       <div className="sv-bar" role="region" aria-label={t('packs.server.label', { app: props.app })} data-lan={props.lan ? 'true' : 'false'}>

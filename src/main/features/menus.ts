@@ -4,7 +4,7 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { DownloadsServiceAdditions, MenuServices } from '@shared/services/menus'
-import { DOWNLOADS_SERVICE, attachDownloads, wireDownloads } from '../downloads'
+import { DOWNLOADS_SERVICE, attachDownloads, downloadManager, visibleDownloads, wireDownloads } from '../downloads'
 import { setupMainMenu } from '../menuFeature'
 import { dialogsTab, dialogsWindowServices, setupDialogs } from '../dialogsFeature'
 import type { Feature, ServiceParts } from './types'
@@ -31,7 +31,15 @@ export const menusFeature: Feature = {
   },
   // Services routed to the sender's window; page dialogs and Leave this page?
   window(win) {
-    return dialogsWindowServices(win)
+    // SH-32b: a normal window lists and clears only its own kind of downloads; private windows see them all, as in Chrome.
+    const privateWindow = win.kind === 'private'
+    return {
+      ...dialogsWindowServices(win),
+      downloads: {
+        list: () => visibleDownloads(downloadManager()?.list() ?? [], privateWindow),
+        clear: () => downloadManager()?.clear(privateWindow),
+      },
+    }
   },
   tab(tab, win) {
     return dialogsTab(tab, win)

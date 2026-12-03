@@ -11,13 +11,14 @@
 import type { ChatStatus, ChatSummary, NewChatOptions } from '@shared/chats'
 import type { AgentEvent } from '@shared/ipc'
 import type { UsageKind } from '@shared/usage'
+import { mainT } from '../i18n/mainT'
 
 export type { UsageKind } from '@shared/usage'
 
-/** ST-62: background work was refused because this month's budget is reached; its message says so in plain words. */
+/** ST-62: background work was refused because this month's budget is reached; its message says so in plain words, in the app's language (Settings › Memory shows it on a skipped tidy). */
 export class BudgetReachedError extends Error {
   constructor() {
-    super('This month’s budget is reached, so background work is paused until next month. Raise or clear the budget in Settings › You to go on.')
+    super(mainT('settings.budget.paused'))
     this.name = 'BudgetReachedError'
   }
 }
@@ -33,7 +34,7 @@ export interface BackgroundRunInput {
   /** The routine this run belongs to, so chat lists show it as a routine run. */
   routineId?: string
   capabilities?: Partial<{ webTools: boolean; memory: boolean; connectors: boolean }>
-  /** ST-62: you started it (Run now), so it runs past the monthly budget as a chat you start does; background work stops there. */
+  /** ST-62: you started it (a routine's Run now, a memory job, Tidy now), so it runs past the monthly budget as a chat you start does; background work stops there. */
   userStarted?: boolean
 }
 

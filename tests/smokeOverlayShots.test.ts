@@ -4,6 +4,7 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest'
+import { cancellable, lateGrace, sleep, waitFor, within } from '../src/main/smokeKit'
 import { closeOverlaysSince, drawnScript, openOverlayIds, settleOverlays, withOverlaysClosed, type OverlayProbe } from '../src/main/smokeShots'
 
 // The phase shots of overlay surfaces: a shot waits until its surface
@@ -62,6 +63,74 @@ describe('settleOverlays', () => {
     const script = drawnScript(['permission-prompt', "x'); alert(1); ('"])
     expect(script).toContain('["permission-prompt","x\'); alert(1); (\'"]')
     expect(script).toContain('data-placed')
+  })
+
+  it('gives up at its limit when a tier never answers (a hidden window draws no frames)', async () => {
+    const probe = {
+      openSurfaces: () => [{ instanceId: 'p', surface: 'page-progress', tier: 'passive' as const }],
+      interactiveBounds: () => null,
+      tierWebContents: () => ({ isDestroyed: () => false, executeJavaScript: () => new Promise(() => undefined) }),
+      close: () => undefined,
+    } as unknown as OverlayProbe
+    const started = Date.now()
+    expect(await settleOverlays(() => [probe], 300)).toBe(false)
+    expect(Date.now() - started).toBeLessThan(1500)
+  })
+
+  it('does not wait for a frame when only hidden frames are open', () => {
+    const script = drawnScript(['page-progress'])
+    expect(script).toContain("if (!visible || document.visibilityState === 'hidden') return { ready: true, visible }")
+  })
+})
+
+describe('the smoke waits', () => {
+  it('times out while a condition is still running', async () => {
+    const started = Date.now()
+    await expect(waitFor(() => new Promise<boolean>(() => undefined), 200, 'a script that never answers')).rejects.toThrow('Timed out waiting for a script that never answers.')
+    expect(Date.now() - started).toBeLessThan(1000)
+  })
+
+  it('takes the answer of a condition that started in time and answers just after the limit', async () => {
+    // A script that clicked Send and waits on the page handing over: its yes counts, as it already acted.
+    await expect(waitFor(() => new Promise<boolean>((r) => setTimeout(() => r(true), 300)), 200, 'a slow yes')).resolves.toBeUndefined()
+    expect(lateGrace(200)).toBe(200)
+    expect(lateGrace(60_000)).toBe(5_000)
+  })
+
+  it('still answers at once when the condition holds, and passes a condition’s error on', async () => {
+    await expect(waitFor(() => true, 0)).resolves.toBeUndefined()
+    await expect(waitFor(() => Promise.reject(new Error('boom')), 1000)).rejects.toThrow('boom')
+  })
+
+  it('gives the fallback for a promise that never settles', async () => {
+    expect(await within(new Promise(() => undefined), 20, 'none')).toBe('none')
+    expect(await within(Promise.resolve(7), 1000, 'none')).toBe(7)
+  })
+
+  it('stops a cancelled check at its next wait, and leaves other code alone', async () => {
+    const cancel = new AbortController()
+    const steps: string[] = []
+    const run = cancellable(cancel.signal, async () => {
+      steps.push('one')
+      await sleep(10_000)
+      steps.push('two')
+    })
+    cancel.abort(new Error('cancelled'))
+    await expect(run).rejects.toThrow('cancelled')
+    expect(steps).toEqual(['one'])
+    // Outside a check, sleep and waitFor are as before.
+    await expect(sleep(1)).resolves.toBeUndefined()
+    let n = 0
+    await expect(waitFor(() => ++n > 2, 1000)).resolves.toBeUndefined()
+  })
+
+  it('cancels a check waiting on a condition, which a later check never sees', async () => {
+    const cancel = new AbortController()
+    const run = cancellable(cancel.signal, () => waitFor(() => false, 10_000, 'never'))
+    setTimeout(() => cancel.abort(new Error('cancelled')), 20)
+    await expect(run).rejects.toThrow('cancelled')
+    const next = new AbortController()
+    await expect(cancellable(next.signal, async () => (await sleep(1), 'ok'))).resolves.toBe('ok')
   })
 })
 

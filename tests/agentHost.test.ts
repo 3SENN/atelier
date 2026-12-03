@@ -11,6 +11,7 @@ import { DEFAULT_LOOK, type CompanionPreset } from '@shared/companion'
 import type { ChatAgentEvent, QueuedMessage } from '@shared/chats'
 import type { AgentEvent, Effort } from '@shared/ipc'
 import { AgentHost } from '../src/main/agent/host'
+import { BudgetReachedError } from '../src/main/agent/hostApi'
 import { asksForInput, cutPoint, isTypedMessage } from '../src/main/agent/session'
 import { ChatStore } from '../src/main/chats'
 import { CompanionStore, FIRST_COMPANION_ID } from '../src/main/companions'
@@ -421,6 +422,24 @@ describe('agent host', () => {
     expect(cut.chats.summary(id2)?.needsInput).toBe(true)
   })
 
+  it('tells only private chats about a private window’s downloads (SH-32b)', async () => {
+    const hold = gate()
+    const t = setup((request) => (request.messages.length === 1 ? { tools: [{ name: 'list_tabs', input: {} }], gate: hold.promise } : { text: 'Done.' }))
+    const open = t.host.start('Open chat')
+    const secret = t.host.start('Private chat', { private: true })
+    await until(() => t.host.isRunning(open) && t.host.isRunning(secret), 'both running')
+    t.host.stateChange({ type: 'download_started', download_id: 'dl-open', url: 'https://files.example.com/open.pdf' })
+    t.host.stateChange({ type: 'download_started', download_id: 'dl-private', url: 'https://files.example.com/secret.pdf' }, { private: true })
+    hold.open()
+    await until(() => !t.host.isRunning(open) && !t.host.isRunning(secret), 'both done')
+    // What each chat sent back after list_tabs: its browser_state with the changes it heard.
+    const after = (first: string): string => JSON.stringify(t.requests.find((r) => r.messages.length > 1 && JSON.stringify(r.messages[0]).includes(first))?.messages ?? null)
+    expect(after('Open chat')).toContain('dl-open')
+    expect(after('Open chat')).not.toContain('dl-private')
+    expect(after('Private chat')).toContain('dl-open')
+    expect(after('Private chat')).toContain('dl-private')
+  })
+
   it('runs routines as background chats of their companion, without tabs', async () => {
     const t = setup(() => ({ text: 'Morning brief.' }))
     const nova = t.companions.create({ presetId: 'nova', activate: false })
@@ -544,5 +563,39 @@ describe('agent host: local connectors, continue and duplicate', () => {
     expect(failed).toBe(1)
     expect(c.copies.at(-1)).toEqual([id, summary.id, undefined])
     expect(c.deps.remoteFiles.get(summary.id, 'a1', 'fp')).toBe('file_1')
+  })
+})
+
+describe('the monthly budget (ST-62)', () => {
+  const hostWith = (engine: string, usd: number, notices: Array<string | null>): AgentHost => {
+    const host = new AgentHost({
+      settings: { get: () => ({ model: 'claude-opus-5-5', effort: 'high', webTools: true, memory: true, confirmConsequentialActions: true, engine, monthlyBudgetUsd: 10 }), view: () => ({ hasApiKey: true }), apiKey: () => 'test-key' },
+      spend: { add: () => undefined, view: () => ({ usd }) },
+      companions: { find: () => undefined, active: () => ({ id: 'nova', model: null }) },
+      notifyBudgetPaused: (name?: string) => void notices.push(name ?? null),
+    } as never)
+    host.installAgentTools({} as never, { quick: { text: async () => 'A note.' } as never })
+    return host
+  }
+
+  it('pauses background work on your own key past the budget, with one notice a month for whatever paused first', async () => {
+    const notices: Array<string | null> = []
+    const host = hostWith('api-key', 12, notices)
+    expect(host.budgetReached()).toBe(true)
+    await expect(host.complete({ system: 's', prompt: 'p', kind: 'activity', background: true })).rejects.toBeInstanceOf(BudgetReachedError)
+    await expect(host.runBackground({ companionId: 'nova', prompt: 'p', kind: 'tidy' })).rejects.toBeInstanceOf(BudgetReachedError)
+    host.budgetPaused('Morning brief')
+    expect(notices).toEqual([null])
+    // A call someone waits on still runs.
+    await expect(host.complete({ system: 's', prompt: 'p', kind: 'activity' })).resolves.toBe('A note.')
+    expect(hostWith('api-key', 9.99, []).budgetReached()).toBe(false)
+  })
+
+  it('never stops another engine', async () => {
+    const notices: Array<string | null> = []
+    const host = hostWith('claude-code', 500, notices)
+    expect(host.budgetReached()).toBe(false)
+    await expect(host.complete({ system: 's', prompt: 'p', kind: 'activity', background: true })).resolves.toBe('A note.')
+    expect(notices).toEqual([])
   })
 })

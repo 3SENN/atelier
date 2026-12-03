@@ -38,9 +38,9 @@ const preview = z
   .strict()
 
 const hoverCard = z.union([
-  z.object({ kind: z.literal('tab'), page, live: z.boolean(), ...placement }).strict(),
+  z.object({ kind: z.literal('tab'), page, live: z.boolean(), kept: z.boolean().optional(), closesIn: text(120).nullable().optional(), ...placement }).strict(),
   z.object({ kind: z.literal('split'), pages: z.array(page).max(2), ...placement }).strict(),
-  z.object({ kind: z.literal('chat'), chatId: text(64), title: text(400), preview: preview.nullable(), ...placement }).strict(),
+  z.object({ kind: z.literal('chat'), chatId: text(64), title: text(400), preview: preview.nullable(), leavesIn: text(120).nullable().optional(), ...placement }).strict(),
   z.object({ kind: z.literal('routines'), runs: z.array(z.object({ id: text(128), name: text(200), at: z.number() }).strict()).max(8), more: z.number().int().min(0), ...placement }).strict(),
 ])
 

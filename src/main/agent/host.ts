@@ -23,7 +23,7 @@ import type { ChatStatus } from '@shared/chats'
 import type { UsageKind } from '@shared/usage'
 import type { ChildOutcome, ChildRun, DelegationHost } from './delegation'
 import { BudgetReachedError, type AgentHostApi, type BackgroundRunInput, type CompleteInput, type StartChatOptions } from './hostApi'
-import { budgetReached } from '@shared/pricing'
+import { budgetReached, spendMonth } from '@shared/pricing'
 import { answers, requestIdOf, unresolved } from './requests'
 import { toolNames, type AgentToolsRuntime, type DraftSetup } from './sessionAgentTools'
 import { buildTools } from './session'
@@ -61,6 +61,8 @@ export interface HostDeps extends SessionDeps {
   online?: { isOnline(): boolean; onChange(fn: (online: boolean) => void): () => void }
   /** When a routine runs next, for routine chats' previews. */
   routineNextRun?(routineId: string): number | null
+  /** ST-62: tells you background work is paused by the budget (a routine's name when one waited); AgentHost calls it once a month. */
+  notifyBudgetPaused?(name?: string): void
 }
 
 export class AgentHost implements AgentHostApi {
@@ -103,9 +105,25 @@ export class AgentHost implements AgentHostApi {
     return usd !== undefined && budgetReached({ usd, budgetUsd: settings.monthlyBudgetUsd ?? null })
   }
 
+  /** The month whose budget notice was given (ST-62), so it comes once whichever background work paused first. */
+  #budgetNoticeMonth: string | null = null
+
+  /** ST-62: background work the budget paused (a scheduled routine, by name; the tidy or an activity note, without one). The notice comes once a month. */
+  budgetPaused(name?: string): void {
+    const month = spendMonth(Date.now())
+    if (this.#budgetNoticeMonth === month) return
+    this.#budgetNoticeMonth = month
+    this.#deps.notifyBudgetPaused?.(name)
+  }
+
+  #refuseForBudget(): never {
+    this.budgetPaused()
+    throw new BudgetReachedError()
+  }
+
   /** A background chat without browser control (routines, tidy, imports); resolves when its run ends. */
   async runBackground(input: BackgroundRunInput): Promise<{ ok: boolean; chatId: string | null; status: ChatStatus }> {
-    if (!input.userStarted && this.budgetReached()) throw new BudgetReachedError()
+    if (!input.userStarted && this.budgetReached()) this.#refuseForBudget()
     if (input.appendTo) {
       // A routine's `append` destination: the run goes into that chat, which must be saved and yours to write.
       if (this.#sessions.get(input.appendTo)?.agentTools.isPrivate) throw new Error('A routine can’t add to a private chat.')
@@ -128,7 +146,7 @@ export class AgentHost implements AgentHostApi {
 
   /** One model call outside any chat, on the person's own engine, recorded under `kind`. */
   async complete(input: CompleteInput): Promise<string> {
-    if (input.background && this.budgetReached()) throw new BudgetReachedError()
+    if (input.background && this.budgetReached()) this.#refuseForBudget()
     if (!this.#quick) throw new Error(`${BRAND_NAME} can’t reach a model right now. Check Settings › Model and key.`)
     const who = (input.companionId ? this.#deps.companions.find(input.companionId) : undefined) ?? this.#deps.companions.active()
     return this.#quick.text({
@@ -518,10 +536,11 @@ export class AgentHost implements AgentHostApi {
     return this.#sessions.get(id)?.running ?? false
   }
 
-  /** Download events reach every running chat that controls tabs, in its next browser_state. */
-  stateChange(change: BetaBrowserStateChange): void {
+  /** Download events reach every running chat that controls tabs, in its next browser_state; a private window's, only private chats (SH-32b). */
+  stateChange(change: BetaBrowserStateChange, scope: { private: boolean } = { private: false }): void {
     for (const session of this.#sessions.values()) {
       if (!session.running || !session.browser) continue
+      if (scope.private && !session.agentTools.isPrivate) continue
       const queue = this.#pendingChanges.get(session.id) ?? []
       queue.push(change)
       this.#pendingChanges.set(session.id, queue)

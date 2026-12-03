@@ -5,6 +5,7 @@
 
 import { randomBytes } from 'node:crypto'
 import { PACK_OPENED_DIR, PACK_OPEN_LIMITS, PACK_SCHEME, type PackOpenedFile } from '@shared/packs'
+import { mainT } from '../i18n/mainT'
 import type { OpenWithFile } from '../openWith'
 
 // Files the person sent to an app (Open with, PK-19). Nothing is copied: a
@@ -44,11 +45,11 @@ export class OpenedFiles {
     this.#now = now
   }
 
-  /** Refuses a batch that is too many or holds a file too big, before anything is granted or opened. */
+  /** Refuses a batch that is too many or holds a file too big, before anything is granted or opened; the message can reach a toast. */
   check(files: readonly OpenWithFile[]): void {
-    if (files.length > PACK_OPEN_LIMITS.files) throw new Error(`An app can be sent at most ${PACK_OPEN_LIMITS.files} files at once.`)
+    if (files.length > PACK_OPEN_LIMITS.files) throw new Error(mainT('packs.opened.tooMany', { count: PACK_OPEN_LIMITS.files }))
     const tooBig = files.find((f) => f.size > PACK_OPEN_LIMITS.fileBytes)
-    if (tooBig) throw new Error(`${tooBig.name} is too big to send to an app.`)
+    if (tooBig) throw new Error(mainT('packs.opened.tooBig', { name: tooBig.name, size: `${PACK_OPEN_LIMITS.fileBytes / 1024 / 1024} MB` }))
   }
 
   /** Grants an app the files and answers what its page gets; refuses more than PACK_OPEN_LIMITS allows. */

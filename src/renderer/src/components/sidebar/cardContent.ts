@@ -31,18 +31,24 @@ async function page(tab: TabInfo): Promise<TabCardPage> {
   return { tabId: tab.id, title: tab.title || t('tabs.card.newTab'), host: cardHost(tab.url), favicon: tab.favicon, thumbnail }
 }
 
-export async function tabCard(tab: TabInfo): Promise<CardContent> {
-  return { surface: 'tab-hover-card', props: { kind: 'tab', page: await page(tab), live: tab.audible } }
+/** `closesIn` is when closing by age takes the tab, in words, while it is in its last stretch (SH-73). */
+export async function tabCard(tab: TabInfo, closesIn: string | null = null): Promise<CardContent> {
+  return { surface: 'tab-hover-card', props: { kind: 'tab', page: await page(tab), live: tab.audible, kept: tab.kept && !tab.pinned, closesIn } }
 }
 
 export async function splitCard(left: TabInfo, right: TabInfo): Promise<CardContent> {
   return { surface: 'tab-hover-card', props: { kind: 'split', pages: await Promise.all([page(left), page(right)]) } }
 }
 
-/** ChatPreview comes from chats.preview; without it the card still shows the title. */
-export async function chatCard(chat: Pick<ChatSummary, 'id' | 'title'>): Promise<CardContent> {
+/** ChatPreview comes from chats.preview; without it the card still shows the title. `leavesIn` is when it leaves the sidebar, in its last stretch (SH-73). */
+export async function chatCard(chat: Pick<ChatSummary, 'id' | 'title'>, leavesIn: string | null = null): Promise<CardContent> {
   const preview = await call('chats', 'preview', chat.id).catch(() => null)
-  return { surface: 'tab-hover-card', props: { kind: 'chat', chatId: chat.id, title: chat.title, preview } }
+  return { surface: 'tab-hover-card', props: { kind: 'chat', chatId: chat.id, title: chat.title, preview, leavesIn } }
+}
+
+/** What a tab card's Keep open action resolves with (SH-73). */
+export function keepChoice(value: unknown): string | null {
+  return value !== null && typeof value === 'object' && typeof (value as { keep?: unknown }).keep === 'string' ? (value as { keep: string }).keep : null
 }
 
 /** Up to eight upcoming runs, soonest first, plus how many more are scheduled. */

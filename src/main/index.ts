@@ -26,7 +26,7 @@ import { CompanionFiles } from './companionFiles'
 import { SKILL_FILE_EXTENSION, SKILL_FILE_MAX_BYTES, parseSkillMarkdown, skillMarkdown } from './skillFiles'
 import { APP_ORIGIN, devRendererUrl, handleAppProtocol, registerAppScheme } from './appProtocol'
 import { compatibilityPath, CompanionPresets, dockIconImage, presetsPath, readCompatibility, resetDockIcon, setDockIcon } from './companion'
-import { DownloadManager, downloadManager, setProfileDownloadManagers } from './downloads'
+import { DownloadManager, downloadEventFor, downloadManager, setProfileDownloadManagers } from './downloads'
 import { bookmarkStore, setProfileBookmarkStores } from './bookmarks'
 import { eventForProfile, profileThemeState, scopeNamespaces } from './profiles/scope'
 import { profileOfWindowId } from './profiles/windowProfiles'
@@ -360,6 +360,8 @@ void app.whenReady().then(async () => {
   // One session per chat; every event carries its chat id.
   const agent: AgentHost = new AgentHost({
     spend,
+    // ST-62: any background work the budget pauses tells you, once a month.
+    notifyBudgetPaused: (name) => notifyBudgetPaused(name),
     settings,
     tabs: tabManager,
     bridge,
@@ -392,8 +394,8 @@ void app.whenReady().then(async () => {
       voiceChatTap.queue(chatId, queued)
     },
   })
-  // Download events reach the running chats in their next browser_state.
-  downloads.on('stateChange', (change) => agent.stateChange(change))
+  // Download events reach the running chats in their next browser_state (a private window's, private chats only).
+  downloads.on('stateChange', (change, scope) => agent.stateChange(change, scope))
   const companionService = new CompanionService({ store: companion, skills, routines, connectors, memory, trash: (folder) => electronShell.trashItem(folder) })
   const companionFiles = new CompanionFiles(dataDir, { trash: (path) => electronShell.trashItem(path) })
   const idList = (ids: string | string[]): string[] => (Array.isArray(ids) ? ids : [ids])
@@ -418,9 +420,9 @@ void app.whenReady().then(async () => {
     run: (routine) => agent.runRoutine(routine),
     // NS-01: routine results go through notifications.notify, by category.
     notify: (routine, run) => notifyRoutineResult(routine, run),
-    // ST-62: past the monthly budget scheduled runs wait, with one notice a month.
+    // ST-62: past the monthly budget scheduled runs wait, with one notice a month for all background work (the host keeps the month).
     budgetReached: () => agent.budgetReached(),
-    budgetPaused: (routine) => notifyBudgetPaused(routine),
+    budgetPaused: (routine) => agent.budgetPaused(routine.name),
     // DC-07: an "Only tell me if…" condition reads the run's closing reply.
     reply: (chatId) => {
       try {
@@ -532,7 +534,9 @@ void app.whenReady().then(async () => {
     for (const win of windowManager.all()) {
       const profileId = profileOfWindowId(win.id)
       if (win.chrome.isDestroyed() || !match(profileId)) continue
-      const own = eventForProfile(event, profileId, profileEvents)
+      // SH-32b: a normal window hears nothing of a private window's downloads.
+      const forProfile = eventForProfile(event, profileId, profileEvents)
+      const own = forProfile && downloadEventFor(forProfile, win.kind === 'private')
       if (!own) continue
       win.chrome.send(UI.appEvent, own)
       if (own.type === 'theme' || own.type === 'settings') win.overlay.relay(own)
@@ -624,7 +628,7 @@ void app.whenReady().then(async () => {
       const manager = profileManager.store(id, 'downloads', (dir) => new DownloadManager(profileSession, dir, app.getPath('downloads'), { broadcast: (event) => sendToProfile(id, event) }, { profile: true }))
       profileDownloads.set(id, manager)
       manager.on('changed', (items) => sendToProfile(id, { type: 'downloads', items }))
-      manager.on('stateChange', (change) => agent.stateChange(change))
+      manager.on('stateChange', (change, scope) => agent.stateChange(change, scope))
     })
     // A deleted profile's downloads stop before its folder goes.
     profileManager.onRemoving((id) => {

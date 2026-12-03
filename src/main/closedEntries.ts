@@ -11,7 +11,7 @@ import { RECENTLY_CLOSED_LIMIT, type ClosedEntry, type SavedWindow } from '@shar
 // anything. Kept free of Electron so it is unit-tested.
 
 export type ClosedRecord =
-  | { kind: 'tab'; title: string; url: string; closedAt: number; index: number; pinned: boolean; entries: { url: string; title: string }[]; entryIndex: number; groupId: string | null }
+  | { kind: 'tab'; title: string; url: string; closedAt: number; index: number; pinned: boolean; entries: { url: string; title: string }[]; entryIndex: number; groupId: string | null; kept?: boolean }
   | { kind: 'window'; title: string; tabCount: number; closedAt: number; saved: SavedWindow }
   | { kind: 'chat'; chatId: string; title: string; closedAt: number }
 

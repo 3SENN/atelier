@@ -12,8 +12,10 @@ import { siteOfHost } from '@shared/domains'
 // FORGET_DELAY_MS waits first (Brave keeps a closed site's storage 30 s), so
 // a reload, a quick return or a tab moving to another window loses nothing;
 // the check is made again when the time is up. A sleeping tab still counts
-// as showing its site. Sites left open at quit are cleared shortly after the
-// next start (sweep), as Brave does. Private windows forget everything anyway.
+// as showing its site, one that starts asleep too (Undo, a restored window).
+// Sites left open at quit that no restored tab shows are cleared shortly
+// after the next start (sweep), as Brave does. Private windows forget
+// everything anyway.
 
 export const FORGET_DELAY_MS = 30_000
 /** The sweep after start waits until restored tabs have shown their sites. */

@@ -7,11 +7,13 @@ import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isTidyDue, nextTidyAt, tidyBoundary, type TidyPass } from '@shared/activity'
 import { CHAT_SUMMARY_FLAG_DEFAULTS, CHAT_SUMMARY_LINK_DEFAULTS, type ChatSummary } from '@shared/chats'
 import type { AgentEvent } from '@shared/ipc'
 import type { MemoryFile, Owner } from '@shared/services'
+import { BudgetReachedError } from '../src/main/agent/hostApi'
+import { mainT } from '../src/main/i18n/mainT'
 import { TidyMemory, isRateLimit } from '../src/main/tidy'
 import { pastDayLabel, tidyEntries } from '../src/renderer/src/companion-card/logic/notes'
 import { FakeHost } from './helpers/fakeHost'
@@ -180,6 +182,28 @@ describe('TidyMemory', () => {
     expect(passes.map((p) => p.status)).toEqual(['skipped', 'skipped'])
     expect(passes[0]?.reason).toMatch(/rate limit/)
     expect(passes[1]?.reason).toBe(passes[0]?.reason)
+  })
+
+  it('past the monthly budget, the nightly pass waits with a reason in the app’s language, and Tidy now still runs (ST-62)', async () => {
+    const tidy = make()
+    now = at(27, 12)
+    tidy.update({ enabled: true })
+    now = at(28, 4)
+    // As AgentHost.runBackground does past the budget: background work is refused, work you start isn't.
+    const original = host.runBackground.bind(host)
+    host.runBackground = async (input) => {
+      if (!input.userStarted) throw new BudgetReachedError()
+      return original(input)
+    }
+    await tidy.check()
+    expect(host.backgroundRuns).toHaveLength(0)
+    expect(passes[0]).toMatchObject({ companionId: 'pip', status: 'skipped', reason: mainT('settings.budget.paused') })
+    // The chats wait for a night the budget allows.
+    tidy.runNow('pip')
+    await vi.waitFor(() => expect(host.backgroundRuns).toHaveLength(1))
+    expect(host.backgroundRuns[0]).toMatchObject({ companionId: 'pip', kind: 'tidy', userStarted: true })
+    expect(host.backgroundRuns[0]?.prompt).toContain('I moved to Utrecht')
+    await vi.waitFor(() => expect(passes[1]).toMatchObject({ status: 'ok' }))
   })
 
   it('records an error and reads the same chats again next time', async () => {

@@ -157,12 +157,13 @@ export class TidyMemory {
     await this.run()
   }
 
+  /** Tidy now (Settings › Memory, the card): yours, so it runs past the monthly budget (ST-62). */
   runNow(companionId?: string): void {
-    void this.run(companionId)
+    void this.run(companionId, { userStarted: true })
   }
 
   /** One pass for each companion with something new (or just `only`). Resolves with the passes recorded. */
-  async run(only?: string): Promise<TidyPass[]> {
+  async run(only?: string, options: { userStarted?: boolean } = {}): Promise<TidyPass[]> {
     if (this.#running) return []
     this.#running = true
     const recorded: TidyPass[] = []
@@ -217,7 +218,7 @@ export class TidyMemory {
             continue
           }
         }
-        const pass = await this.#pass(companion, chats, skippedChats > 0 ? { ...base, skippedChats } : base, texts)
+        const pass = await this.#pass(companion, chats, skippedChats > 0 ? { ...base, skippedChats } : base, texts, options.userStarted === true)
         record(pass)
         // A failed pass leaves the mark where it was, so the next night reads these chats again.
         if (pass.status === 'ok') this.#state.lastPassAt[companion.id] = startedAt
@@ -231,7 +232,7 @@ export class TidyMemory {
     return recorded
   }
 
-  async #pass(companion: { id: string; name: string }, chats: ChatSummary[], base: Omit<TidyPass, 'status'>, texts?: ReadonlyMap<string, string>): Promise<TidyPass> {
+  async #pass(companion: { id: string; name: string }, chats: ChatSummary[], base: Omit<TidyPass, 'status'>, texts: ReadonlyMap<string, string> | undefined, userStarted: boolean): Promise<TidyPass> {
     const owner = companion.id
     const notes = this.#deps.memory.list(owner)
     for (const note of notes) {
@@ -266,15 +267,16 @@ export class TidyMemory {
         kind: 'tidy',
         title: mainT('chat.mainTidy.tidyingSMemory', { name: companion.name }),
         capabilities: { memory: true, webTools: false, connectors: false },
+        ...(userStarted ? { userStarted: true } : {}),
       })
       if (result.chatId) this.#deps.ownChats.add(result.chatId)
       if (!result.ok) return { ...base, chatId: result.chatId, status: 'error', reason: mainT('chat.mainTidy.theTidyChatEnded', { status: result.status }), notesChanged: changed.size }
       return { ...base, chatId: result.chatId, status: 'ok', notesChanged: changed.size }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      if (isRateLimit(message)) return { ...base, status: 'skipped', reason: mainT('chat.mainTidy.yourProviderSRate'), notesChanged: 0 }
-      // ST-62: past the monthly budget the nightly pass waits, like a provider limit.
+      // ST-62: past the monthly budget the nightly pass waits, like a provider limit (its message is in the app's language).
       if (err instanceof BudgetReachedError) return { ...base, status: 'skipped', reason: message, notesChanged: 0 }
+      if (isRateLimit(message)) return { ...base, status: 'skipped', reason: mainT('chat.mainTidy.yourProviderSRate'), notesChanged: 0 }
       return { ...base, status: 'error', reason: message, notesChanged: changed.size }
     } finally {
       this.#deps.memory.off('changed', listener)

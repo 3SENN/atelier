@@ -19,6 +19,9 @@ import { chatMenu } from './logic/menus'
 import { isSelected, menuTargets, rangeSelection } from './logic/selection'
 import { TrailingSlot, cardEvents } from './TabsSection'
 import { chatCard } from './cardContent'
+import { useClosingSoon } from './hooks'
+import { RowMark } from './util'
+import type { CloseAfter } from '@shared/tabs'
 
 /** Row pitch in px (32 px rows, 2 px apart); the divider counts rows in these steps. */
 export const CHAT_ROW_HEIGHT = 34
@@ -47,6 +50,10 @@ interface ChatsSectionProps {
   onRows(rows: number | null): void
   /** Roving focus: the row that takes Tab. */
   focusId: string | null
+  /** SH-11a, SH-73: when an open chat leaves the section by itself (chatLeavesAt), or null. */
+  leavesAt(chat: ChatSummary): number | null
+  /** The quiet-chats setting; its period sets when a row starts showing it leaves soon. */
+  closeAfter: CloseAfter
 }
 
 /**
@@ -83,14 +90,16 @@ interface ChatRowProps {
   selected?: boolean
   onClose(): void
   onMenu(event: MouseEvent): void
+  /** SH-73: when the chat leaves the sidebar by itself, in words, in its last stretch. */
+  leavesIn?: string | null
 }
 
-function ChatRow({ chat, phase, active, editing, showLastUsed, draggable, gapBefore, dragging, focusable, onEditing, onOpen, onClose, onMenu, selected = false }: ChatRowProps): ReactElement {
+function ChatRow({ chat, phase, active, editing, showLastUsed, draggable, gapBefore, dragging, focusable, onEditing, onOpen, onClose, onMenu, selected = false, leavesIn = null }: ChatRowProps): ReactElement {
   const leaving = phase === 'exit'
   const drag = useDragSource({ kind: 'chat', id: chat.id }, draggable && !editing && !leaving)
   const title = chat.title || t('tabs.sidebarChats.newChat')
-  // DS-92: the chat's latest request, reply and progress after the dwell.
-  const card = cardEvents(`chat:${chat.id}`, () => chatCard(chat), !leaving && !editing && !chat.draft)
+  // DS-92: the chat's latest request, reply and progress after the dwell; SH-73: and when it leaves the sidebar.
+  const card = cardEvents(`chat:${chat.id}`, () => chatCard(chat, leavesIn), !leaving && !editing && !chat.draft)
   return (
     <div
       {...drag}
@@ -105,7 +114,7 @@ function ChatRow({ chat, phase, active, editing, showLastUsed, draggable, gapBef
       data-cue={active ? 'active' : needsYou(chat) ? 'needs' : undefined}
       inert={leaving || undefined}
       aria-selected={active || selected}
-      className={cx('side-row chat-row', active && 'side-row--active', selected && !active && 'side-row--selected', gapBefore && 'side-row--gap-before', dragging && 'side-row--dragging', chat.unread && 'chat-row--unread')}
+      className={cx('side-row chat-row', active && 'side-row--active', selected && !active && 'side-row--selected', gapBefore && 'side-row--gap-before', dragging && 'side-row--dragging', chat.unread && 'chat-row--unread', leavesIn && 'chat-row--closing')}
       title={title}
       onClick={(e) => onOpen(e)}
       onAuxClick={(e) => {
@@ -150,6 +159,7 @@ function ChatRow({ chat, phase, active, editing, showLastUsed, draggable, gapBef
           }}
         />
       </span>
+      <RowMark mark={leavesIn ? 'closing' : null} label={leavesIn ? t('tabs.closingSoon.chat', { when: leavesIn }) : ''} className="side-row__mark" />
       <TrailingSlot lastUsed={showLastUsed && !chat.draft ? chat.lastActiveAt : null} closeLabel={t('tabs.sidebarChats.close', { title })} closeTitle={t('tabs.sidebarChats.closeChat2')} onClose={onClose} />
     </div>
   )
@@ -191,6 +201,11 @@ export function ChatsSection(props: ChatsSectionProps): ReactElement {
   const hiddenDots = headerDots(hidden)
   const dots = headerDots(chats)
   const entries = usePresenceList(shown, (c) => c.id, { exitMs: MOTION.quick })
+  // SH-73: chats in their last stretch before they leave the section by themselves.
+  const leaving = useClosingSoon(
+    shown.map((c) => ({ id: c.id, at: c.draft ? null : props.leavesAt(c) })),
+    props.closeAfter,
+  )
   // The index counts shown rows without the dragged one; the sidebar maps it to the manual order.
   const drop = useDropZone('chats', (entry, index) => props.onReorder(entry.id, index))
   const dragId = currentDrag()?.id ?? null
@@ -303,6 +318,7 @@ export function ChatsSection(props: ChatsSectionProps): ReactElement {
                     onOpen={(e) => openRow(chat, e)}
                     onClose={() => props.onClose([chat.id])}
                     onMenu={(e) => void openMenu(e, chat)}
+                    leavesIn={leaving.get(chat.id) ?? null}
                   />
                 )
               })}

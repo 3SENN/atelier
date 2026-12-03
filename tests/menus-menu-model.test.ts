@@ -199,6 +199,13 @@ describe('command states', () => {
     expect(resolved[3]?.submenu?.[0]).toMatchObject({ enabled: true, checked: true })
   })
 
+  it('puts Keep Tab Open in the Tabs menu as a checkbox its command ticks (SH-72)', () => {
+    const keep = flattenMenu(baseNativeMenus(state(), data()).tabs).find((i) => i.id === 'keep-tab')
+    expect(keep).toMatchObject({ commandId: 'keep-tab', type: 'checkbox', label: 'Keep Tab Open' })
+    expect(resolveStates([keep!], () => ({ enabled: true, checked: true }))[0]).toMatchObject({ enabled: true, checked: true })
+    expect(resolveStates([keep!], () => ({ enabled: false, checked: false }))[0]).toMatchObject({ enabled: false, checked: false })
+  })
+
   it('every command id in the model is a real command', () => {
     const all = [...NATIVE_TOP.flatMap((t) => flattenMenu(baseNativeMenus(state(), data())[t])), ...flattenMenu(mainMenuItems(state(), data()))]
     for (const item of all) if (item.commandId) expect(isCommandId(item.commandId), item.commandId).toBe(true)
