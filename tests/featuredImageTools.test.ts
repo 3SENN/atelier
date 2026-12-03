@@ -3,10 +3,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
+import { readPackFolder } from '../src/main/packs/files'
+import { validatePack } from '../src/main/packs/manifest'
 // @ts-expect-error: a plain browser module from a first-party pack, without type declarations; typed below.
 import * as logicModule from '../src/firstParty/featured/image-tools/app/logic.js'
 // @ts-expect-error: as above.
@@ -21,6 +23,9 @@ type Size = { width: number; height: number }
 type Settings = { format: string; quality: number; resize: string; percent: number; maxWidth: number | null; maxHeight: number | null; upscale: boolean; rotate: number; flipH: boolean; flipV: boolean }
 type Plan = Size & { drawWidth: number; drawHeight: number; rotate: number; flipH: boolean; flipV: boolean; capped: boolean }
 type Steps = { translate: [number, number]; scale: [number, number]; rotate: number; x: number; y: number; width: number; height: number }
+type ServiceFile = { name: string; type: string; size: number; url: string }
+type Made = Size & { type: string; size: number; capped: boolean }
+type Info = { name: string; type: string; format: string; size: number; width: number | null; height: number | null }
 
 const logic = logicModule as {
   ACCEPTED_TYPES: string[]
@@ -59,6 +64,16 @@ const logic = logicModule as {
   svgSize(text: string): Size | null
   zipSize(entries: Array<{ name: string; size: number }>): number
   poolSize(cores: number): number
+  FORMATS: string[]
+  DECODE_LIMIT: number
+  SERVICE_LIMITS: { convert: number; info: number; budgetMs: number; outputBytes: number }
+  exifOrientation(bytes: Uint8Array): number
+  serviceFiles(input: unknown, max: number): ServiceFile[]
+  serviceSettings(input: unknown): Settings
+  serviceResult(source: string, name: string, from: number, made: Made): Record<string, unknown>
+  serviceTotals(results: Array<{ from: number; to: number }>): { from: number; to: number; change: number | null }
+  serviceFailure(code: string, details?: { pixels?: number }): string
+  pictureInfo(file: { name: string; type: string; size: number }, head: Uint8Array): Info | null
 }
 const i18n = i18nModule as { NL: Record<string, string> }
 
@@ -89,6 +104,14 @@ const webpExtended = (w: number, h: number): Uint8Array => bytes('RIFF', le32(0)
 const ispe = (w: number, h: number): number[] => [...be32(20), ...[...'ispe'].map((c) => c.charCodeAt(0)), 0, 0, 0, 0, ...be32(w), ...be32(h)]
 const avif = (...sizes: Size[]): Uint8Array => bytes(be32(24), 'ftyp', 'avif', be32(0), 'mif1', 'miaf', ...sizes.map((s) => ispe(s.width, s.height)))
 const text = (s: string): Uint8Array => new TextEncoder().encode(s)
+/** A JPEG whose Exif says how to turn it (orientation 1–8), in either byte order, with its frame header after. */
+const exifJpeg = (w: number, h: number, orientation: number, order: 'II' | 'MM' = 'II'): Uint8Array => {
+  const u16 = order === 'II' ? le16 : be16
+  const u32 = order === 'II' ? le32 : be32
+  // The TIFF header, then one entry (tag 0x0112, a SHORT) whose value sits in the first two of its four bytes.
+  const tiff = [...bytes(order, u16(42), u32(8), u16(1), u16(0x0112), u16(3), u32(1), u16(orientation), [0, 0], u32(0))]
+  return bytes([0xff, 0xd8], [0xff, 0xe1], be16(2 + 6 + tiff.length), 'Exif\0\0', tiff, [0xff, 0xc0], be16(17), [8], be16(h), be16(w), [3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1])
+}
 
 describe('Image tools: which files are pictures', () => {
   it('knows each format by its first bytes', () => {
@@ -469,6 +492,160 @@ describe('Image tools: work', () => {
     expect(logic.poolSize(4)).toBe(2)
     expect(logic.poolSize(8)).toBe(3)
     expect(logic.poolSize(Number.NaN)).toBe(2)
+  })
+})
+
+describe('Image tools: which way a photo is shown', () => {
+  it('reads the Exif orientation in either byte order', () => {
+    expect(logic.exifOrientation(exifJpeg(4032, 3024, 6))).toBe(6)
+    expect(logic.exifOrientation(exifJpeg(4032, 3024, 8, 'MM'))).toBe(8)
+    expect(logic.exifOrientation(exifJpeg(10, 10, 1))).toBe(1)
+    // The frame header after the Exif is still found.
+    expect(logic.readImageSize(exifJpeg(4032, 3024, 6))).toEqual({ width: 4032, height: 3024 })
+  })
+
+  it('takes a photo without one, a damaged one, or another format as upright', () => {
+    expect(logic.exifOrientation(jpeg(10, 10))).toBe(1) // an "Exif" segment too short to hold a TIFF header
+    expect(logic.exifOrientation(exifJpeg(10, 10, 9))).toBe(1)
+    expect(logic.exifOrientation(exifJpeg(10, 10, 6).subarray(0, 20))).toBe(1)
+    expect(logic.exifOrientation(png(10, 10))).toBe(1)
+    expect(logic.exifOrientation(new Uint8Array(0))).toBe(1)
+  })
+})
+
+describe('Image tools: the service, what it is given', () => {
+  const file = (name: string): Record<string, unknown> => ({ name, type: 'image/jpeg', size: 1000, url: `atelier-pack://image-tools/__atelier/opened/${'0'.repeat(32)}/${name}` })
+
+  it('takes the files Atelier hands over, one to the limit', () => {
+    expect(logic.serviceFiles({ files: [file('a.jpg'), { url: 'u' }] }, 20)).toEqual([
+      { name: 'a.jpg', type: 'image/jpeg', size: 1000, url: expect.stringContaining('a.jpg') },
+      { name: 'image-2', type: '', size: 0, url: 'u' },
+    ])
+    expect(() => logic.serviceFiles({ files: [] }, 20)).toThrow(/at least one picture/)
+    expect(() => logic.serviceFiles({}, 20)).toThrow(/at least one picture/)
+    expect(() => logic.serviceFiles({ files: Array.from({ length: 21 }, (_, i) => file(`${i}.jpg`)) }, 20)).toThrow(/at most 20/)
+    // A placeholder Atelier didn't swap, or anything else that isn't a file.
+    expect(() => logic.serviceFiles({ files: [{ $file: 'chat:1' }] }, 20)).toThrow(/files\[0\] is not a file/)
+  })
+
+  it('keeps the format and quality by default, and changes nothing else', () => {
+    expect(logic.serviceSettings({})).toEqual({ ...logic.DEFAULT_SETTINGS, resize: 'none', maxWidth: null, maxHeight: null })
+    expect(logic.serviceSettings({ format: 'webp', quality: 0.6 })).toMatchObject({ format: 'webp', quality: 60, resize: 'none' })
+    expect(logic.serviceSettings({ quality: 0 }).quality).toBe(1)
+    expect(logic.serviceSettings({ quality: 1 }).quality).toBe(100)
+  })
+
+  it('resizes by percent or within a box, never larger and never turned', () => {
+    expect(logic.serviceSettings({ percent: 25 })).toMatchObject({ resize: 'percent', percent: 25, upscale: false, rotate: 0, flipH: false, flipV: false })
+    expect(logic.serviceSettings({ maxWidth: 1920 })).toMatchObject({ resize: 'fit', maxWidth: 1920, maxHeight: null, upscale: false })
+    const box = logic.serviceSettings({ maxWidth: 1920, maxHeight: 1080 })
+    expect(logic.planOutput({ width: 4000, height: 3000 }, box)).toMatchObject({ width: 1440, height: 1080 })
+    expect(logic.planOutput({ width: 800, height: 600 }, box)).toMatchObject({ width: 800, height: 600 })
+    expect(logic.planOutput({ width: 4000, height: 3000 }, logic.serviceSettings({ percent: 100 }))).toMatchObject({ width: 4000, height: 3000 })
+  })
+
+  it('refuses options it can’t use, saying which', () => {
+    expect(() => logic.serviceSettings({ format: 'gif' })).toThrow(/format is one of keep, png, jpeg, webp/)
+    expect(() => logic.serviceSettings({ quality: 82 })).toThrow(/quality goes from 0 to 1/)
+    expect(() => logic.serviceSettings({ percent: 200 })).toThrow(/never makes a picture larger/)
+    expect(() => logic.serviceSettings({ percent: 0 })).toThrow(/percent/)
+    expect(() => logic.serviceSettings({ maxWidth: 0 })).toThrow(/maxWidth/)
+    expect(() => logic.serviceSettings({ percent: 50, maxHeight: 500 })).toThrow(/not both/)
+  })
+})
+
+describe('Image tools: the service, what it answers', () => {
+  it('says what each picture became, and in all', () => {
+    const made = { type: 'image/webp', size: 250, width: 1920, height: 1440, capped: false }
+    expect(logic.serviceResult('IMG_1.JPG', 'IMG_1.webp', 1000, made)).toEqual({ source: 'IMG_1.JPG', name: 'IMG_1.webp', type: 'image/webp', from: 1000, to: 250, change: -75, width: 1920, height: 1440 })
+    expect(logic.serviceResult('huge.png', 'huge.png', 100, { ...made, capped: true })).toHaveProperty('capped', expect.stringContaining('40 megapixels'))
+    expect(logic.serviceTotals([{ from: 1000, to: 250 }, { from: 1000, to: 750 }])).toEqual({ from: 2000, to: 1000, change: -50 })
+    expect(logic.serviceTotals([])).toEqual({ from: 0, to: 0, change: null })
+  })
+
+  it('explains each way a picture can fail', () => {
+    for (const code of ['type', 'read', 'decode', 'too-large', 'output', 'time', 'encode', 'something new']) expect(logic.serviceFailure(code, { pixels: 300_000_000 })).toMatch(/\.$/)
+    expect(logic.serviceFailure('too-large', { pixels: 300_000_000 })).toContain('300 megapixels')
+    expect(logic.serviceFailure('output')).toContain('50 MB')
+    expect(logic.serviceFailure('time')).toContain('another call')
+  })
+
+  it('reads type and size from a picture’s first bytes, turned the way it is shown', () => {
+    const file = (name: string, type = '') => ({ name, type, size: 5000 })
+    expect(logic.pictureInfo(file('a.png'), png(640, 480))).toEqual({ name: 'a.png', type: 'image/png', format: 'PNG', size: 5000, width: 640, height: 480 })
+    expect(logic.pictureInfo(file('phone.jpg'), exifJpeg(4032, 3024, 6))).toMatchObject({ format: 'JPEG', width: 3024, height: 4032 })
+    expect(logic.pictureInfo(file('upright.jpg'), exifJpeg(4032, 3024, 3))).toMatchObject({ width: 4032, height: 3024 })
+    expect(logic.pictureInfo(file('logo.svg'), text('<svg viewBox="0 0 48 24"></svg>'))).toMatchObject({ type: 'image/svg+xml', width: 48, height: 24 })
+    // Nothing in the header: the service decodes it instead.
+    expect(logic.pictureInfo(file('logo.svg'), text('<svg></svg>'))).toMatchObject({ width: null, height: null })
+    expect(logic.pictureInfo(file('notes.txt', 'text/plain'), text('hello'))).toBeNull()
+  })
+})
+
+describe('Image tools: the service in the manifest', () => {
+  type Method = { description: string; input: { properties: Record<string, Record<string, unknown> & { items?: Record<string, unknown> }>; required: string[]; additionalProperties: boolean } }
+  const manifest = JSON.parse(readFileSync(join(APP, 'atelier-pack.json'), 'utf8')) as {
+    manifestVersion: number
+    uses?: string[]
+    contributes: { apps: Array<{ root: string }> }
+    provides: Array<{ service: string; description: string; agent: boolean; module: string; methods: Record<string, Method> }>
+  }
+  const svc = manifest.provides[0]!
+  const method = (name: string): Method => svc.methods[name]!
+
+  it('is a service the companion can use, answered by a module outside the app’s folder', () => {
+    expect(manifest.manifestVersion).toBe(2)
+    expect(manifest.provides).toHaveLength(1)
+    expect(svc).toMatchObject({ service: 'image-tools', agent: true, module: 'svc/image-tools.js' })
+    expect(existsSync(join(APP, svc.module))).toBe(true)
+    expect(svc.module.startsWith(`${manifest.contributes.apps[0]?.root}/`)).toBe(false)
+    expect(Object.keys(svc.methods).sort()).toEqual(['convert', 'info'])
+    expect(manifest.uses).toBeUndefined()
+  })
+
+  it('marks the pictures as files, and holds them to the service’s limits', () => {
+    for (const [name, max] of [['convert', logic.SERVICE_LIMITS.convert], ['info', logic.SERVICE_LIMITS.info]] as const) {
+      const files = method(name).input.properties.files!
+      expect(files.items).toMatchObject({ type: 'object', 'x-atelier-file': true })
+      expect(files).toMatchObject({ type: 'array', minItems: 1, maxItems: max })
+      expect(method(name).input.required).toEqual(['files'])
+      expect(method(name).input.additionalProperties).toBe(false)
+    }
+    expect(method('convert').input.properties.format?.enum).toEqual(logic.FORMATS)
+    expect(method('convert').input.properties.percent).toMatchObject({ maximum: 100 })
+  })
+
+  it('tells a companion what each method does, gives back, and its limits', () => {
+    for (const [name, max] of [['convert', logic.SERVICE_LIMITS.convert], ['info', logic.SERVICE_LIMITS.info]] as const) {
+      const description = method(name).description
+      expect(description).toContain(`Up to ${max} pictures per call`)
+      expect(description).toContain(`${logic.SERVICE_LIMITS.budgetMs / 1000} seconds`)
+      expect(description).toMatch(/Answers \{/)
+      expect(description.length).toBeLessThanOrEqual(500)
+    }
+    expect(method('convert').description).toContain(`${logic.SERVICE_LIMITS.outputBytes / 1024 / 1024} MB`)
+    expect(method('convert').description).toContain(`${logic.MAX_PIXELS / 1_000_000} megapixels`)
+    expect(method('convert').description).toContain('Never makes them larger')
+  })
+
+  it('passes Atelier’s manifest check', () => {
+    const check = validatePack(readPackFolder(APP))
+    expect(check.ok ? [] : check.problems).toEqual([])
+  })
+
+  it('answers each method with a function, importing the app’s modules by path', async () => {
+    const source = readFileSync(join(APP, svc.module), 'utf8')
+    const exported = [...source.matchAll(/^export async function (\w+)\(/gm)].map((m) => m[1])
+    expect(exported.sort()).toEqual(Object.keys(svc.methods).sort())
+    const imports = [...source.matchAll(/^import \{([^}]+)\} from '([^']+)'/gm)]
+    expect(imports.length).toBeGreaterThan(0)
+    for (const [, names, from] of imports) {
+      // The tool host has no import map: only paths in the pack's origin resolve.
+      const base = /^\/app\/([\w-]+)\.js$/.exec(from ?? '')?.[1]
+      expect({ from, byPath: Boolean(base) }).toEqual({ from, byPath: true })
+      const mod = (await import(`../src/firstParty/featured/image-tools/app/${base}.js`)) as Record<string, unknown>
+      for (const name of (names ?? '').split(',').map((n) => n.trim()).filter(Boolean)) expect({ from, name, found: name in mod }).toEqual({ from, name, found: true })
+    }
   })
 })
 

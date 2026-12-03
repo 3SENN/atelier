@@ -5,7 +5,8 @@
 
 // Data tools' logic: reading CSV, TSV, JSON and JSON Lines, working out what
 // each column holds, sorting, filtering and writing the data back out. There
-// is no DOM here, so the page, its worker and the tests all use the same code.
+// is no DOM here, so the page, its worker, the companion's service
+// (svc/data-tools.js) and the tests all use the same code.
 //
 // Cells are kept as the text the file had. Types (number, date, true/false,
 // text) are worked out per column and used for sorting, the column stats and
@@ -578,10 +579,11 @@ export function columnNames(names, width, unnamed = 'Column {n}') {
 /**
  * Columns with their type and stats for rows of cells. Rows may be ragged:
  * the widest row sets the number of columns, and a missing cell is blank.
- * Returns { columns: [{ name, type, numberFormat, stats }], rows, ragged }.
+ * Returns { columns: [{ name, type, numberFormat, stats }], rows, ragged };
+ * with stats: false (only converting) each column's stats are null.
  */
 export function buildTable(names, rows, options = {}) {
-  const { unnamed = 'Column {n}', onProgress = null } = options
+  const { unnamed = 'Column {n}', onProgress = null, stats = true } = options
   let width = names.length
   for (let r = 0; r < rows.length; r++) if (rows[r].length > width) width = rows[r].length
   let ragged = 0
@@ -592,7 +594,7 @@ export function buildTable(names, rows, options = {}) {
   for (let c = 0; c < width; c++) {
     for (let r = 0; r < rows.length; r++) values[r] = rows[r][c] ?? ''
     const { type, numberFormat } = inferColumnType(values)
-    columns.push({ name: labels[c], type, numberFormat, stats: columnStats(values, type, { numberFormat: numberFormat ?? 'dot' }) })
+    columns.push({ name: labels[c], type, numberFormat, stats: stats ? columnStats(values, type, { numberFormat: numberFormat ?? 'dot' }) : null })
     if (onProgress) onProgress((c + 1) / width)
   }
   return { columns, rows, ragged }
@@ -888,12 +890,16 @@ export function findTables(value, maxDepth = 3) {
  * and delimiter (to override what was detected), header ('auto', true or
  * false), path (a list inside a JSON document to show as the table), unnamed
  * (the name for a column without one, with {n}) and onProgress(fraction).
+ * For the service: maxRows keeps only the first rows (the costly part, the
+ * columns' types and stats, then takes a known time), and stats: false
+ * leaves the stats out.
  *
  * Returns one of:
  * - { kind: 'empty', format }
  * - { kind: 'error', format, error: { reason, line, column, offset, detail, excerpt } }
- * - { kind: 'table', format, delimiter, header, columns, rows, ragged, value?, path, shape }
- *   (value is the JSON document for JSON and JSON Lines)
+ * - { kind: 'table', format, delimiter, header, columns, rows, totalRows, ragged, value?, path, shape }
+ *   (value is the JSON document for JSON and JSON Lines; totalRows counts
+ *   the rows before maxRows, so it is rows.length unless some were left out)
  * - { kind: 'tree', format, value, tables }
  */
 export function analyse(text, options = {}) {
@@ -901,13 +907,16 @@ export function analyse(text, options = {}) {
   const report = typeof options.onProgress === 'function' ? options.onProgress : () => undefined
   const format = options.format ?? detectFormat(body, options)
   if (isBlank(body)) return { kind: 'empty', format }
+  const maxRows = Number.isFinite(options.maxRows) && options.maxRows > 0 ? Math.floor(options.maxRows) : Infinity
+  const build = (names, rows) => buildTable(names, rows.length > maxRows ? rows.slice(0, maxRows) : rows, { unnamed: options.unnamed, stats: options.stats !== false, onProgress: (p) => report(0.6 + 0.4 * p) })
   const withExcerpt = (error, source) => ({ ...error, excerpt: excerptAt(source, error.offset) })
   const fromJson = (value, path) => {
     const at = path && path.length > 0 ? valueAtPath(value, path) : value
-    const table = jsonToTable(at)
+    // Past maxRows only the first records are flattened (one more, for a header row).
+    const table = jsonToTable(Array.isArray(at) && at.length > maxRows + 1 ? at.slice(0, maxRows + 1) : at)
     if (!table) return { kind: 'tree', format, value, tables: findTables(value) }
-    const built = buildTable(table.names, table.rows, { unnamed: options.unnamed, onProgress: (p) => report(0.6 + 0.4 * p) })
-    return { kind: 'table', format, delimiter: null, header: table.header, path: path ?? null, shape: table.shape, value, ...built }
+    const totalRows = at.length - (table.shape === 'arrays' && table.header ? 1 : 0)
+    return { kind: 'table', format, delimiter: null, header: table.header, path: path ?? null, shape: table.shape, value, totalRows, ...build(table.names, table.rows) }
   }
   if (format === 'json') {
     const parsed = parseJson(body)
@@ -927,8 +936,7 @@ export function analyse(text, options = {}) {
   const header = options.header === true || options.header === false ? options.header : looksLikeHeader(parsed.rows)
   const names = header ? parsed.rows[0] : []
   const rows = header ? parsed.rows.slice(1) : parsed.rows
-  const built = buildTable(names, rows, { unnamed: options.unnamed, onProgress: (p) => report(0.6 + 0.4 * p) })
-  return { kind: 'table', format, delimiter, header, path: null, shape: 'csv', ...built }
+  return { kind: 'table', format, delimiter, header, path: null, shape: 'csv', totalRows: rows.length, ...build(names, rows) }
 }
 
 // ---- sorting ----
@@ -1342,4 +1350,274 @@ export function createEngine() {
       source = null
     },
   }
+}
+
+// ---- files read once ----
+
+/**
+ * A file read that happens once: the first call reads, every later call gets
+ * the same bytes. A file Atelier opens the app with comes at an address that
+ * stops working after a while (or when the pack's scope resets), so a file
+ * opened again from the list of open files must not fetch it again. A read
+ * that fails isn't kept, so trying again reads afresh. The bytes are shared:
+ * whoever gets them copies them rather than moving them (work.js does).
+ */
+export function rememberRead(read) {
+  let kept = null
+  return () => {
+    kept ??= Promise.resolve()
+      .then(read)
+      .catch((err) => {
+        kept = null
+        throw err
+      })
+    return kept
+  }
+}
+
+// ---- the companion's service (svc/data-tools.js) ----
+
+/**
+ * What the data-tools service takes and gives back. A file is read whole, up
+ * to MAX_BYTES. describe and query look at its first `rows` rows: working out
+ * each column's type and stats is the costly part, and a million rows takes a
+ * few seconds even on a slow computer, well inside Atelier's 30. Their answers
+ * stay under `answerChars` of JSON (Atelier takes up to 1 MB): at most
+ * `columns` columns, cells cut at `cellChars` characters, and fewer rows than
+ * asked when they would be more.
+ */
+export const SERVICE_LIMITS = Object.freeze({ bytes: MAX_BYTES, rows: 1_000_000, sample: 5, maxSample: 20, limit: 50, maxLimit: 200, columns: 200, cellChars: 500, answerChars: 800_000 })
+
+/** The formats convert writes, with each one's media type. */
+export const SERVICE_TARGETS = Object.freeze({ csv: 'text/csv', tsv: 'text/tab-separated-values', json: 'application/json', jsonl: 'application/x-ndjson' })
+
+const FORMAT_NAMES = { csv: 'CSV', tsv: 'TSV', json: 'JSON', jsonl: 'JSON Lines' }
+
+/** Why a file doesn't read, for a companion (main.js says the same to people, in their language). */
+const SERVICE_REASONS = {
+  quote: 'a quoted value starts there but never closes',
+  end: 'the data stops before it is complete',
+  char: 'something unexpected is there',
+  key: 'a name has no double quotes',
+  'single-quote': 'it has single quotes where JSON needs double ones',
+  colon: 'a colon is missing after a name',
+  comma: 'a comma is missing between two values',
+  'trailing-comma': 'there is a comma just before a closing bracket',
+  string: 'a text has no closing quote',
+  escape: 'a backslash code JSON doesn’t know',
+  control: 'a text holds a raw line break or tab',
+  number: 'a number isn’t written the way JSON needs',
+  after: 'there is more after the end of the data',
+  invalid: 'it isn’t valid',
+}
+
+const given = (value) => value !== undefined && value !== null
+const megabytes = (bytes) => `${Math.round((bytes / 1024 / 1024) * 10) / 10} MB`
+
+/** A whole number within min…max, or `fallback` when none is given. */
+function wholeIn(value, min, max, fallback) {
+  if (!given(value)) return fallback
+  const n = Math.floor(Number(value))
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback
+}
+
+/** Why a file of this many bytes is too large for the service, or null. */
+export function serviceSizeProblem(name, bytes) {
+  return bytes > MAX_BYTES ? `${name || 'The file'} is ${megabytes(bytes)}; Data tools reads files up to ${megabytes(MAX_BYTES)}.` : null
+}
+
+/**
+ * The file a service call was given (input.file), as Atelier hands it over:
+ * { name, type, size, url }, url a read-only address in this pack's origin.
+ * Throws, in words a companion can act on, for no file or one too large.
+ */
+export function serviceFile(input) {
+  const file = input && typeof input === 'object' ? input.file : null
+  if (!file || typeof file !== 'object' || typeof file.url !== 'string') throw new Error('Send the data file in file, as { "$file": "<ref>" }.')
+  const out = { name: String(file.name ?? ''), type: String(file.type ?? ''), size: Number(file.size) || 0, url: file.url }
+  const problem = serviceSizeProblem(out.name, out.size)
+  if (problem) throw new Error(problem)
+  return out
+}
+
+/** A list inside a JSON document, as "data.items" or ["data", "items"], the way analyse takes it; null for none. */
+export function servicePath(path) {
+  const parts = typeof path === 'string' ? path.split('.') : Array.isArray(path) ? path.map(String) : []
+  const clean = parts.map((p) => p.trim()).filter(Boolean)
+  return clean.length > 0 ? clean : null
+}
+
+/**
+ * Reads a file's bytes for the service (see analyse; options: path, maxRows,
+ * stats): { result, engine, label }, result a table or a tree, engine holding
+ * a JSON table's document. An empty file, or one that doesn't read, is an
+ * error that says what is wrong and where.
+ */
+export function serviceRead(bytes, file, options = {}) {
+  const label = file.name || 'The file'
+  const engine = createEngine()
+  const result = engine.analyseBytes(bytes, { name: file.name, type: file.type, path: options.path ?? null, maxRows: options.maxRows, stats: options.stats })
+  if (result.kind === 'empty') throw new Error(`${label} is empty: there is no data in it.`)
+  if (result.kind === 'error') {
+    const e = result.error
+    const line = e.excerpt ? e.excerpt.text.trim().slice(0, 100) : ''
+    throw new Error(`${label} doesn’t read as ${FORMAT_NAMES[result.format] ?? result.format}: ${SERVICE_REASONS[e.reason] ?? SERVICE_REASONS.invalid}, at line ${e.line}, column ${e.column}.${line ? ` That line reads: ${line}` : ''}`)
+  }
+  return { result, engine, label }
+}
+
+/** The error for JSON that isn't a list of records: it names the lists inside it, to pass as path. */
+function treeProblem(result, label, path) {
+  const where = path ? `There is no list of records at ${path.join('.')} in ${label}.` : `${label} is JSON, but not a list of records.`
+  const lists = result.tables.map((t) => `${t.path.join('.')} (${t.count} ${t.count === 1 ? 'record' : 'records'})`)
+  return new Error(lists.length > 0 ? `${where} Lists of records in it: ${lists.join(', ')}. Pass one as path.` : `${where} Nothing in it reads as a table.`)
+}
+
+/**
+ * convert's work, short of the file it ends in: the text to write and what it
+ * is. A table is written from its rows (CSV and TSV with the CSV injection
+ * guard on, JSON with numbers and true/false as values); a table read from
+ * JSON is written as JSON from its own records, keeping their nesting; JSON
+ * that isn't a table can be written again as JSON. Options: to, pretty
+ * (JSON, default true), path. Returns { text, name, type, from, to, layout,
+ * rows, columns }.
+ */
+export function serviceConvert(bytes, file, options = {}) {
+  const to = options.to
+  if (!Object.hasOwn(SERVICE_TARGETS, to)) throw new Error('to is one of csv, tsv, json or jsonl.')
+  const layout = to === 'jsonl' ? 'lines' : options.pretty === false ? 'compact' : 'pretty'
+  const path = servicePath(options.path)
+  const { result, engine, label } = serviceRead(bytes, file, { path, stats: false })
+  const done = (text, rows, columns) => ({ text, name: suggestName(file.name, to, { layout }), type: SERVICE_TARGETS[to], from: result.format, to, layout, rows, columns })
+  if (result.kind === 'tree') {
+    const value = result.value
+    const items = Array.isArray(value) ? value.length : null
+    if (to === 'json') return done(layout === 'pretty' ? `${JSON.stringify(value, null, 2)}\n` : JSON.stringify(value), items, null)
+    if (to === 'jsonl' && Array.isArray(value)) return done(value.map((v) => `${JSON.stringify(v) ?? 'null'}\n`).join(''), items, null)
+    throw treeProblem(result, label, path)
+  }
+  const rows = result.rows.length
+  const columns = result.columns.length
+  if ((to === 'json' || to === 'jsonl') && result.jsonSource) return done(engine.exportJson({ layout }), rows, columns)
+  const header = to === 'json' || to === 'jsonl' || result.header !== false
+  return done([...tableChunks(result, { target: to, guard: true, typed: true, layout, header })].join(''), rows, columns)
+}
+
+/** Why a converted file of `bytes` bytes can't be handed back, or null: one file is at most 50 MB. */
+export function serviceOutputProblem(bytes, made) {
+  if (bytes <= MAX_BYTES) return null
+  const smaller = made.to === 'json' && made.layout === 'pretty' ? ' Compact JSON (pretty: false) or JSON Lines is smaller.' : made.to === 'csv' || made.to === 'tsv' ? '' : ' CSV is usually smallest.'
+  return `As ${FORMAT_NAMES[made.to]} it comes to ${megabytes(bytes)}, more than the ${megabytes(MAX_BYTES)} one file can be.${smaller}`
+}
+
+const cut = (value) => (typeof value === 'string' && value.length > SERVICE_LIMITS.cellChars ? `${value.slice(0, SERVICE_LIMITS.cellChars)}…` : value)
+const tidy = (x) => (Number.isFinite(x) ? Number(x.toPrecision(12)) : x)
+
+/** Rows (by index) as objects for an answer: typed as convert writes JSON, long cells cut. */
+function rowsOut(columns, rows, indices) {
+  return indices.map((r) => rowObject(columns, rows[r].map(cut), true))
+}
+
+/** The characters an answer has left for its list of rows: the limit, less what it holds already and room for a note. */
+const roomLeft = (answer) => SERVICE_LIMITS.answerChars - JSON.stringify(answer).length - 200
+
+/** As many of `items`, in order, as fit in `room` characters of JSON (each with its comma). */
+export function fitItems(items, room) {
+  let used = 0
+  let n = 0
+  for (; n < items.length; n++) {
+    used += JSON.stringify(items[n]).length + 1
+    if (used > room) break
+  }
+  return n === items.length ? items : items.slice(0, n)
+}
+
+/** One column as describe gives it: its type, how many cells are filled, empty and unique, and the type's own numbers. */
+export function describeColumn(column) {
+  const s = column.stats
+  const out = { name: cut(column.name), type: column.type, filled: s.count, empty: s.empty, unique: s.unique }
+  if (s.uniqueCapped) out.uniqueCapped = true
+  if (column.type === 'number') {
+    if (column.numberFormat === 'comma') out.decimalComma = true
+    if (s.min !== undefined) Object.assign(out, { min: s.min, max: s.max, mean: tidy(s.mean), sum: tidy(s.sum) })
+  } else if (column.type === 'date' && s.min !== undefined) Object.assign(out, { min: s.min, max: s.max })
+  else if (column.type === 'boolean') Object.assign(out, { trues: s.trues, falses: s.falses })
+  return out
+}
+
+/**
+ * describe: what a file holds, without all of it. Options: sample (rows to
+ * show, default 5, at most 20), path. Returns { name, format, delimiter?,
+ * header?, path?, encoding?, rows, rowsDescribed?, columns, columnsTotal?,
+ * ragged?, sample }; rowsDescribed is there when only the first rows were
+ * looked at.
+ */
+export function serviceDescribe(bytes, file, options = {}) {
+  const sample = wholeIn(options.sample, 0, SERVICE_LIMITS.maxSample, SERVICE_LIMITS.sample)
+  const path = servicePath(options.path)
+  const { result, label } = serviceRead(bytes, file, { path, maxRows: SERVICE_LIMITS.rows })
+  if (result.kind === 'tree') throw treeProblem(result, label, path)
+  const columns = result.columns.slice(0, SERVICE_LIMITS.columns)
+  const answer = { name: file.name, format: result.format }
+  if (result.format === 'csv') answer.delimiter = result.delimiter
+  if (result.format === 'csv' || result.format === 'tsv') answer.header = result.header
+  if (result.path) answer.path = result.path.join('.')
+  if (result.encoding && result.encoding !== 'utf-8') answer.encoding = result.encoding
+  answer.rows = result.totalRows
+  if (result.totalRows > result.rows.length) answer.rowsDescribed = result.rows.length
+  answer.columns = columns.map(describeColumn)
+  if (result.columns.length > columns.length) answer.columnsTotal = result.columns.length
+  if (result.ragged) answer.ragged = result.ragged
+  const first = Array.from({ length: Math.min(sample, result.rows.length) }, (_, i) => i)
+  answer.sample = []
+  answer.sample = fitItems(rowsOut(columns, result.rows, first), roomLeft(answer))
+  return answer
+}
+
+/** A column's position by its name (exactly, else ignoring case); an error naming the columns there are when it has none. */
+function columnIndex(columns, name, what) {
+  const wanted = String(name ?? '')
+  let i = columns.findIndex((c) => c.name === wanted)
+  if (i < 0) i = columns.findIndex((c) => c.name.toLowerCase() === wanted.toLowerCase())
+  if (i >= 0) return i
+  const listed = columns.slice(0, 50).map((c) => c.name)
+  throw new Error(`${what}: there is no column "${wanted}". The columns are: ${listed.join(', ')}${columns.length > 50 ? `, and ${columns.length - 50} more` : ''}.`)
+}
+
+/**
+ * query: rows that hold a text (in one column, or any), sorted by a column,
+ * at most `limit` (default 50, at most 200). Options: filter { column?,
+ * contains }, sort { column, desc? }, limit, path. Returns { name, rows,
+ * matched, total, searched?, columnsShown?, cut? }: rows as objects, matched
+ * how many rows match, total how many the file has, searched how many were
+ * looked at when not all.
+ */
+export function serviceQuery(bytes, file, options = {}) {
+  const limit = wholeIn(options.limit, 1, SERVICE_LIMITS.maxLimit, SERVICE_LIMITS.limit)
+  const path = servicePath(options.path)
+  const filter = options.filter && typeof options.filter === 'object' ? options.filter : null
+  const sort = options.sort && typeof options.sort === 'object' ? options.sort : null
+  if (filter && typeof filter.contains !== 'string') throw new Error('filter.contains is the text to look for.')
+  if (sort && !given(sort.column)) throw new Error('sort.column is the name of the column to sort by.')
+  const { result, label } = serviceRead(bytes, file, { path, maxRows: SERVICE_LIMITS.rows, stats: false })
+  if (result.kind === 'tree') throw treeProblem(result, label, path)
+  const { columns, rows } = result
+  const within = filter && given(filter.column) ? columnIndex(columns, filter.column, 'filter.column') : -1
+  const mask = filter && filter.contains.trim() !== '' ? filterMask(rows, filter.contains, { column: within }).mask : null
+  let order = null
+  if (sort) {
+    const c = columnIndex(columns, sort.column, 'sort.column')
+    const values = new Array(rows.length)
+    for (let r = 0; r < rows.length; r++) values[r] = rows[r][c] ?? ''
+    order = directedOrder(sortColumn(values, columns[c].type, { numberFormat: columns[c].numberFormat }), sort.desc === true ? 'desc' : 'asc')
+  }
+  const view = applyMask(order, mask, rows.length)
+  const shown = columns.slice(0, SERVICE_LIMITS.columns)
+  const answer = { name: file.name, rows: [], matched: view.length, total: result.totalRows }
+  if (result.totalRows > rows.length) answer.searched = rows.length
+  if (columns.length > shown.length) answer.columnsShown = shown.length
+  const wanted = Math.min(limit, view.length)
+  answer.rows = fitItems(rowsOut(shown, rows, Array.from(view.subarray(0, wanted))), roomLeft(answer))
+  if (answer.rows.length < wanted) answer.cut = `Only ${answer.rows.length} of the ${wanted} rows asked for fit in one answer; ask for fewer.`
+  return answer
 }

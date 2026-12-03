@@ -7,7 +7,8 @@
 // OffscreenCanvas, encode it in the chosen format, and draw a small thumbnail
 // of the result. It runs in a worker (worker.js), so the page stays smooth
 // while a large picture is worked on; when workers can't start, the page runs
-// it itself (processor.js). It touches no page and keeps nothing: each decoded
+// it itself (processor.js), and the companion's service runs it in Atelier's
+// tool host (svc/image-tools.js). It touches no page and keeps nothing: each decoded
 // picture is closed and each canvas emptied as soon as it has been used.
 import { DECODE_LIMIT, HEADER_BYTES, MAX_PIXELS, PREVIEW_BOX, backgroundFor, decodeWidthFor, drawSteps, encodeOptions, orientedSize, outputType, planOutput, previewSize, readImageSize } from './logic.js'
 
@@ -57,7 +58,8 @@ async function thumbnail(canvas, plan) {
 /**
  * Makes one picture with the settings given. The job is
  * { blob, sourceType, settings } for a file, or { bitmap, sourceSize,
- * sourceType, settings } for an SVG the page drew at the planned size.
+ * sourceType, settings } for an SVG the page drew at the planned size; with
+ * preview: false (the service, which shows nothing) no thumbnail is drawn.
  * Resolves to { source, width, height, capped, type, blob, size, preview }.
  */
 export async function processJob(job) {
@@ -88,7 +90,7 @@ export async function processJob(job) {
     } catch {
       throw failure('encode')
     }
-    const preview = await thumbnail(canvas, plan)
+    const preview = job.preview === false ? null : await thumbnail(canvas, plan)
     // A browser that can't write a type falls back to PNG: report what it actually wrote.
     return { source, width: plan.width, height: plan.height, capped: plan.capped, type: blob.type || type, blob, size: blob.size, preview }
   } finally {

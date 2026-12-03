@@ -6,8 +6,8 @@
 // Image tools' rules, with no page, canvas or worker in them, so the tests can
 // run every one: which file is a picture, what size it comes out, which
 // format it is saved as, what it is called, and how sizes read. The page
-// (main.js), the job queue (processor.js) and the encoder (encode.js, in a
-// worker) all use these.
+// (main.js), the job queue (processor.js), the encoder (encode.js, in a
+// worker) and the companion's service (svc/image-tools.js) all use these.
 
 // ---- limits ----
 
@@ -546,4 +546,149 @@ export function zipSize(entries) {
 /** How many pictures to work on at once: two, or three on a computer with eight cores or more. */
 export function poolSize(cores) {
   return Number(cores) >= 8 ? 3 : 2
+}
+
+// ---- which way a photo is shown ----
+
+/** The Exif orientation in a TIFF block (II or MM byte order) from `start` to `end`: 1–8, or 1 when it isn't there. */
+function tiffOrientation(b, start, end) {
+  if (start + 8 > end) return 1
+  const order = ascii(b, start, 2)
+  if (order !== 'II' && order !== 'MM') return 1
+  const u16 = (at) => (order === 'II' ? u16le(b, at) : u16be(b, at))
+  const ifd = start + (order === 'II' ? u32le(b, start + 4) : u32be(b, start + 4))
+  if (ifd + 2 > end) return 1
+  const count = u16(ifd)
+  for (let i = 0; i < count; i++) {
+    const entry = ifd + 2 + i * 12
+    if (entry + 12 > end) return 1
+    if (u16(entry) !== 0x0112) continue
+    const value = u16(entry + 8)
+    return value >= 1 && value <= 8 ? value : 1
+  }
+  return 1
+}
+
+/**
+ * A JPEG's Exif orientation from the first bytes of its file: 1 (upright) to
+ * 8, and 1 when it has none. Phones often store a photo on its side with a
+ * note to turn it; 5 to 8 mean it is shown with width and height swapped.
+ */
+export function exifOrientation(b) {
+  if (sniffType(b) !== 'image/jpeg') return 1
+  let at = 2
+  while (at + 4 <= b.length && b[at] === 0xff) {
+    const marker = b[at + 1]
+    if (marker === 0xff) {
+      at++ // fill byte
+      continue
+    }
+    if (marker === 0xda || marker === 0xd9) return 1 // the picture itself starts: no Exif before it
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+      at += 2
+      continue
+    }
+    const length = u16be(b, at + 2)
+    if (marker === 0xe1 && length >= 16 && ascii(b, at + 4, 6) === 'Exif\0\0') return tiffOrientation(b, at + 10, Math.min(b.length, at + 2 + length))
+    at += 2 + length
+  }
+  return 1
+}
+
+// ---- the companion's service (svc/image-tools.js) ----
+
+/**
+ * What one call to the image-tools service takes: up to 20 pictures to
+ * convert (a big photo takes a second or two to decode and encode) or 50 to
+ * read, and about 20 seconds of work, so a call ends well inside Atelier's
+ * 30 seconds; a picture not started by then comes back as not done, to send
+ * again. A file it hands back is at most 50 MB (atelier.files.output).
+ */
+export const SERVICE_LIMITS = Object.freeze({ convert: 20, info: 50, budgetMs: 20_000, outputBytes: 50 * 1024 * 1024 })
+
+/**
+ * The files a service call was given (input.files), each as Atelier hands
+ * it over: { name, type, size, url }, url a read-only address in this pack's
+ * origin. Throws, in words a companion can act on, when there are none, too
+ * many, or something that isn't a file.
+ */
+export function serviceFiles(input, max) {
+  const files = input && typeof input === 'object' && Array.isArray(input.files) ? input.files : []
+  if (files.length === 0) throw new Error('Send at least one picture in files, each as { "$file": "<ref>" }.')
+  if (files.length > max) throw new Error(`Send at most ${max} pictures in one call, and the rest in another.`)
+  return files.map((file, i) => {
+    if (!file || typeof file !== 'object' || typeof file.url !== 'string') throw new Error(`files[${i}] is not a file. Pass each picture as { "$file": "<ref>" }.`)
+    return { name: String(file.name || `image-${i + 1}`), type: String(file.type ?? ''), size: Number(file.size) || 0, url: file.url }
+  })
+}
+
+const given = (value) => value !== undefined && value !== null
+
+/**
+ * A convert call's options as the app's settings (see normaliseSettings):
+ * format ('keep' by default), quality from 0 to 1 (the app's 1–100), and a
+ * resize by percent (1–100) or within maxWidth × maxHeight. Never larger,
+ * never turned or flipped. Throws for options that can't be used.
+ */
+export function serviceSettings(input) {
+  const r = input && typeof input === 'object' ? input : {}
+  if (given(r.format) && !FORMATS.includes(r.format)) throw new Error(`format is one of ${FORMATS.join(', ')}.`)
+  const quality = given(r.quality) ? Number(r.quality) : null
+  if (quality !== null && !(quality >= 0 && quality <= 1)) throw new Error('quality goes from 0 to 1.')
+  const percent = given(r.percent) ? Number(r.percent) : null
+  if (percent !== null && !(percent > 0 && percent <= 100)) throw new Error('percent goes from 1 to 100: Image tools never makes a picture larger.')
+  for (const key of ['maxWidth', 'maxHeight']) {
+    if (given(r[key]) && !(Number(r[key]) >= 1)) throw new Error(`${key} is a number of pixels, 1 or more.`)
+  }
+  const box = given(r.maxWidth) || given(r.maxHeight)
+  if (box && percent !== null) throw new Error('Give percent, or maxWidth and maxHeight, not both.')
+  return normaliseSettings({
+    format: r.format ?? 'keep',
+    quality: quality === null ? DEFAULT_SETTINGS.quality : Math.round(quality * 100),
+    resize: box ? 'fit' : percent !== null ? 'percent' : 'none',
+    percent: percent ?? DEFAULT_SETTINGS.percent,
+    maxWidth: given(r.maxWidth) ? r.maxWidth : null,
+    maxHeight: given(r.maxHeight) ? r.maxHeight : null,
+    upscale: false,
+  })
+}
+
+/** One converted picture in the answer: its name before and after, its type, its bytes before and after (from, to), the change in percent and its size. */
+export function serviceResult(source, name, from, made) {
+  const out = { source, name, type: made.type, from, to: made.size, change: percentChange(from, made.size), width: made.width, height: made.height }
+  if (made.capped) out.capped = `Made smaller to stay within ${MAX_PIXELS / 1_000_000} megapixels.`
+  return out
+}
+
+/** All the converted pictures' bytes before and after, and the change in percent. */
+export function serviceTotals(results) {
+  const from = results.reduce((sum, r) => sum + r.from, 0)
+  const to = results.reduce((sum, r) => sum + r.to, 0)
+  return { from, to, change: percentChange(from, to) }
+}
+
+/** Why a picture wasn't done, for a companion to pass on: by the code encode.js (or the service) gives. */
+export function serviceFailure(code, details = {}) {
+  if (code === 'type') return 'Not a picture Image tools reads (PNG, JPEG, WebP, GIF, AVIF, BMP or SVG).'
+  if (code === 'read') return 'Couldn’t read the file. Send it again.'
+  if (code === 'decode') return 'Couldn’t open it: it may be damaged, or in a format this browser can’t read.'
+  if (code === 'too-large') return `Too large to open (${formatMegapixels(details.pixels ?? 0)} megapixels; the most is ${DECODE_LIMIT / 1_000_000}).`
+  if (code === 'output') return `It came out larger than ${SERVICE_LIMITS.outputBytes / 1024 / 1024} MB, the most one file can be. Ask for a smaller size, or JPEG or WebP.`
+  if (code === 'time') return 'Not done: the call ran out of time first. Send this picture again in another call.'
+  return 'Couldn’t make it in that format. Try another format or a smaller size.'
+}
+
+/**
+ * What a picture's first bytes say about it, without decoding it: { name,
+ * type, format, size (bytes), width, height }, the size as the picture is
+ * shown (a phone photo stored on its side counts as turned). width and height
+ * are null when the header doesn't say (an SVG without a size, a damaged
+ * file); null as a whole when it isn't a picture Image tools reads.
+ */
+export function pictureInfo(file, head) {
+  const type = detectType({ name: file.name, type: file.type, head })
+  if (!type) return null
+  let found = type === 'image/svg+xml' ? svgSize(new TextDecoder('utf-8', { fatal: false }).decode(head)) : readImageSize(head)
+  if (found && exifOrientation(head) >= 5) found = { width: found.height, height: found.width }
+  return { name: file.name, type, format: formatLabel(type), size: file.size, width: found?.width ?? null, height: found?.height ?? null }
 }

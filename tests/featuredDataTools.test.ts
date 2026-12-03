@@ -3,9 +3,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { readPackFolder } from '../src/main/packs/files'
+import { validatePack } from '../src/main/packs/manifest'
 // @ts-expect-error: a plain browser module from a first-party pack, without type declarations; typed below.
 import * as logicModule from '../src/firstParty/featured/data-tools/app/logic.js'
 // @ts-expect-error: as above.
@@ -29,6 +31,7 @@ type Result = {
   header?: boolean
   columns: Column[]
   rows: string[][]
+  totalRows?: number
   ragged?: number
   value?: unknown
   path?: string[] | null
@@ -42,6 +45,23 @@ type Sorted = { order: Uint32Array; rank: Uint32Array; filled: number }
 type Win = { height: number; first: number; last: number; offset: number }
 type WindowInput = { scrollTop?: number; viewport: number; rowHeight: number; count: number; buffer?: number; maxHeight?: number }
 type TableLike = { columns: Array<Pick<Column, 'name' | 'type' | 'numberFormat'>>; rows: string[][]; header?: boolean }
+type ServiceFile = { name: string; type: string; size: number; url: string }
+type Converted = { text: string; name: string; type: string; from: string; to: string; layout: string; rows: number | null; columns: number | null }
+type Described = {
+  name: string
+  format: string
+  delimiter?: string
+  header?: boolean
+  path?: string
+  encoding?: string
+  rows: number
+  rowsDescribed?: number
+  columns: Array<Record<string, unknown>>
+  columnsTotal?: number
+  ragged?: number
+  sample: Array<Record<string, unknown>>
+}
+type Queried = { name: string; rows: Array<Record<string, unknown>>; matched: number; total: number; searched?: number; columnsShown?: number; cut?: string }
 type Engine = {
   analyseBytes(bytes: Uint8Array, options?: Record<string, unknown>): Result
   document(): unknown
@@ -101,6 +121,18 @@ const logic = logicModule as {
   jsonPreview(value: unknown, options?: { layout?: string; limit?: number }): { text: string; complete: boolean }
   suggestName(source: string, target: string, options?: { layout?: string }): string
   createEngine(): Engine
+  rememberRead(read: () => Promise<ArrayBuffer>): () => Promise<ArrayBuffer>
+  SERVICE_LIMITS: { bytes: number; rows: number; sample: number; maxSample: number; limit: number; maxLimit: number; columns: number; cellChars: number; answerChars: number }
+  SERVICE_TARGETS: Record<string, string>
+  serviceSizeProblem(name: string, bytes: number): string | null
+  serviceFile(input: unknown): ServiceFile
+  servicePath(path: unknown): string[] | null
+  serviceConvert(bytes: Uint8Array, file: ServiceFile, options?: Record<string, unknown>): Converted
+  serviceOutputProblem(bytes: number, made: { to: string; layout: string }): string | null
+  fitItems<T>(items: T[], room: number): T[]
+  describeColumn(column: Column): Record<string, unknown>
+  serviceDescribe(bytes: Uint8Array, file: ServiceFile, options?: Record<string, unknown>): Described
+  serviceQuery(bytes: Uint8Array, file: ServiceFile, options?: Record<string, unknown>): Queried
 }
 
 const i18n = i18nModule as { TABLES: Record<string, Record<string, string>> }
@@ -866,6 +898,346 @@ describe('writing out', () => {
     expect(logic.suggestName('', 'csv')).toBe('data.csv')
     expect(logic.suggestName('a<b>:c?.csv', 'json')).toBe('abc.json')
     expect(logic.suggestName(`${'x'.repeat(300)}.csv`, 'json').length).toBeLessThanOrEqual(200)
+  })
+})
+
+const PACK = join(__dirname, '..', 'src', 'firstParty', 'featured', 'data-tools')
+const bytesOf = (text: string): Uint8Array => new TextEncoder().encode(text)
+const dataFile = (name: string, size = 100): ServiceFile => ({ name, type: '', size, url: `atelier-pack://data-tools/__atelier/opened/${'0'.repeat(32)}/${name}` })
+const ORDERS = 'id;name;price;when;paid;note\r\n1;Thee;1,50;2024-01-02;ja;=cmd\r\n2;Koffie;2,25;2024-02-03;nee;\r\n3;Koek;1;2024-03-01;ja;"two\nlines"\r\n'
+const orders = (): Uint8Array => bytesOf(ORDERS)
+const API = '{"meta":{"n":2},"data":{"items":[{"id":1,"at":{"x":1}},{"id":2,"at":{"x":2}}]}}'
+/** A CSV of `rows` rows: n counts up, word repeats every three. */
+const counted = (rows: number, columns = 2): string =>
+  [['n', 'word', ...Array.from({ length: columns - 2 }, (_, c) => `c${c}`)].join(','), ...Array.from({ length: rows }, (_, i) => [String(i), ['pear', 'fig', 'plum'][i % 3], ...Array.from({ length: columns - 2 }, () => 'x')].join(','))].join('\n')
+
+describe('reading only the first rows (for the service)', () => {
+  it('works out the columns from the first maxRows rows, and counts them all', () => {
+    const r = logic.analyse(counted(10), { maxRows: 4 })
+    expect(r).toMatchObject({ kind: 'table', totalRows: 10 })
+    expect(r.rows).toHaveLength(4)
+    expect(r.columns[0]?.stats).toMatchObject({ count: 4, max: 3 })
+    const all = logic.analyse(counted(10))
+    expect(all.rows).toHaveLength(10)
+    expect(all.totalRows).toBe(10)
+  })
+
+  it('does the same for JSON and JSON Lines, a list of lists’ header row aside', () => {
+    const records = JSON.stringify(Array.from({ length: 10 }, (_, i) => ({ i })))
+    expect(logic.analyse(records, { name: 'x.json', maxRows: 3 })).toMatchObject({ totalRows: 10, rows: [['0'], ['1'], ['2']] })
+    const lists = JSON.stringify([['a', 'b'], ...Array.from({ length: 6 }, (_, i) => [i, i])])
+    const r = logic.analyse(lists, { name: 'x.json', maxRows: 2 })
+    expect(r).toMatchObject({ header: true, totalRows: 6, rows: [['0', '0'], ['1', '1']] })
+    expect(r.columns.map((c) => c.name)).toEqual(['a', 'b'])
+    expect(logic.analyse('{"a":1}\n{"a":2}\n{"a":3}\n', { name: 'x.jsonl', maxRows: 1 })).toMatchObject({ totalRows: 3, rows: [['1']] })
+  })
+
+  it('leaves the stats out when asked, keeping the types', () => {
+    expect(logic.analyse('a,b\n1,x', { stats: false }).columns.map((c) => [c.type, c.stats])).toEqual([
+      ['number', null],
+      ['text', null],
+    ])
+  })
+})
+
+describe('files read once (Open with)', () => {
+  it('reads once, and gives every later call the same bytes', async () => {
+    let reads = 0
+    const read = logic.rememberRead(async () => {
+      reads++
+      return new Uint8Array([1, 2, 3]).buffer
+    })
+    const [a, b] = await Promise.all([read(), read()])
+    const c = await read()
+    expect(reads).toBe(1)
+    expect(b).toBe(a)
+    expect(c).toBe(a)
+  })
+
+  it('reads again after a read that failed, so Try again works', async () => {
+    let reads = 0
+    const read = logic.rememberRead(async () => {
+      reads++
+      if (reads === 1) throw new Error('404 Not Found')
+      return new ArrayBuffer(2)
+    })
+    await expect(read()).rejects.toThrow('404')
+    expect((await read()).byteLength).toBe(2)
+    await read()
+    expect(reads).toBe(2)
+  })
+
+  it('is how the page reads a file it was opened with, whose address doesn’t last', () => {
+    const main = readFileSync(join(PACK, 'app', 'main.js'), 'utf8')
+    expect(main).toMatch(/const fromOpened = [\s\S]*?read: rememberRead\(async \(\) => \{\s*const res = await fetch\(file\.url\)/)
+  })
+})
+
+describe('the service: what it is given', () => {
+  it('takes the file Atelier hands over, up to 50 MB', () => {
+    const file = dataFile('orders.csv', 1234)
+    expect(logic.serviceFile({ file })).toEqual(file)
+    expect(() => logic.serviceFile({})).toThrow(/\{ "\$file": "<ref>" \}/)
+    expect(() => logic.serviceFile({ file: { $file: 'chat:1' } })).toThrow(/\$file/)
+    expect(() => logic.serviceFile({ file: dataFile('big.csv', 60 * 1024 * 1024) })).toThrow('big.csv is 60 MB; Data tools reads files up to 50 MB.')
+    expect(logic.serviceSizeProblem('x.csv', logic.MAX_BYTES)).toBeNull()
+    expect(logic.serviceSizeProblem('', logic.MAX_BYTES + 1)).toMatch(/^The file is 50 MB/)
+  })
+
+  it('reads a path into a JSON document as dotted names or a list', () => {
+    expect(logic.servicePath('data.items')).toEqual(['data', 'items'])
+    expect(logic.servicePath(' data . items ')).toEqual(['data', 'items'])
+    expect(logic.servicePath(['result', 'a.b'])).toEqual(['result', 'a.b'])
+    expect(logic.servicePath('')).toBeNull()
+    expect(logic.servicePath(undefined)).toBeNull()
+  })
+
+  it('says what is wrong with a file that doesn’t read, and where', () => {
+    expect(() => logic.serviceDescribe(bytesOf('{"a": [1, 2,]}'), dataFile('bad.json'))).toThrow('bad.json doesn’t read as JSON: there is a comma just before a closing bracket, at line 1, column 13. That line reads: {"a": [1, 2,]}')
+    expect(() => logic.serviceQuery(bytesOf('a,b\n"open'), dataFile('bad.csv'))).toThrow(/bad\.csv doesn’t read as CSV: a quoted value starts there but never closes, at line 2, column 1/)
+    expect(() => logic.serviceDescribe(bytesOf(' \n'), dataFile('blank.csv'))).toThrow('blank.csv is empty: there is no data in it.')
+  })
+
+  it('names the lists inside JSON that isn’t a table, to pass as path', () => {
+    expect(() => logic.serviceDescribe(bytesOf(API), dataFile('api.json'))).toThrow('api.json is JSON, but not a list of records. Lists of records in it: data.items (2 records). Pass one as path.')
+    expect(() => logic.serviceQuery(bytesOf(API), dataFile('api.json'), { path: 'meta' })).toThrow(/There is no list of records at meta in api\.json\. Lists of records in it: data\.items/)
+    expect(() => logic.serviceDescribe(bytesOf('{"a":1}'), dataFile('one.json'))).toThrow(/Nothing in it reads as a table/)
+  })
+})
+
+describe('the service: convert', () => {
+  const convert = (to: string, more: Record<string, unknown> = {}, bytes = orders(), name = 'orders.csv') => logic.serviceConvert(bytes, dataFile(name), { to, ...more })
+
+  it('writes a table as JSON, with numbers and true/false as values', () => {
+    const made = convert('json')
+    expect(made).toMatchObject({ name: 'orders.json', type: 'application/json', from: 'csv', to: 'json', layout: 'pretty', rows: 3, columns: 6 })
+    expect(JSON.parse(made.text)).toEqual([
+      { id: 1, name: 'Thee', price: 1.5, when: '2024-01-02', paid: true, note: '=cmd' },
+      { id: 2, name: 'Koffie', price: 2.25, when: '2024-02-03', paid: false, note: null },
+      { id: 3, name: 'Koek', price: 1, when: '2024-03-01', paid: true, note: 'two\nlines' },
+    ])
+    expect(made.text.startsWith('[\n  {\n')).toBe(true)
+    const compact = convert('json', { pretty: false })
+    expect(compact).toMatchObject({ name: 'orders.min.json', layout: 'compact' })
+    expect(compact.text).toBe(JSON.stringify(JSON.parse(made.text)))
+    expect(convert('jsonl')).toMatchObject({ name: 'orders.jsonl', type: 'application/x-ndjson', layout: 'lines' })
+    expect(convert('jsonl').text.split('\n')[0]).toBe('{"id":1,"name":"Thee","price":1.5,"when":"2024-01-02","paid":true,"note":"=cmd"}')
+  })
+
+  it('writes CSV and TSV with the injection guard on, the cells otherwise as they were', () => {
+    const csv = convert('csv')
+    expect(csv).toMatchObject({ name: 'orders-export.csv', type: 'text/csv' })
+    expect(csv.text).toBe('id,name,price,when,paid,note\r\n1,Thee,"1,50",2024-01-02,ja,\'=cmd\r\n2,Koffie,"2,25",2024-02-03,nee,\r\n3,Koek,1,2024-03-01,ja,"two\nlines"\r\n')
+    expect(convert('tsv')).toMatchObject({ name: 'orders.tsv', type: 'text/tab-separated-values' })
+    expect(convert('tsv').text.split('\r\n')[1]).toBe("1\tThee\t1,50\t2024-01-02\tja\t'=cmd")
+    // A file without a header row gets none.
+    expect(convert('csv', {}, bytesOf('Ann,1\nBob,2'), 'people.csv').text).toBe('Ann,1\r\nBob,2\r\n')
+  })
+
+  it('writes JSON read from JSON from its own records, keeping their nesting, and a list inside a document by its path', () => {
+    const records = '[{"id":1,"tags":["a"],"at":{"x":1}},{"id":2}]'
+    expect(JSON.parse(convert('json', {}, bytesOf(records), 'r.json').text)).toEqual(JSON.parse(records))
+    expect(convert('jsonl', { path: 'data.items' }, bytesOf(API), 'api.json')).toMatchObject({ text: '{"id":1,"at":{"x":1}}\n{"id":2,"at":{"x":2}}\n', rows: 2 })
+    expect(convert('csv', { path: ['data', 'items'] }, bytesOf(API), 'api.json').text).toBe('id,at.x\r\n1,1\r\n2,2\r\n')
+  })
+
+  it('writes JSON that isn’t a table again as JSON, and nothing else', () => {
+    expect(convert('json', { pretty: false }, bytesOf('{\n  "a": [1, {"b": null}]\n}'), 'doc.json')).toMatchObject({ text: '{"a":[1,{"b":null}]}', name: 'doc.min.json', rows: null, columns: null })
+    expect(convert('jsonl', {}, bytesOf('[1, [2], {"c": 3}]'), 'mixed.json')).toMatchObject({ text: '1\n[2]\n{"c":3}\n', rows: 3 })
+    expect(() => convert('csv', {}, bytesOf(API), 'api.json')).toThrow(/Pass one as path/)
+  })
+
+  it('refuses a format it doesn’t write', () => {
+    expect(() => convert('xlsx')).toThrow('to is one of csv, tsv, json or jsonl.')
+    expect(() => convert('constructor')).toThrow(/to is one of/)
+  })
+
+  it('says when the result is too large to hand back, and what is smaller', () => {
+    const over = logic.MAX_BYTES + 1
+    expect(logic.serviceOutputProblem(logic.MAX_BYTES, { to: 'json', layout: 'pretty' })).toBeNull()
+    expect(logic.serviceOutputProblem(over, { to: 'json', layout: 'pretty' })).toBe('As JSON it comes to 50 MB, more than the 50 MB one file can be. Compact JSON (pretty: false) or JSON Lines is smaller.')
+    expect(logic.serviceOutputProblem(over, { to: 'jsonl', layout: 'lines' })).toMatch(/CSV is usually smallest\.$/)
+    expect(logic.serviceOutputProblem(over, { to: 'csv', layout: 'pretty' })).toMatch(/one file can be\.$/)
+  })
+})
+
+describe('the service: describe', () => {
+  it('gives the format, the row count and each column’s type and numbers', () => {
+    const d = logic.serviceDescribe(orders(), dataFile('orders.csv'))
+    expect(d).toMatchObject({ name: 'orders.csv', format: 'csv', delimiter: ';', header: true, rows: 3 })
+    expect(d.rowsDescribed).toBeUndefined()
+    expect(d.columns).toEqual([
+      { name: 'id', type: 'number', filled: 3, empty: 0, unique: 3, min: 1, max: 3, mean: 2, sum: 6 },
+      { name: 'name', type: 'text', filled: 3, empty: 0, unique: 3 },
+      { name: 'price', type: 'number', filled: 3, empty: 0, unique: 3, decimalComma: true, min: 1, max: 2.25, mean: 1.58333333333, sum: 4.75 },
+      { name: 'when', type: 'date', filled: 3, empty: 0, unique: 3, min: '2024-01-02', max: '2024-03-01' },
+      { name: 'paid', type: 'boolean', filled: 3, empty: 0, unique: 2, trues: 2, falses: 1 },
+      { name: 'note', type: 'text', filled: 2, empty: 1, unique: 2 },
+    ])
+    expect(d.sample[1]).toEqual({ id: 2, name: 'Koffie', price: 2.25, when: '2024-02-03', paid: false, note: null })
+  })
+
+  it('shows the first 5 rows, or as many as asked up to 20', () => {
+    const bytes = bytesOf(counted(30))
+    expect(logic.serviceDescribe(bytes, dataFile('x.csv')).sample).toHaveLength(5)
+    expect(logic.serviceDescribe(bytes, dataFile('x.csv'), { sample: 0 }).sample).toEqual([])
+    expect(logic.serviceDescribe(bytes, dataFile('x.csv'), { sample: 99 }).sample).toHaveLength(logic.SERVICE_LIMITS.maxSample)
+    expect(logic.serviceDescribe(bytes, dataFile('x.csv'), { sample: 2 }).sample).toEqual([
+      { n: 0, word: 'pear' },
+      { n: 1, word: 'fig' },
+    ])
+  })
+
+  it('says how it read the file: the encoding, the list inside a document, ragged rows', () => {
+    // café;1 in Windows-1252, as older Excel saves it.
+    const cp1252 = new Uint8Array([...bytesOf('name;n\n'), 0x63, 0x61, 0x66, 0xe9, 0x3b, 0x31])
+    expect(logic.serviceDescribe(cp1252, dataFile('old.csv'))).toMatchObject({ encoding: 'windows-1252', sample: [{ name: 'café', n: 1 }] })
+    expect(logic.serviceDescribe(bytesOf(API), dataFile('api.json'), { path: 'data.items' })).toMatchObject({ format: 'json', path: 'data.items', rows: 2, columns: [{ name: 'id' }, { name: 'at.x' }] })
+    expect(logic.serviceDescribe(bytesOf('a,b\n1,2\n3\n'), dataFile('r.csv')).ragged).toBe(1)
+  })
+
+  it('works out the columns from the first million rows of a longer file, and says so', () => {
+    const rows = logic.SERVICE_LIMITS.rows + 2
+    const d = logic.serviceDescribe(bytesOf(`n\n${'7\n'.repeat(rows)}`), dataFile('long.csv'), { sample: 1 })
+    expect(d).toMatchObject({ rows, rowsDescribed: logic.SERVICE_LIMITS.rows, columns: [{ name: 'n', type: 'number', filled: logic.SERVICE_LIMITS.rows }], sample: [{ n: 7 }] })
+  })
+
+  it('lists at most 200 columns of a wide file, and keeps its answer under the limit', () => {
+    const d = logic.serviceDescribe(bytesOf(counted(20, 250).replace(/,x/g, `,${'y'.repeat(4000)}`)), dataFile('wide.csv'), { sample: 20 })
+    expect(d.columns).toHaveLength(logic.SERVICE_LIMITS.columns)
+    expect(d.columnsTotal).toBe(250)
+    expect(JSON.stringify(d).length).toBeLessThanOrEqual(logic.SERVICE_LIMITS.answerChars)
+    expect(d.sample.length).toBeGreaterThan(0)
+    expect(d.sample.length).toBeLessThan(20)
+    expect(String(d.sample[0]?.c0)).toBe(`${'y'.repeat(logic.SERVICE_LIMITS.cellChars)}…`)
+  })
+
+  it('marks a unique count it stopped counting', () => {
+    const column = { name: 'id', type: 'text', numberFormat: null, stats: { count: 20_000, empty: 0, unique: 10_000, uniqueCapped: true } }
+    expect(logic.describeColumn(column)).toEqual({ name: 'id', type: 'text', filled: 20_000, empty: 0, unique: 10_000, uniqueCapped: true })
+  })
+
+  it('fits as many items as the room allows, in order', () => {
+    const items = [{ a: 1 }, { a: 2 }, { a: 3 }] // 7 characters each, and a comma
+    expect(logic.fitItems(items, 100)).toBe(items)
+    expect(logic.fitItems(items, 16)).toEqual([{ a: 1 }, { a: 2 }])
+    expect(logic.fitItems(items, 7)).toEqual([])
+  })
+})
+
+describe('the service: query', () => {
+  const query = (options: Record<string, unknown>, bytes = orders()) => logic.serviceQuery(bytes, dataFile('orders.csv'), options)
+
+  it('finds rows holding a text in any column, or in one by its name in any case', () => {
+    const any = query({ filter: { contains: 'KO' } })
+    expect(any).toMatchObject({ name: 'orders.csv', matched: 2, total: 3 })
+    expect(any.rows.map((r) => r.name)).toEqual(['Koffie', 'Koek'])
+    expect(query({ filter: { column: 'NAME', contains: 'thee' } }).rows).toEqual([{ id: 1, name: 'Thee', price: 1.5, when: '2024-01-02', paid: true, note: '=cmd' }])
+    expect(query({ filter: { column: 'note', contains: 'thee' } })).toMatchObject({ rows: [], matched: 0 })
+    expect(query({ filter: { contains: '' } }).matched).toBe(3)
+  })
+
+  it('sorts by a column’s type, either way, with empty cells last', () => {
+    expect(query({ sort: { column: 'price', desc: true } }).rows.map((r) => r.price)).toEqual([2.25, 1.5, 1])
+    expect(query({ sort: { column: 'when' } }).rows.map((r) => r.id)).toEqual([1, 2, 3])
+    expect(query({ sort: { column: 'note' } }).rows.map((r) => r.note)).toEqual(['=cmd', 'two\nlines', null])
+    expect(query({ sort: { column: 'note', desc: true } }).rows.map((r) => r.note)).toEqual(['two\nlines', '=cmd', null])
+    expect(query({ filter: { contains: 'ko' }, sort: { column: 'id', desc: true } }).rows.map((r) => r.id)).toEqual([3, 2])
+  })
+
+  it('returns 50 rows unless asked for more, and never more than 200', () => {
+    const bytes = bytesOf(counted(300))
+    expect(query({}, bytes)).toMatchObject({ matched: 300, total: 300 })
+    expect(query({}, bytes).rows).toHaveLength(logic.SERVICE_LIMITS.limit)
+    expect(query({ limit: 500 }, bytes).rows).toHaveLength(logic.SERVICE_LIMITS.maxLimit)
+    expect(query({ limit: 0 }, bytes).rows).toHaveLength(1)
+    expect(query({ filter: { column: 'word', contains: 'fig' }, limit: 3 }, bytes).rows).toEqual([
+      { n: 1, word: 'fig' },
+      { n: 4, word: 'fig' },
+      { n: 7, word: 'fig' },
+    ])
+  })
+
+  it('names the columns there are when asked for one that isn’t', () => {
+    expect(() => query({ sort: { column: 'cost' } })).toThrow('sort.column: there is no column "cost". The columns are: id, name, price, when, paid, note.')
+    expect(() => query({ filter: { column: 'cost', contains: 'x' } })).toThrow(/^filter\.column: there is no column "cost"/)
+    expect(() => query({ filter: { column: 'name' } })).toThrow('filter.contains is the text to look for.')
+    expect(() => query({ sort: {} })).toThrow('sort.column is the name of the column to sort by.')
+  })
+
+  it('cuts long cells, and returns fewer rows when they wouldn’t fit in one answer', () => {
+    const long = 'z'.repeat(2000)
+    const bytes = bytesOf(['a,b,c,d,e,f,g,h,i,j', ...Array.from({ length: 200 }, () => Array.from({ length: 10 }, () => long).join(','))].join('\n'))
+    const q = query({ limit: 200 }, bytes)
+    expect(q.rows.length).toBeGreaterThan(0)
+    expect(q.rows.length).toBeLessThan(200)
+    expect(q.cut).toBe(`Only ${q.rows.length} of the 200 rows asked for fit in one answer; ask for fewer.`)
+    expect(q.rows[0]?.a).toBe(`${'z'.repeat(logic.SERVICE_LIMITS.cellChars)}…`)
+    expect(JSON.stringify(q).length).toBeLessThanOrEqual(logic.SERVICE_LIMITS.answerChars)
+  })
+})
+
+describe('the service in the manifest', () => {
+  type Schema = { type?: string; properties: Record<string, Record<string, unknown>>; required: string[]; additionalProperties: boolean }
+  const manifest = JSON.parse(readFileSync(join(PACK, 'atelier-pack.json'), 'utf8')) as {
+    manifestVersion: number
+    uses?: string[]
+    contributes: { apps: Array<{ root: string }> }
+    provides: Array<{ service: string; description: string; agent: boolean; module: string; methods: Record<string, { description: string; input: Schema }> }>
+  }
+  const svc = manifest.provides[0]!
+  const method = (name: string) => svc.methods[name]!
+  const number = (n: number) => n.toLocaleString('en')
+
+  it('is a service the companion can use, answered by a module outside the app’s folder', () => {
+    expect(manifest.manifestVersion).toBe(2)
+    expect(manifest.provides).toHaveLength(1)
+    expect(svc).toMatchObject({ service: 'data-tools', agent: true, module: 'svc/data-tools.js' })
+    expect(existsSync(join(PACK, svc.module))).toBe(true)
+    expect(svc.module.startsWith(`${manifest.contributes.apps[0]?.root}/`)).toBe(false)
+    expect(Object.keys(svc.methods).sort()).toEqual(['convert', 'describe', 'query'])
+    expect(manifest.uses).toBeUndefined()
+  })
+
+  it('marks the data file as a file, and holds the options to the service’s limits', () => {
+    for (const name of Object.keys(svc.methods)) {
+      const input = method(name).input
+      expect(input.properties.file).toMatchObject({ type: 'object', 'x-atelier-file': true })
+      expect(input.required).toContain('file')
+      expect(input.additionalProperties).toBe(false)
+    }
+    expect(method('convert').input.properties.to?.enum).toEqual(Object.keys(logic.SERVICE_TARGETS))
+    expect(method('convert').input.required).toEqual(['file', 'to'])
+    expect(method('describe').input.properties.sample).toMatchObject({ minimum: 0, maximum: logic.SERVICE_LIMITS.maxSample })
+    expect(method('query').input.properties.limit).toMatchObject({ minimum: 1, maximum: logic.SERVICE_LIMITS.maxLimit })
+  })
+
+  it('tells a companion what each method does, gives back, and its limits', () => {
+    for (const name of Object.keys(svc.methods)) {
+      const description = method(name).description
+      expect(description).toContain(`${logic.MAX_BYTES / 1024 / 1024} MB`)
+      expect(description).toMatch(/Answers \{/)
+      expect(description.length).toBeLessThanOrEqual(500)
+    }
+    for (const name of ['describe', 'query']) expect(method(name).description).toContain(`${number(logic.SERVICE_LIMITS.rows)} rows`)
+    expect(method('describe').description).toContain(`unique up to ${number(logic.UNIQUE_CAP)}`)
+    expect(method('query').description).toContain(`at most ${logic.SERVICE_LIMITS.maxLimit} per call (default ${logic.SERVICE_LIMITS.limit})`)
+    expect(method('convert').description).toContain('formulas')
+  })
+
+  it('passes Atelier’s manifest check', () => {
+    const check = validatePack(readPackFolder(PACK))
+    expect(check.ok ? [] : check.problems).toEqual([])
+  })
+
+  it('answers each method with a function, importing the app’s rules by path', () => {
+    const source = readFileSync(join(PACK, svc.module), 'utf8')
+    const exported = [...source.matchAll(/^export async function (\w+)\(/gm)].map((m) => m[1])
+    expect(exported.sort()).toEqual(Object.keys(svc.methods).sort())
+    const imports = [...source.matchAll(/^import \{([^}]+)\} from '([^']+)'/gm)]
+    // The tool host has no import map: only paths in the pack's origin resolve.
+    expect(imports.map((m) => m[2])).toEqual(['/app/logic.js'])
+    for (const name of (imports[0]?.[1] ?? '').split(',').map((n) => n.trim()).filter(Boolean)) expect({ name, exported: typeof (logic as Record<string, unknown>)[name] }).toEqual({ name, exported: 'function' })
   })
 })
 
