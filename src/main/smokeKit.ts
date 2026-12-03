@@ -56,15 +56,20 @@ export function within<T, F>(promise: Promise<T>, ms: number, fallback: F): Prom
 
 const LATE = Symbol('late')
 
+/** How long a condition still running at the deadline may take to answer: as long as the wait, at most 5 s. */
+export const lateGrace = (timeoutMs: number): number => Math.min(5_000, Math.max(0, timeoutMs))
+
 /**
  * Waits until `condition` holds. The time limit holds even while a condition is still running (a script in
- * a renderer that never answers), so a wait never outlasts it by more than one poll.
+ * a renderer that never answers): one that started in time gets `lateGrace` to answer, because its answer
+ * may already have acted (a script that clicked Send and waits on the page that hands over), and a wait
+ * never outlasts its limit by more than that.
  */
 export async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs: number, what = 'the browser to be ready'): Promise<void> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
     throwIfCancelled()
-    const met = await within(Promise.resolve().then(condition), Math.max(0, deadline - Date.now()), LATE)
+    const met = await within(Promise.resolve().then(condition), Math.max(0, deadline - Date.now()) + lateGrace(timeoutMs), LATE)
     if (met !== LATE && met) return
     if (met === LATE || Date.now() >= deadline) throw new Error(`Timed out waiting for ${what}.`)
     await sleep(50)

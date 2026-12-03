@@ -4,7 +4,7 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest'
-import { cancellable, sleep, waitFor, within } from '../src/main/smokeKit'
+import { cancellable, lateGrace, sleep, waitFor, within } from '../src/main/smokeKit'
 import { closeOverlaysSince, drawnScript, openOverlayIds, settleOverlays, withOverlaysClosed, type OverlayProbe } from '../src/main/smokeShots'
 
 // The phase shots of overlay surfaces: a shot waits until its surface
@@ -88,6 +88,13 @@ describe('the smoke waits', () => {
     const started = Date.now()
     await expect(waitFor(() => new Promise<boolean>(() => undefined), 200, 'a script that never answers')).rejects.toThrow('Timed out waiting for a script that never answers.')
     expect(Date.now() - started).toBeLessThan(1000)
+  })
+
+  it('takes the answer of a condition that started in time and answers just after the limit', async () => {
+    // A script that clicked Send and waits on the page handing over: its yes counts, as it already acted.
+    await expect(waitFor(() => new Promise<boolean>((r) => setTimeout(() => r(true), 300)), 200, 'a slow yes')).resolves.toBeUndefined()
+    expect(lateGrace(200)).toBe(200)
+    expect(lateGrace(60_000)).toBe(5_000)
   })
 
   it('still answers at once when the condition holds, and passes a condition’s error on', async () => {
