@@ -423,6 +423,8 @@ export const packs = {
   'packs.command.featuredSubtitle': 'Hoort bij {brand} · voegt hem toe',
   'packs.command.openPage': 'Deze pagina openen in {app}',
   'packs.command.openPageFailed': 'Deze pagina kon daar niet worden geopend.',
+  'packs.command.openPageGone': 'Dat tabblad is er niet meer.',
+  'packs.command.openPageNotTaken': 'Wat deze pagina is, opent die app niet.',
   'packs.command.openPageTooBig': 'Dit bestand is te groot om aan een app te geven (hooguit 200 MB).',
   'packs.cards.label': 'Uit je packs',
   'packs.cards.open': 'Openen',

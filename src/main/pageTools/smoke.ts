@@ -288,7 +288,7 @@ function fileServiceFixtures(): { provider: PackFiles; caller: PackFiles } {
     description: 'Doubles a text file for the smoke test.',
     contributes: {},
     permissions: { ...NO_PACK_PERMISSIONS },
-    provides: [{ service: 'smoke-files', description: 'Doubles text files.', module: 'svc/files.js', agent: true, methods: { double: { description: 'Doubles a text file.', input: { type: 'object', properties: { file: { type: 'object', 'x-atelier-file': true } }, required: ['file'] } } } }],
+    provides: [{ service: 'smoke-files', description: 'Doubles text files.', module: 'svc/files.js', agent: true, methods: { double: { description: 'Doubles a text file.', input: { type: 'object', properties: { file: { type: 'object', 'x-atelier-file': true } }, required: ['file'] } }, boom: { description: 'Always fails.', input: { type: 'object' } }, pair: { description: 'Joins two text files.', input: { type: 'object', properties: { a: { type: 'object', 'x-atelier-file': true }, b: { type: 'object', 'x-atelier-file': true } }, required: ['a', 'b'] } } } }],
   }
   const caller: PackManifest = {
     format: 'atelier-pack',
@@ -313,6 +313,11 @@ function fileServiceFixtures(): { provider: PackFiles; caller: PackFiles } {
             "  const out = await atelier.files.output('doubled-' + input.file.name, new TextEncoder().encode(text + text), 'text/plain')",
             '  return { file: out, from: input.file.name, size: input.file.size }',
             '}',
+            "export async function boom() { throw new Error('boom') }",
+            'export async function pair(input) {',
+            "  const read = async (f) => (await fetch(f.url)).text()",
+            "  return { joined: (await read(input.a)) + '+' + (await read(input.b)) }",
+            '}',
             '',
           ].join('\n'),
         ),
@@ -327,9 +332,14 @@ function fileServiceFixtures(): { provider: PackFiles; caller: PackFiles } {
             '// Makes a file of its own, sends it on, and reads what comes back in its own origin.',
             'export async function run() {',
             "  const mine = await atelier.files.output('mine.txt', new TextEncoder().encode('ab'), 'text/plain')",
-            "  const answer = await atelier.services.call('smoke-files', 'double', { file: mine })",
+            '  // A call that fails leaves the output to use again; one call may name it twice.',
+            "  const failed = await atelier.services.call('smoke-files', 'boom', { file: mine }).then(() => 'went', (err) => err.message)",
+            "  const pair = await atelier.services.call('smoke-files', 'pair', { a: mine, b: mine })",
+            "  const again = await atelier.services.call('smoke-files', 'pair', { a: mine, b: mine }).then(() => 'went', () => 'used up')",
+            "  const fresh = await atelier.files.output('mine.txt', new TextEncoder().encode('ab'), 'text/plain')",
+            "  const answer = await atelier.services.call('smoke-files', 'double', { file: fresh })",
             '  const back = await (await fetch(answer.file.url)).text()',
-            '  return { back, url: answer.file.url }',
+            '  return { back, url: answer.file.url, failed, joined: pair.joined, again }',
             '}',
             '',
           ].join('\n'),
@@ -370,8 +380,9 @@ async function filesThroughServices(): Promise<void> {
     assert(delivered.length === 1 && delivered[0]?.name === 'doubled-note.txt' && delivered[0].text === 'hi!hi!', `the output didn’t come back: ${JSON.stringify(delivered)}`)
     assert(JSON.stringify(answer.file) === JSON.stringify({ saved: 'doubled-note.txt' }), `the placeholder wasn’t swapped: ${JSON.stringify(answer.file)}`)
     // From another pack: its own output goes in, the answer's file comes back as an opened file in its origin.
-    const relayed = (await runtime.callTool(CALLER_ID, 'installed', 'relay', {}, { chatId: null, companionId: null, target: null })) as { ok: boolean; value?: { back: string; url: string }; error?: string }
+    const relayed = (await runtime.callTool(CALLER_ID, 'installed', 'relay', {}, { chatId: null, companionId: null, target: null })) as { ok: boolean; value?: { back: string; url: string; failed: string; joined: string; again: string }; error?: string }
     assert(relayed.ok && relayed.value?.back === 'abab' && relayed.value.url.startsWith(`atelier-pack://${CALLER_ID}/__atelier/opened/`), `pack to pack: ${JSON.stringify(relayed)}`)
+    assert(/boom/.test(relayed.value?.failed ?? '') && relayed.value?.joined === 'ab+ab' && relayed.value.again === 'used up', `a failed call should keep the output, a good one use it up: ${JSON.stringify(relayed.value)}`)
     // A caller that can't take files gets null in their place, and can't send them.
     const refused = await runtime.callService('companion', 'smoke-files', 'double', { file: { $file: 'note' } }).then(() => 'sent', (err: Error) => err.message)
     assert(/can’t send files/.test(refused), `a caller without a handoff sent a file: ${refused}`)

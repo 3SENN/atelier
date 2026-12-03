@@ -89,6 +89,22 @@ export class Outbox {
     return { $file: `out:${token}` }
   }
 
+  /** The file behind `out:<token>` without taking it (a call that uses it may still fail); null as for take. */
+  peek(packId: string, ref: string): OutboxFile | null {
+    const token = /^out:([0-9a-f]{32})$/.exec(ref)?.[1]
+    const entry = token ? this.#entries.get(token) : undefined
+    if (!entry || entry.packId !== packId || this.#now() - entry.at > OUTBOX_LIMITS.ttlMs) return null
+    return { name: entry.name, type: entry.type, bytes: entry.bytes }
+  }
+
+  /** Lets go of outputs a call used, once it went through. */
+  drop(packId: string, refs: Iterable<string>): void {
+    for (const ref of refs) {
+      const token = /^out:([0-9a-f]{32})$/.exec(ref)?.[1]
+      if (token && this.#entries.get(token)?.packId === packId) this.#entries.delete(token)
+    }
+  }
+
   /** The file behind `out:<token>`, only for the pack that put it out; taken once. */
   take(packId: string, ref: string): OutboxFile | null {
     const token = /^out:([0-9a-f]{32})$/.exec(ref)?.[1]

@@ -422,6 +422,8 @@ export const packs = {
   'packs.command.featuredSubtitle': 'Comes with {brand} · adds it',
   'packs.command.openPage': 'Open this page in {app}',
   'packs.command.openPageFailed': 'This page couldn’t be opened there.',
+  'packs.command.openPageGone': 'That tab is gone.',
+  'packs.command.openPageNotTaken': 'What this page is isn’t something that app opens.',
   'packs.command.openPageTooBig': 'This file is too big to hand to an app (200 MB at most).',
   'packs.cards.label': 'From your packs',
   'packs.cards.open': 'Open',

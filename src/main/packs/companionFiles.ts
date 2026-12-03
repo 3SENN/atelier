@@ -31,6 +31,8 @@ export const COMPANION_FILE_REFS = 'download:<id or file name> (a finished downl
 
 const fileAt = (path: string, name?: string): OpenWithFile => {
   if (!existsSync(path)) throw new Error('That file isn’t there any more.')
+  // A folder (folder:Docs/ or a subfolder) is not a file to hand over.
+  if (!statSync(path).isFile()) throw new Error(`${name ?? basename(path)} is a folder, not a file.`)
   const shown = name ?? basename(path)
   return { name: shown, type: mediaTypeOf(shown) === 'application/octet-stream' ? '' : mediaTypeOf(shown), size: statSync(path).size, path }
 }
@@ -46,7 +48,8 @@ export function companionFile(app: AppContext, ctx: Pick<ClientToolContext, 'cha
   switch (kind) {
     case 'download': {
       const all = downloadManager()?.list() ?? []
-      const d = all.find((x) => x.id === rest) ?? [...all].reverse().find((x) => same(x.filename, rest))
+      // The list is newest first: by name, the latest download of it.
+      const d = all.find((x) => x.id === rest) ?? all.find((x) => same(x.filename, rest))
       if (!d) throw new Error(`There is no download "${rest}".`)
       if (d.state !== 'completed') throw new Error(`The download "${d.filename}" hasn’t finished.`)
       const file = fileAt(d.path, d.filename)
@@ -54,7 +57,9 @@ export function companionFile(app: AppContext, ctx: Pick<ClientToolContext, 'cha
     }
     case 'library': {
       const lib = app.content.libraryFiles
-      const found = lib.get(rest) ?? [...lib.listByChat(ctx.chatId)].reverse().find((f) => same(f.name, rest)) ?? null
+      // By name: the newest ready file of that name in this chat (the list is newest first).
+      const byId = lib.get(rest)
+      const found = (byId?.state === 'ready' ? byId : null) ?? lib.listByChat(ctx.chatId).find((f) => f.state === 'ready' && same(f.name, rest)) ?? null
       if (!found || found.state !== 'ready') throw new Error(`There is no Library file "${rest}" ready to use.`)
       return { ...fileAt(lib.pathOf(found.id), found.name), type: found.mediaType }
     }
@@ -78,12 +83,13 @@ export function companionFile(app: AppContext, ctx: Pick<ClientToolContext, 'cha
 }
 
 /** Files between the companion and an app: its refs in, the app's outputs saved to the Library with a card in the chat. */
-export function companionHandoff(app: AppContext, ctx: Pick<ClientToolContext, 'chatId' | 'companionId' | 'emit'>): FileHandoff {
+export function companionHandoff(app: AppContext, ctx: Pick<ClientToolContext, 'chatId' | 'companionId' | 'emit' | 'turnId'>): FileHandoff {
   return {
     resolve: async (ref) => companionFile(app, ctx, ref),
     deliver: async (file: OutboxFile) => {
       const saved = app.content.libraryFiles.addGenerated({ chatId: ctx.chatId, companionId: ctx.companionId, name: file.name, mediaType: file.type || mediaTypeOf(file.name), bytes: Buffer.from(file.bytes) })
-      ctx.emit({ type: 'file-produced', turnId: randomUUID(), file: saved })
+      // In the reply that made it, as files a reply tool saves are.
+      ctx.emit({ type: 'file-produced', turnId: ctx.turnId ?? randomUUID(), file: saved })
       return { file: saved.name, ref: `library:${saved.id}`, size: saved.size, type: saved.mediaType, note: 'Saved to the user’s Library › Files; a card in the chat opens it.' }
     },
   }
@@ -109,7 +115,10 @@ export async function openForCompanion(app: AppContext, ctx: Pick<ClientToolCont
     target = fromPacks.length === 1 ? fromPacks[0] : fromPacks.length === 0 ? targets[0] : undefined
   }
   if (!target) return `More than one app takes ${file.name}: ${targets.map((t) => t.title).join(', ')}. Ask the user which, then call open_in_app with app.`
-  const win = app.windows.focused() ?? app.windows.all().find((w) => w.kind !== 'private') ?? null
+  // A private window keeps nothing, and apps don't open there: the focused window only when it isn't one.
+  const focused = app.windows.focused()
+  const win = (focused && focused.kind !== 'private' ? focused : null) ?? app.windows.all().find((w) => w.kind !== 'private') ?? null
+  if (!win) throw new Error('Open a normal (not private) window first: apps don’t open in private windows.')
   if (!(await openWithTargetId(target.id, [file], win))) throw new Error(`${target.title} isn’t available any more.`)
   return `Opened ${file.name} in ${target.title}, in front of the user.`
 }
