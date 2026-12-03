@@ -44,12 +44,17 @@ export class OpenedFiles {
     this.#now = now
   }
 
-  /** Grants an app the files and answers what its page gets; refuses more than PACK_OPEN_LIMITS allows. */
-  grant(packId: string, appId: string, files: readonly OpenWithFile[]): PackOpenedFile[] {
+  /** Refuses a batch that is too many or holds a file too big, before anything is granted or opened. */
+  check(files: readonly OpenWithFile[]): void {
     if (files.length > PACK_OPEN_LIMITS.files) throw new Error(`An app can be sent at most ${PACK_OPEN_LIMITS.files} files at once.`)
-    // Every file is checked before any is granted, so a refused batch leaves nothing behind.
     const tooBig = files.find((f) => f.size > PACK_OPEN_LIMITS.fileBytes)
     if (tooBig) throw new Error(`${tooBig.name} is too big to send to an app.`)
+  }
+
+  /** Grants an app the files and answers what its page gets; refuses more than PACK_OPEN_LIMITS allows. */
+  grant(packId: string, appId: string, files: readonly OpenWithFile[]): PackOpenedFile[] {
+    // Every file is checked before any is granted, so a refused batch leaves nothing behind.
+    this.check(files)
     this.#sweep(packId)
     return files.map((f) => {
       const token = randomBytes(16).toString('hex')
@@ -105,6 +110,14 @@ export class OpenedFiles {
       return null
     }
     return { ...(g.path ? { path: g.path } : {}), ...(g.bytes ? { bytes: g.bytes } : {}), type: g.type, size: g.size }
+  }
+
+  /** Takes back grants by their urls (a call they were made for failed). */
+  revoke(packId: string, urls: Iterable<string>): void {
+    for (const url of urls) {
+      const token = /\/__atelier\/opened\/([0-9a-f]{32})\//.exec(url)?.[1]
+      if (token && this.#grants.get(token)?.packId === packId) this.#grants.delete(token)
+    }
   }
 
   /** Takes back everything a pack was given (it was turned off, removed or updated). */

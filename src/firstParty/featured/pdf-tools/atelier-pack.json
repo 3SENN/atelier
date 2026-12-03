@@ -106,15 +106,15 @@
           }
         },
         "imagesToPdf": {
-          "description": "Makes one PDF from PNG and JPEG pictures, a page each in the order given, each the right way up and at most A4. Photos lose where and when they were taken unless keepInfo is true. Up to 100 MB of files per call, which takes at most about 30 seconds. Answers { file, pages }.",
+          "description": "Makes one PDF from PNG and JPEG pictures, a page each in the order given, each the right way up and at most A4. Photos lose where and when they were taken unless keepInfo is true. Up to 50 pictures and 100 MB of files per call, which takes at most about 30 seconds. Answers { file, pages }.",
           "input": {
             "type": "object",
             "properties": {
               "files": {
                 "type": "array",
-                "description": "The pictures, in the order the pages should come.",
+                "description": "The pictures, in the order the pages should come (at most 50: Atelier hands an app at most 50 files in one call).",
                 "minItems": 1,
-                "maxItems": 200,
+                "maxItems": 50,
                 "items": { "type": "object", "x-atelier-file": true, "description": "A PNG or JPEG picture." }
               },
               "keepInfo": { "type": "boolean", "description": "Keep what the photos say about themselves (camera, place, time). Off when left out." }

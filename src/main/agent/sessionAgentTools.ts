@@ -66,6 +66,8 @@ export interface SessionAgentToolsHost {
   content(): ChatContent | null
   /** Logs and sends an event. */
   emit(event: AgentEvent): void
+  /** The reply being made now, for events a tool adds to it (a file it produced); null between replies. */
+  turnId?(): string | null
   /** The chat waits on an approval, an answer, or nothing. */
   waiting(kind: WaitingKind | null): void
   /** Saves the content without touching updatedAt. */
@@ -293,6 +295,7 @@ export class SessionAgentTools {
       isRoutine: this.draft.background === true,
       signal,
       emit: (event) => this.#host.emit(event),
+      turnId: this.#host.turnId?.() ?? null,
       // A tool can't ask with a resolution; the broker logs those itself.
       ask: <R extends AgentRequestResponse>(event: Parameters<ClientToolContext['ask']>[0]) =>
         event.type === 'request-resolved' ? Promise.reject(new Error('A tool can’t resolve a request itself.')) : this.broker.ask<R>(event as RequestEvent, signal),

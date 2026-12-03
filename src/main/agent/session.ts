@@ -401,6 +401,8 @@ export class AgentSession {
       companionName: () => this.#companionName(),
       content: () => this.#content,
       emit: (event) => this.#emit(event),
+      // As produced files do (below): the newest turn with details, else the one streaming.
+      turnId: () => (this.#content ? Object.keys(this.#content.details).at(-1) : undefined) ?? this.#turnId,
       waiting: (kind) => this.#waitingOn(kind),
       persist: () => this.#persist({}, false),
       actWithoutAsking: () => this.#actWithoutAsking,

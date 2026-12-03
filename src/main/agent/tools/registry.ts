@@ -47,6 +47,8 @@ export interface ClientToolContext {
   /** Aborts on Stop; a waiting `ask` then resolves as stopped. */
   signal: AbortSignal
   emit(event: AgentEvent): void
+  /** The reply the tool runs in, for events it adds to that reply (a file it produced); null or absent outside one. */
+  turnId?: string | null
   /** Appends the request to the log, marks the chat as waiting and resolves through agent.respond. */
   ask<R extends AgentRequestResponse>(event: AskableEvent): Promise<R>
 }

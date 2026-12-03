@@ -86,3 +86,79 @@ describe('the companion’s file refs (PK-22)', () => {
     expect(await handoff.resolve('library:lib1')).toMatchObject({ name: 'report.pdf' })
   })
 })
+
+describe('the second review’s fixes', () => {
+  it('takes the newest ready Library file by name, and never a folder', async () => {
+    const dir = tmp()
+    writeFileSync(join(dir, 'new.pdf'), 'new')
+    writeFileSync(join(dir, 'old.pdf'), 'old')
+    const { mkdirSync } = await import('node:fs')
+    mkdirSync(join(dir, 'a-folder'))
+    // Newest first, as the store lists them; the newest one is still being written.
+    const files = [
+      { id: 'writing', name: 'report.pdf', mediaType: 'application/pdf', size: 1, state: 'writing' },
+      { id: 'newer', name: 'report.pdf', mediaType: 'application/pdf', size: 3, state: 'ready' },
+      { id: 'older', name: 'report.pdf', mediaType: 'application/pdf', size: 3, state: 'ready' },
+      { id: 'dir', name: 'a-folder', mediaType: '', size: 0, state: 'ready' },
+    ]
+    const paths: Record<string, string> = { writing: join(dir, 'new.pdf'), newer: join(dir, 'new.pdf'), older: join(dir, 'old.pdf'), dir: join(dir, 'a-folder') }
+    const app = { content: { libraryFiles: { get: (id: string) => files.find((f) => f.id === id) ?? null, listByChat: () => files, pathOf: (id: string) => paths[id] } } } as unknown as AppContext
+    expect(companionFile(app, ctx, 'library:report.pdf').path).toBe(join(dir, 'new.pdf'))
+    expect(() => companionFile(app, ctx, 'library:writing')).toThrow(/ready/)
+    expect(() => companionFile(app, ctx, 'library:dir')).toThrow(/folder, not a file/)
+  })
+
+  it('puts the file card in the reply that made it', async () => {
+    const { app } = appWith(tmp())
+    const emit = vi.fn()
+    await companionHandoff(app, { chatId: 'c1', companionId: 'pip', emit, turnId: 'turn-7' }).deliver({ name: 'a.txt', type: 'text/plain', bytes: new Uint8Array([1]) })
+    expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'file-produced', turnId: 'turn-7' }))
+  })
+
+  it('opens in a normal window when the focused one is private, and says so when there is none', async () => {
+    const { openForCompanion } = await import('../src/main/packs/companionFiles')
+    const { registerOpenWith } = await import('../src/main/openWith')
+    const { app } = appWith(tmp())
+    const opened: unknown[] = []
+    const off = registerOpenWith({ id: 'pack:pdf-tools/pdfs', title: 'PDF tools', owner: 'PDF tools', icon: null, accept: ['application/pdf'], open: (_files, win) => void opened.push(win) })
+    try {
+      const priv = { kind: 'private' }
+      const normal = { kind: 'normal' }
+      const withWindows = (focused: unknown, all: unknown[]): AppContext => ({ ...app, windows: { focused: () => focused, all: () => all } }) as unknown as AppContext
+      await openForCompanion(withWindows(priv, [priv, normal]), ctx, 'library:lib1', undefined)
+      expect(opened).toEqual([normal])
+      await expect(openForCompanion(withWindows(priv, [priv]), ctx, 'library:lib1', undefined)).rejects.toThrow(/not private/)
+    } finally {
+      off()
+    }
+  })
+
+  it('reads a broken escape in an address as it is', async () => {
+    const { lastSegment } = await import('../src/main/packs/runtime')
+    expect(lastSegment('/files/report%E0%A4.pdf')).toBe('report%E0%A4.pdf')
+    expect(lastSegment('/files/My%20report.pdf')).toBe('My report.pdf')
+    expect(lastSegment('/')).toBe('')
+  })
+
+  it('peeks outputs until a call goes through, and revokes grants made for one that didn’t', async () => {
+    const { Outbox } = await import('../src/main/packs/fileRefs')
+    const { OpenedFiles } = await import('../src/main/packs/opened')
+    const box = new Outbox()
+    const ref = box.put('caller', { name: 'a.txt', type: 'text/plain', bytes: new Uint8Array([1]) })
+    expect(box.peek('caller', ref.$file)?.name).toBe('a.txt')
+    expect(box.peek('caller', ref.$file)?.name).toBe('a.txt')
+    expect(box.peek('other', ref.$file)).toBeNull()
+    box.drop('other', [ref.$file])
+    expect(box.peek('caller', ref.$file)).not.toBeNull()
+    box.drop('caller', [ref.$file])
+    expect(box.peek('caller', ref.$file)).toBeNull()
+    const opened = new OpenedFiles()
+    const [grant] = opened.grant('provider', '', [{ name: 'a.txt', type: 'text/plain', size: 1, bytes: new Uint8Array([1]) }])
+    const token = /opened\/([0-9a-f]{32})\//.exec(grant?.url ?? '')?.[1] as string
+    opened.revoke('someone-else', [grant?.url as string])
+    expect(opened.resolve('provider', token)).not.toBeNull()
+    opened.revoke('provider', [grant?.url as string])
+    expect(opened.resolve('provider', token)).toBeNull()
+    expect(() => opened.check([{ name: 'huge', type: '', size: 600 * 1024 * 1024 }])).toThrow(/too big/)
+  })
+})
