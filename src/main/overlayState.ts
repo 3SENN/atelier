@@ -4,7 +4,7 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { surfaceTier, type OverlayDismissReason, type OverlayTier, type Rect, type SurfaceAnchor, type SurfaceId, type SurfacePolicy } from '@shared/overlay'
-import { unionRect } from '@shared/overlayLayout'
+import { growRect, shadowBleed, unionRect } from '@shared/overlayLayout'
 
 // The overlay host's bookkeeping, kept free of Electron so the policy rules
 // are unit-tested (OV-01, OV-02): which instances are open, which
@@ -225,8 +225,10 @@ export class OverlayState {
   /** The window CSS rect the interactive view must cover, or null when nothing is drawn. */
   interactiveUnion(viewport: Rect): Rect | null {
     const rects = this.shown('interactive').map((i) => {
-      const size = this.policyOf(i).size
-      return size === 'fill-window' ? viewport : i.rect
+      const policy = this.policyOf(i)
+      if (policy.size === 'fill-window') return viewport
+      // OV-01a: with room for the surface's shadow, so the view doesn't cut it square.
+      return i.rect && growRect(i.rect, shadowBleed(policy))
     })
     return unionRect(rects)
   }

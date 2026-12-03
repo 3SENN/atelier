@@ -230,8 +230,13 @@ export class OverlayHost {
     this.#finish(instanceId, { instanceId, value })
   }
 
-  dismissed(sender: WebContents, instanceId: string, reason: 'escape' | 'closed'): void {
+  dismissed(sender: WebContents, instanceId: string, reason: 'escape' | 'closed' | 'outside'): void {
     if (!this.#fromTierOf(sender, instanceId)) return
+    // OV-01a: a press beside a surface (in the room left for its shadow) closes only what closes on an outside click.
+    if (reason === 'outside') {
+      const i = this.#state.get(instanceId)
+      if (!i || this.#state.policyOf(i).outsideClick !== 'close') return
+    }
     this.#finish(instanceId, { instanceId, dismissed: reason })
   }
 
@@ -716,7 +721,7 @@ export function registerOverlayIpc(routing: OverlayRouting): void {
     }
     host.resolved(sender, id as string, value)
   })
-  fromOverlay(UI.overlayDismiss, z.tuple([instanceId, z.enum(['escape', 'closed'])]), (host, sender, [id, reason]) => host.dismissed(sender, id as string, reason as 'escape' | 'closed'))
+  fromOverlay(UI.overlayDismiss, z.tuple([instanceId, z.enum(['escape', 'closed', 'outside'])]), (host, sender, [id, reason]) => host.dismissed(sender, id as string, reason as 'escape' | 'closed' | 'outside'))
   fromOverlay(UI.overlayRemoved, z.tuple([instanceId]), (host, sender, [id]) => host.removed(sender, id as string))
 
   // Page-anchored surfaces follow or close as the page scrolls.

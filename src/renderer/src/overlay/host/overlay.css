@@ -11,6 +11,35 @@
   overflow: hidden;
 }
 
+/*
+ * OV-01a: the interactive view leaves only a little room around a surface for
+ * its shadow (SHADOW_BLEED in src/shared/overlayLayout.ts: 16 px for menus,
+ * popovers and dialogs, 8 px for hints that stay over the page), so shadows in
+ * here fade out inside that room. A longer shadow was cut straight at the
+ * view's edge and showed as a grey square behind the rounded corners. The
+ * composite tokens are set again here because :root resolved them with the
+ * longer shadows.
+ */
+.ov-root[data-tier='interactive'] .ov-frame[data-size='fixed'] {
+  --shadow-lg:
+    0 5px 12px light-dark(rgba(46, 36, 24, 0.14), rgba(0, 0, 0, 0.42)),
+    0 1px 3px light-dark(rgba(46, 36, 24, 0.07), rgba(0, 0, 0, 0.3));
+  --shadow-md:
+    0 3px 9px light-dark(rgba(46, 36, 24, 0.1), rgba(0, 0, 0, 0.34)),
+    0 1px 3px light-dark(rgba(46, 36, 24, 0.06), rgba(0, 0, 0, 0.26));
+  --shadow: var(--shadow-md);
+  --shadow-overlay: 0 0 0 1px var(--border-card), var(--shadow-lg);
+  --dlg-shadow: var(--shadow-overlay);
+  --at-shadow: var(--shadow-lg);
+}
+
+.ov-root[data-tier='interactive'] .ov-frame[data-size='fixed'][data-layer='hint'] {
+  --shadow-lg:
+    0 2px 5px light-dark(rgba(46, 36, 24, 0.12), rgba(0, 0, 0, 0.4)),
+    0 1px 2px light-dark(rgba(46, 36, 24, 0.07), rgba(0, 0, 0, 0.3));
+  --shadow-md: var(--shadow-lg);
+}
+
 .ov-root {
   position: fixed;
   inset: 0;
