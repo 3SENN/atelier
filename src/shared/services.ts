@@ -96,6 +96,8 @@ export interface DownloadInfo {
   byAgent: boolean
   mime: string
   tabId: string | null
+  /** Started in a private window: listed in private windows only, and never handed to a companion or a pack's app (SH-32b). */
+  private: boolean
 }
 
 export interface HistoryItem {

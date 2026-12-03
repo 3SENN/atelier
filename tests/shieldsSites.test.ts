@@ -166,6 +166,21 @@ describe('sites kept active (SS-07b)', () => {
     expect(addKeepActive([], 'no spaces allowed')).toBeNull()
     expect(addKeepActive(Array.from({ length: KEEP_ACTIVE_MAX }, (_, i) => `s${i}.example`), 'one.more.example')).toBeNull()
   })
+
+  it('take an IP address, IPv6 too, which the saved list accepts and tabs match', () => {
+    const schema = SETTINGS.tabSleepExceptions.schema
+    const v6 = addKeepActive([], 'http://[::1]:3000/')
+    expect(v6).toEqual(['::1'])
+    expect(addKeepActive([], '[2001:db8::1]')).toEqual(['2001:db8::1'])
+    expect(addKeepActive([], '192.168.1.10')).toEqual(['192.168.1.10'])
+    expect(schema.safeParse(v6).success).toBe(true)
+    expect(schema.safeParse(['192.168.1.10', '2001:db8::1', 'chat.example']).success).toBe(true)
+    expect(keptActive('http://[::1]:3000/app', ['::1'])).toBe(true)
+    // Unbracketed IPv6 isn't an address anyone can type into the bar: it is refused like any other non-site.
+    expect(addKeepActive([], '::1')).toBeNull()
+    expect(schema.safeParse(['Chat.example']).success).toBe(false)
+    expect(schema.safeParse(['a/b']).success).toBe(false)
+  })
 })
 
 describe('defaults, as Brave’s', () => {

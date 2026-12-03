@@ -54,7 +54,8 @@ export function companionFile(app: AppContext, ctx: Pick<ClientToolContext, 'cha
   if (!rest) throw new Error(`"${ref}" isn’t a file ref. Use ${COMPANION_FILE_REFS}.`)
   switch (kind) {
     case 'download': {
-      const all = downloadManager()?.list() ?? []
+      // A private window's downloads are no file of the companion's (SH-32b): chats that can hand files to apps are never private.
+      const all = (downloadManager()?.list() ?? []).filter((x) => !x.private)
       // The list is newest first: by name, the latest finished download of it, else the latest (to say it hasn't finished).
       const d = all.find((x) => x.id === rest) ?? all.find((x) => same(x.filename, rest) && x.state === 'completed') ?? all.find((x) => same(x.filename, rest))
       if (!d) throw new Error(`There is no download "${rest}".`)

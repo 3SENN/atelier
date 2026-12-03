@@ -12,7 +12,7 @@ import { BrowserWindow, app, dialog, nativeImage, shell, webContents as allWebCo
 import type { BetaBrowserStateChange } from '@anthropic-ai/sdk/resources/beta/messages/messages'
 import { etaSeconds, isClearable, nextSpeed, shouldAutoOpen, type DownloadDanger, type DownloadFolderView, type SpeedSample } from '@shared/downloads'
 import type { NotifySpec } from '@shared/notifications'
-import type { DownloadInfo } from '@shared/services'
+import type { AppEvent, DownloadInfo } from '@shared/services'
 import type { DownloadsServiceAdditions, MenuEvent } from '@shared/services/menus'
 import type { DownloadClassifyInput } from '@shared/sites'
 import type { AppContext } from './features/types'
@@ -47,16 +47,35 @@ export function heldFileName(filename: string, id: string): string {
 }
 
 // Defaults for the speed, danger and attribution fields
-const DOWNLOAD_INFO_DEFAULTS: Pick<DownloadInfo, 'speedBps' | 'etaSeconds' | 'danger' | 'byAgent' | 'mime' | 'tabId'> = {
+const DOWNLOAD_INFO_DEFAULTS: Pick<DownloadInfo, 'speedBps' | 'etaSeconds' | 'danger' | 'byAgent' | 'mime' | 'tabId' | 'private'> = {
   speedBps: 0,
   etaSeconds: null,
   danger: 'none',
   byAgent: false,
   mime: '',
   tabId: null,
+  private: false,
 }
 
 export type DownloadStartedEvent = Extract<MenuEvent, { type: 'download-started' }>
+
+/** What goes with a download's state change: a private window's download reaches private chats only (SH-32b). */
+export interface DownloadChangeScope {
+  private: boolean
+}
+
+/** SH-32b: a private window's downloads are listed in private windows only, as Chrome keeps incognito downloads out of normal windows. */
+export function visibleDownloads(items: readonly DownloadInfo[], privateWindow: boolean): DownloadInfo[] {
+  return privateWindow ? [...items] : items.filter((d) => !d.private)
+}
+
+/** An app-wide event as one window hears it: a normal window hears nothing of a private window's downloads. */
+export function downloadEventFor(event: AppEvent, privateWindow: boolean): AppEvent | null {
+  if (privateWindow) return event
+  if (event.type === 'downloads') return { ...event, items: visibleDownloads(event.items, false) }
+  if (event.type === 'download-started' && event.private) return null
+  return event
+}
 
 /** Which tab started a download, and whether an agent run did. */
 export interface DownloadOrigin {
@@ -204,7 +223,7 @@ export function configureDownloads(deps: Partial<DownloadDeps>): void {
  * asks where to save when the person wants that (ST-45), and reports start
  * and finish to the agent as browser_state state changes.
  */
-export class DownloadManager extends EventEmitter<{ changed: [DownloadInfo[]]; stateChange: [BetaBrowserStateChange] }> {
+export class DownloadManager extends EventEmitter<{ changed: [DownloadInfo[]]; stateChange: [BetaBrowserStateChange, DownloadChangeScope] }> {
   readonly #items = new Map<string, Entry>()
   readonly #listPath: string
   readonly #dir: string
@@ -270,9 +289,9 @@ export class DownloadManager extends EventEmitter<{ changed: [DownloadInfo[]]; s
     this.#require(id).item?.cancel()
   }
 
-  /** Clears finished rows; running downloads and files waiting for a decision stay. */
-  clear(): void {
-    for (const [id, entry] of this.#items) if (!entry.choosing && isClearable(entry.info)) this.#items.delete(id)
+  /** Clears finished rows; running downloads and files waiting for a decision stay. `includePrivate`: false in a normal window, which doesn't list private windows' rows. */
+  clear(includePrivate = true): void {
+    for (const [id, entry] of this.#items) if (!entry.choosing && isClearable(entry.info) && (includePrivate || !entry.private)) this.#items.delete(id)
     this.#persist()
     this.#notify(true)
   }
@@ -325,7 +344,7 @@ export class DownloadManager extends EventEmitter<{ changed: [DownloadInfo[]]; s
     if (entry.item) entry.item.cancel()
     else await removeQuietly(entry.held)
     entry.held = null
-    this.emit('stateChange', { type: 'download_failed', download_id: id, url: entry.info.url, error: mainT('downloads.agent.discarded') })
+    this.emit('stateChange', { type: 'download_failed', download_id: id, url: entry.info.url, error: mainT('downloads.agent.discarded') }, this.#scope(entry))
     this.#persist()
     this.#notify(true)
   }
@@ -343,6 +362,10 @@ export class DownloadManager extends EventEmitter<{ changed: [DownloadInfo[]]; s
 
   resetFolder(): void {
     this.#deps.setFolder(null)
+  }
+
+  #scope(entry: Entry): DownloadChangeScope {
+    return { private: entry.private }
   }
 
   #require(id: string): Entry {
@@ -409,6 +432,7 @@ export class DownloadManager extends EventEmitter<{ changed: [DownloadInfo[]]; s
       byAgent: origin.byAgent,
       mime,
       tabId: origin.tabId,
+      private: isPrivate,
     }
     const entry: Entry = { info, item, session, held, choosing: ask, askedWhere: false, meter: null, private: isPrivate }
     this.#items.set(id, entry)
@@ -421,10 +445,10 @@ export class DownloadManager extends EventEmitter<{ changed: [DownloadInfo[]]; s
   /** The row appears: the agent hears of it, and the chrome may open the popover and fly the icon (OV-18, OV-19). */
   #announce(entry: Entry): void {
     const { info } = entry
-    this.emit('stateChange', { type: 'download_started', download_id: info.id, url: info.url })
+    this.emit('stateChange', { type: 'download_started', download_id: info.id, url: info.url }, this.#scope(entry))
     this.#notify(true)
     const autoOpen = shouldAutoOpen({ byAgent: info.byAgent, askedWhere: entry.askedWhere, totalBytes: info.totalBytes, danger: info.danger })
-    this.#deps.broadcast({ type: 'download-started', id: info.id, byAgent: info.byAgent, autoOpen })
+    this.#deps.broadcast({ type: 'download-started', id: info.id, byAgent: info.byAgent, autoOpen, private: entry.private })
   }
 
   /** The save dialog runs while the bytes already arrive in the held file. */
@@ -483,12 +507,12 @@ export class DownloadManager extends EventEmitter<{ changed: [DownloadInfo[]]; s
     if (state !== 'completed') {
       await removeQuietly(entry.held)
       entry.held = null
-      if (!entry.choosing) this.emit('stateChange', { type: 'download_failed', download_id: info.id, url: info.url, error: state })
+      if (!entry.choosing) this.emit('stateChange', { type: 'download_failed', download_id: info.id, url: info.url, error: state }, this.#scope(entry))
     } else if (entry.choosing) {
       // Finished before a place was chosen: #choose moves it.
     } else if (info.danger !== 'none') {
       const danger = mainT(info.danger === 'dangerous' ? 'downloads.agent.dangerous' : 'downloads.agent.uncommon')
-      this.emit('stateChange', { type: 'download_failed', download_id: info.id, url: info.url, error: mainT('downloads.agent.held', { danger }) })
+      this.emit('stateChange', { type: 'download_failed', download_id: info.id, url: info.url, error: mainT('downloads.agent.held', { danger }) }, this.#scope(entry))
       if (!this.#deps.appFocused()) {
         this.#deps.notify({ category: 'downloads', title: mainT('downloads.notify.review'), body: mainT('downloads.notify.reviewBody', { name: info.filename }), target: { url: 'atelier://downloads' } })
       }
@@ -517,13 +541,13 @@ export class DownloadManager extends EventEmitter<{ changed: [DownloadInfo[]]; s
       } catch (err) {
         log.warn('downloads', 'Moving a finished download into place failed', { error: errorMessage(err) })
         info.state = 'interrupted'
-        this.emit('stateChange', { type: 'download_failed', download_id: info.id, url: info.url, error: mainT('downloads.error.move') })
+        this.emit('stateChange', { type: 'download_failed', download_id: info.id, url: info.url, error: mainT('downloads.error.move') }, this.#scope(entry))
         this.#persist()
         this.#notify(true)
         return
       }
     }
-    this.emit('stateChange', { type: 'download_completed', download_id: info.id, url: info.url, path: info.path, size_bytes: info.receivedBytes })
+    this.emit('stateChange', { type: 'download_completed', download_id: info.id, url: info.url, path: info.path, size_bytes: info.receivedBytes }, this.#scope(entry))
     if (!this.#deps.appFocused()) {
       this.#deps.notify({ category: 'downloads', title: mainT('downloads.notify.done'), body: info.filename, target: { url: 'atelier://downloads', ...(info.tabId ? { tabId: info.tabId } : {}) } })
     }
@@ -542,7 +566,8 @@ export class DownloadManager extends EventEmitter<{ changed: [DownloadInfo[]]; s
     for (const raw of saved as DownloadInfo[]) {
       if (typeof raw?.id !== 'string') continue
       // Files saved by older versions lack these fields; they get the defaults.
-      const info: DownloadInfo = { ...DOWNLOAD_INFO_DEFAULTS, ...raw, speedBps: 0, etaSeconds: null }
+      // Private windows' rows are never saved; a hand-edited file can't make one either.
+      const info: DownloadInfo = { ...DOWNLOAD_INFO_DEFAULTS, ...raw, speedBps: 0, etaSeconds: null, private: false }
       if (info.state === 'progressing') info.state = 'interrupted'
       let held: string | null = null
       if (info.danger !== 'none') {

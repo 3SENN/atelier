@@ -422,6 +422,24 @@ describe('agent host', () => {
     expect(cut.chats.summary(id2)?.needsInput).toBe(true)
   })
 
+  it('tells only private chats about a private window’s downloads (SH-32b)', async () => {
+    const hold = gate()
+    const t = setup((request) => (request.messages.length === 1 ? { tools: [{ name: 'list_tabs', input: {} }], gate: hold.promise } : { text: 'Done.' }))
+    const open = t.host.start('Open chat')
+    const secret = t.host.start('Private chat', { private: true })
+    await until(() => t.host.isRunning(open) && t.host.isRunning(secret), 'both running')
+    t.host.stateChange({ type: 'download_started', download_id: 'dl-open', url: 'https://files.example.com/open.pdf' })
+    t.host.stateChange({ type: 'download_started', download_id: 'dl-private', url: 'https://files.example.com/secret.pdf' }, { private: true })
+    hold.open()
+    await until(() => !t.host.isRunning(open) && !t.host.isRunning(secret), 'both done')
+    // What each chat sent back after list_tabs: its browser_state with the changes it heard.
+    const after = (first: string): string => JSON.stringify(t.requests.find((r) => r.messages.length > 1 && JSON.stringify(r.messages[0]).includes(first))?.messages ?? null)
+    expect(after('Open chat')).toContain('dl-open')
+    expect(after('Open chat')).not.toContain('dl-private')
+    expect(after('Private chat')).toContain('dl-open')
+    expect(after('Private chat')).toContain('dl-private')
+  })
+
   it('runs routines as background chats of their companion, without tabs', async () => {
     const t = setup(() => ({ text: 'Morning brief.' }))
     const nova = t.companions.create({ presetId: 'nova', activate: false })
