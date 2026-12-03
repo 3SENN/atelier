@@ -1,0 +1,182 @@
+<!doctype html>
+<!-- Copyright (c) 2026 The Atelier Authors. All rights reserved.
+   - This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this file,
+   - You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>PDF tools</title>
+    <link rel="icon" href="./icon.svg" />
+    <link rel="stylesheet" href="/__atelier/kit/1/atelier-kit/ui.css" />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./main.js"></script>
+  </head>
+  <body>
+    <div class="shell">
+      <header class="bar">
+        <div class="bar__title">
+          <h1 id="title" class="bar__name" data-t>PDF tools</h1>
+          <p id="meta" class="bar__meta ax-num" hidden></p>
+        </div>
+        <span class="ax-spacer"></span>
+        <button id="add" class="ax-btn" type="button">
+          <svg data-icon="add" class="ax-icon"></svg><span data-t>Add files…</span>
+        </button>
+        <button id="save" class="ax-btn ax-btn--primary" type="button" disabled>
+          <svg data-icon="save" class="ax-icon"></svg><span data-t>Save PDF…</span>
+        </button>
+      </header>
+
+      <div id="tools" class="tools" hidden>
+        <span id="count" class="tools__count ax-num"></span>
+        <button id="select-all" class="ax-btn ax-btn--ghost ax-btn--sm" type="button" data-t>Select all</button>
+        <button id="select-none" class="ax-btn ax-btn--ghost ax-btn--sm" type="button" hidden data-t>Clear selection</button>
+        <span class="tools__sep" aria-hidden="true"></span>
+        <div class="tools__actions" role="group" aria-label="Selected pages" data-t-label>
+          <button id="rotate-left" class="ax-btn ax-btn--icon ax-btn--sm" type="button" aria-label="Turn left" data-t-label disabled>
+            <svg data-icon="left" class="ax-icon"></svg>
+          </button>
+          <button id="rotate-right" class="ax-btn ax-btn--icon ax-btn--sm" type="button" aria-label="Turn right" data-t-label disabled>
+            <svg data-icon="right" class="ax-icon"></svg>
+          </button>
+          <button id="move-earlier" class="ax-btn ax-btn--icon ax-btn--sm" type="button" aria-label="Move earlier" data-t-label disabled>
+            <svg data-icon="earlier" class="ax-icon"></svg>
+          </button>
+          <button id="move-later" class="ax-btn ax-btn--icon ax-btn--sm" type="button" aria-label="Move later" data-t-label disabled>
+            <svg data-icon="later" class="ax-icon"></svg>
+          </button>
+          <button id="delete" class="ax-btn ax-btn--icon ax-btn--sm" type="button" aria-label="Remove pages" data-t-label disabled>
+            <svg data-icon="delete" class="ax-icon"></svg>
+          </button>
+        </div>
+        <span class="ax-spacer"></span>
+        <button id="undo" class="ax-btn ax-btn--ghost ax-btn--sm" type="button" disabled>
+          <svg data-icon="undo" class="ax-icon"></svg><span data-t>Undo</span>
+        </button>
+        <button id="clear" class="ax-btn ax-btn--ghost ax-btn--sm" type="button" data-t>Remove all</button>
+      </div>
+
+      <div class="notices">
+        <div id="message" class="ax-notice message" role="status" hidden>
+          <p id="message-text" class="message__text"></p>
+          <button id="message-undo" class="ax-btn ax-btn--sm" type="button" hidden data-t>Undo</button>
+          <button id="message-close" class="ax-btn ax-btn--ghost ax-btn--icon ax-btn--sm" type="button" aria-label="Close" data-t-label>
+            <svg data-icon="close" class="ax-icon"></svg>
+          </button>
+        </div>
+        <div id="busy" class="busy" hidden>
+          <span id="busy-text" class="busy__text"></span>
+          <progress id="busy-progress" class="ax-progress busy__bar" max="1" aria-labelledby="busy-text"></progress>
+          <button id="busy-stop" class="ax-btn ax-btn--ghost ax-btn--sm" type="button" hidden data-t>Stop</button>
+        </div>
+      </div>
+
+      <main id="main" class="main">
+        <section id="start" class="start ax-empty" aria-labelledby="start-title">
+          <svg data-icon="pages" class="ax-icon"></svg>
+          <h2 id="start-title" class="ax-empty__title" data-t>Add PDFs or pictures</h2>
+          <p data-t>Merge PDFs, put their pages in a new order, turn them, take some out or split them up. PNG and JPEG pictures become pages too.</p>
+          <p class="start__how">
+            <span data-t>Drop files here, or paste with</span>
+            <kbd id="paste-key" class="ax-kbd">Ctrl+V</kbd>.
+          </p>
+          <button id="start-add" class="ax-btn ax-btn--primary ax-btn--lg" type="button" data-t>Add files…</button>
+          <p class="start__private ax-small">
+            <svg data-icon="lock" class="ax-icon"></svg>
+            <span data-t>Your files stay on this computer. PDF tools works on them right here and sends nothing anywhere.</span>
+          </p>
+        </section>
+
+        <div id="work" class="work" hidden>
+          <div id="scroller" class="scroller">
+            <div class="scroller__inner">
+              <ul id="pages" class="pages" role="listbox" aria-multiselectable="true" aria-label="Pages" data-t-label aria-describedby="pages-help" tabindex="0"></ul>
+              <div id="marker" class="marker" hidden></div>
+            </div>
+            <p id="pages-help" class="ax-sr-only"></p>
+          </div>
+
+          <aside id="panel" class="panel" aria-labelledby="panel-title">
+            <h2 id="panel-title" class="ax-sr-only" data-t>Saving</h2>
+
+            <section class="panel__group" aria-labelledby="options-title">
+              <h3 id="options-title" class="panel__title" data-t>When saving</h3>
+              <label class="panel__switch">
+                <span data-t>Remove document details</span>
+                <input id="opt-info" class="ax-switch" type="checkbox" role="switch" aria-describedby="opt-info-hint" />
+              </label>
+              <p id="opt-info-hint" class="ax-hint" data-t>Leaves out the title, author, the programs that made it, the dates and where photos were taken. The pages look the same.</p>
+              <label class="panel__switch">
+                <span data-t>Number the pages</span>
+                <input id="opt-numbers" class="ax-switch" type="checkbox" role="switch" aria-describedby="opt-numbers-hint" />
+              </label>
+              <p id="opt-numbers-hint" class="ax-hint" data-t>A small number at the bottom of each page.</p>
+            </section>
+
+            <section class="panel__group" aria-labelledby="extract-title">
+              <h3 id="extract-title" class="panel__title" data-t>Selected pages</h3>
+              <p id="extract-hint" class="ax-hint"></p>
+              <button id="extract" class="ax-btn ax-btn--full" type="button" aria-describedby="extract-hint" disabled>
+                <svg data-icon="extract" class="ax-icon"></svg><span data-t>Save as a new PDF…</span>
+              </button>
+            </section>
+
+            <section class="panel__group" aria-labelledby="split-title">
+              <h3 id="split-title" class="panel__title" data-t>Split</h3>
+              <div id="split-mode" class="ax-segmented ax-segmented--full" role="radiogroup" aria-labelledby="split-title">
+                <button type="button" role="radio" aria-checked="true" data-value="pages" data-t>Every page</button>
+                <button type="button" role="radio" aria-checked="false" tabindex="-1" data-value="ranges" data-t>By ranges</button>
+              </div>
+              <div id="ranges-field" class="ax-field" hidden>
+                <label class="panel__label" for="ranges" data-t>Pages for each PDF</label>
+                <input id="ranges" class="ax-input" type="text" placeholder="1-3, 4-8" autocomplete="off" spellcheck="false" aria-describedby="split-hint" />
+              </div>
+              <p id="split-hint" class="ax-hint" aria-live="polite"></p>
+              <button id="split" class="ax-btn ax-btn--full" type="button" aria-describedby="split-hint">
+                <svg data-icon="split" class="ax-icon"></svg><span data-t>Split into PDFs…</span>
+              </button>
+            </section>
+
+            <section class="panel__group" aria-labelledby="pictures-title">
+              <h3 id="pictures-title" class="panel__title" data-t>Pictures</h3>
+              <div id="picture-type" class="ax-segmented ax-segmented--full" role="radiogroup" aria-label="Picture format" data-t-label>
+                <button type="button" role="radio" aria-checked="true" data-value="png">PNG</button>
+                <button type="button" role="radio" aria-checked="false" tabindex="-1" data-value="jpeg">JPEG</button>
+              </div>
+              <div class="ax-field">
+                <label class="panel__label" for="picture-dpi" data-t>Sharpness</label>
+                <select id="picture-dpi" class="ax-select">
+                  <option value="96" data-t>Screen (96 dpi)</option>
+                  <option value="150" data-t>Documents (150 dpi)</option>
+                  <option value="300" data-t>Print (300 dpi)</option>
+                </select>
+              </div>
+              <label class="ax-check">
+                <input id="picture-selected" type="checkbox" />
+                <span data-t>Only the selected pages</span>
+              </label>
+              <p id="pictures-hint" class="ax-hint"></p>
+              <button id="pictures" class="ax-btn ax-btn--full" type="button" aria-describedby="pictures-hint">
+                <svg data-icon="picture" class="ax-icon"></svg><span data-t>Save as pictures…</span>
+              </button>
+            </section>
+
+            <p class="panel__note ax-small">
+              <svg data-icon="lock" class="ax-icon"></svg>
+              <span data-t>Everything happens on this computer. Bookmarks, fillable form fields and links between pages aren’t carried over to the new PDF.</span>
+            </p>
+          </aside>
+        </div>
+      </main>
+    </div>
+
+    <div id="drop" class="drop" hidden aria-hidden="true">
+      <p class="drop__text" data-t>Drop to add</p>
+    </div>
+    <p id="live" class="ax-sr-only" role="status" aria-live="polite"></p>
+    <input id="file-input" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" multiple hidden />
+  </body>
+</html>

@@ -1,0 +1,26 @@
+<!-- Copyright (c) 2026 The Atelier Authors. All rights reserved.
+   - This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this file,
+   - You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<!-- PDF tools' icon: a page with a turned-down corner in front of another, on a
+     tile like Data tools'. It is shown as an image, so it can't read the page's
+     tokens; it has its own light and dark colours. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>PDF tools</title>
+  <style>
+    .tile { fill: #c4513e; }
+    .back { fill: #ffffff; fill-opacity: 0.38; }
+    .page { fill: #ffffff; }
+    .fold { fill: #c4513e; fill-opacity: 0.32; }
+    .line { fill: none; stroke: #c4513e; stroke-width: 3; stroke-linecap: round; }
+    @media (prefers-color-scheme: dark) {
+      .tile, .fold { fill: #e06a55; }
+      .line { stroke: #e06a55; }
+    }
+  </style>
+  <rect class="tile" x="4" y="4" width="56" height="56" rx="14" />
+  <path class="back" d="M21 12h12l7 7v20a3 3 0 0 1-3 3H21a3 3 0 0 1-3-3V15a3 3 0 0 1 3-3z" />
+  <path class="page" d="M28 19h12l7 7v20a3 3 0 0 1-3 3H28a3 3 0 0 1-3-3V22a3 3 0 0 1 3-3z" />
+  <path class="fold" d="M40 19v7h7z" />
+  <path class="line" d="M30 35h12M30 41h8" />
+</svg>
