@@ -2,6 +2,10 @@
 
 All notable changes to Atelier. Versions follow [semantic versioning](https://semver.org/); dates are release dates.
 
+## Unreleased
+
+- **Your phone, linked.** Pair Atelier on your iPhone in Settings › Your phone: scan the code or type the six digits it shows. Over your own Wi-Fi, with no server in between, the phone can then see your tabs and send pages here, talk to your companion, use your engines, hand tasks over and answer what your companion needs you for. Your companion here can ask the phone for a photo, a scan or where it is, and the phone asks you each time. Each phone has its own switches, a private window's tabs and chats never reach it, and unpairing ends the link on both sides.
+
 ## 1.9.0 (2026-12-03) — Tidier tabs, stronger privacy
 
 - **Tidy tabs.** One action closes duplicate tabs, groups loose tabs by site or topic and folds away groups you haven’t used for an hour, with one Undo for all of it. It never touches pinned tabs, the tab you’re on, tabs playing sound or sharing your camera, tabs your companion is using, or tabs with something typed in. Find it in the sidebar’s and tab strip’s menus, the Tabs menu and the command bar.
