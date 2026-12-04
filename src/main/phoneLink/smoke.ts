@@ -123,7 +123,8 @@ const checks: SmokeCheck[] = [
         `tabs.list misses the smoke tab: ${JSON.stringify(tabs.b)}`,
       )
 
-      const sent = await phone.ask('companion.send', { text: 'Hello from the phone link smoke check' })
+      // Short, so the chat's title fits its sidebar row in the layout audit that runs later.
+      const sent = await phone.ask('companion.send', { text: 'Hello from the phone' })
       assert(sent.ok, `companion.send: ${JSON.stringify(sent.b)}`)
       await waitFor(() => phone.events.some((e) => e.t === 'companion.done' && e.b.run === sent.b.run), 15_000, 'the companion’s answer on the phone')
       const done = phone.events.find((e) => e.t === 'companion.done' && e.b.run === sent.b.run)

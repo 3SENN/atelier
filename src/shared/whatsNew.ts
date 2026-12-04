@@ -12,6 +12,21 @@ import type { WhatsNewEntry } from './updates'
 // card combines every entry since the version you last saw.
 export const WHATS_NEW: readonly WhatsNewEntry[] = [
   {
+    version: '1.9.1',
+    date: '2026-12-04',
+    title: 'Your phone, linked',
+    highlights: [
+      {
+        title: 'Your iPhone, paired',
+        body: `Pair ${BRAND_NAME} on your iPhone in Settings › Your phone: scan the code or type the six digits. Over your own Wi-Fi, with no server in between, your phone sees your tabs, talks to your companion and uses your engines.`,
+      },
+      {
+        title: 'Your phone helps out',
+        body: 'Your companion can ask your phone for a photo, a scan or where it is, and hand it a page or a task. The phone asks you each time, and a private window’s tabs and chats never reach it.',
+      },
+    ],
+  },
+  {
     version: '1.9.0',
     date: '2026-12-03',
     title: 'Tidier tabs, stronger privacy',

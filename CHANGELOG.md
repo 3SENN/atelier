@@ -2,7 +2,7 @@
 
 All notable changes to Atelier. Versions follow [semantic versioning](https://semver.org/); dates are release dates.
 
-## Unreleased
+## 1.9.1 (2026-12-04) — Your phone, linked
 
 - **Your phone, linked.** Pair Atelier on your iPhone in Settings › Your phone: scan the code or type the six digits it shows. Over your own Wi-Fi, with no server in between, the phone can then see your tabs and send pages here, talk to your companion, use your engines, hand tasks over and answer what your companion needs you for. Your companion here can ask the phone for a photo, a scan or where it is, and the phone asks you each time. Each phone has its own switches, a private window's tabs and chats never reach it, and unpairing ends the link on both sides.
 
