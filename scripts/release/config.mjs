@@ -129,9 +129,12 @@ export function releaseSettings(env = process.env, platform = process.platform) 
   const name = text(env, 'ATELIER_RELEASE_REPO')
   const repo = REPO_PART.test(owner) && REPO_PART.test(name) ? { owner, name } : null
   const signing = signingPlan(env, platform)
-  // Squirrel.Mac and Windows only install signed updates; an AppImage needs no
-  // signature (a deb can't self-update at all, which the update machine reports at runtime).
-  const canInstallUpdates = platform === 'linux' || signing.identity !== null
+  // Only Squirrel.Mac needs a signed app to install an update. On Windows, electron-updater checks
+  // the downloaded installer against latest.yml's SHA-512, and checks its signature too only when
+  // the build was signed (electron-builder then writes publisherName into app-update.yml). An
+  // AppImage needs no signature either (a deb can't self-update at all, which the update machine
+  // reports at runtime).
+  const canInstallUpdates = platform !== 'darwin' || signing.identity !== null
   const email = text(env, 'ATELIER_SUPPORT_EMAIL')
   const checksForUpdates = repo !== null && channel !== 'dev' && text(env, 'ATELIER_UPDATES') !== '0'
   return {
@@ -139,7 +142,7 @@ export function releaseSettings(env = process.env, platform = process.platform) 
     // A public build is one anyone may download: it takes updates from the public repo.
     publicRelease,
     updatesEnabled: checksForUpdates && canInstallUpdates,
-    // An unsigned macOS or Windows build can't install an update, so it only says a newer release is out.
+    // An unsigned macOS build can't install an update, so it only says a newer release is out.
     updateNotices: checksForUpdates && !canInstallUpdates,
     supportEmail: EMAIL.test(email) ? email : '',
     website: website(text(env, 'ATELIER_WEBSITE')),

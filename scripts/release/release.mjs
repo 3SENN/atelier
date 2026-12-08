@@ -101,7 +101,8 @@ function preflight(version, settings, opts, env) {
   if (!settings.repo) fail('publishing needs ATELIER_RELEASE_OWNER and ATELIER_RELEASE_REPO')
   if (!env.GH_TOKEN && !env.GITHUB_TOKEN) fail('publishing needs GH_TOKEN')
   if (spawnSync('gh', ['--version'], { stdio: 'ignore' }).status !== 0) fail('publishing uploads with the GitHub CLI (gh); install it first')
-  // An unsigned macOS or Windows build can't update itself and alarms Gatekeeper and SmartScreen.
+  // An unsigned macOS build can't update itself and alarms Gatekeeper; an unsigned Windows
+  // installer updates itself but alarms SmartScreen on a first install.
   if (opts.platform !== 'linux' && !settings.signing.identity) fail('a published macOS or Windows build must be signed (docs/release.md, Signing)')
   if (opts.platform === 'darwin' && !settings.signing.notarize) fail('a published macOS build must be notarized (APPLE_API_KEY…, APPLE_ID… or APPLE_KEYCHAIN_PROFILE)')
 }

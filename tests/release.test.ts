@@ -146,33 +146,37 @@ describe('release settings from env', () => {
     expect(buildEnv(releaseSettings({ ATELIER_PUBLIC_RELEASE: '1' }, 'darwin'), { ATELIER_PUBLIC_RELEASE: '1' }).ATELIER_PUBLIC_RELEASE).toBe('1')
   })
 
-  it('turns updates on only with a publish target, a release channel and a signature', () => {
+  it('turns updates on only with a publish target and a release channel, and on macOS a signature', () => {
     expect(releaseSettings({ ...PUBLISH, ...SIGNED_MAC }, 'darwin').updatesEnabled).toBe(true)
     expect(releaseSettings({ ...PUBLISH }, 'darwin').updatesEnabled).toBe(false)
     expect(releaseSettings({ ...SIGNED_MAC, ATELIER_CHANNEL: 'stable' }, 'darwin').updatesEnabled).toBe(false)
     expect(releaseSettings({ ...PUBLISH, ...SIGNED_MAC, ATELIER_CHANNEL: 'dev' }, 'darwin').updatesEnabled).toBe(false)
     expect(releaseSettings({ ...PUBLISH, ...SIGNED_MAC, ATELIER_UPDATES: '0' }, 'darwin').updatesEnabled).toBe(false)
     expect(releaseSettings({ ...PUBLISH, ...AZURE }, 'win32').updatesEnabled).toBe(true)
-    expect(releaseSettings({ ...PUBLISH }, 'win32').updatesEnabled).toBe(false)
-    // An AppImage updates without code signing.
+    // electron-updater installs an unsigned NSIS update, checked against latest.yml's SHA-512, and an AppImage needs no signing.
+    expect(releaseSettings({ ...PUBLISH }, 'win32').updatesEnabled).toBe(true)
     expect(releaseSettings({ ...PUBLISH }, 'linux').updatesEnabled).toBe(true)
+    expect(releaseSettings({ ...PUBLISH, ATELIER_UPDATES: '0' }, 'win32').updatesEnabled).toBe(false)
+    expect(releaseSettings({ ...PUBLISH, ATELIER_CHANNEL: 'dev' }, 'win32').updatesEnabled).toBe(false)
+    expect(releaseSettings({ ATELIER_CHANNEL: 'stable' }, 'win32').updatesEnabled).toBe(false)
     expect(releaseSettings({ ...PUBLISH, ATELIER_RELEASE_OWNER: 'bad owner' }, 'linux').repo).toBeNull()
   })
 
-  it('lets an unsigned macOS or Windows release announce updates it cannot install', () => {
-    for (const platform of ['win32', 'darwin']) {
-      expect(releaseSettings({ ...PUBLISH }, platform)).toMatchObject({ updatesEnabled: false, updateNotices: true })
-      expect(appRelease({ ...PUBLISH }, platform).release).toMatchObject({ updatesEnabled: false, updateNotices: true })
-    }
+  it('lets an unsigned macOS release announce updates it cannot install', () => {
+    expect(releaseSettings({ ...PUBLISH }, 'darwin')).toMatchObject({ updatesEnabled: false, updateNotices: true })
+    expect(appRelease({ ...PUBLISH }, 'darwin').release).toMatchObject({ updatesEnabled: false, updateNotices: true })
     // The build tools keep the choice: electron-vite computes the same defines from this env.
-    expect(buildEnv(releaseSettings({ ...PUBLISH }, 'win32'), { ...PUBLISH }).ATELIER_UPDATES).toBeUndefined()
-    expect(buildEnv(releaseSettings({}, 'win32'), {}).ATELIER_UPDATES).toBe('0')
-    // Signed builds install updates themselves; ATELIER_UPDATES=0, a dev build and a build without a repo stay silent.
-    expect(releaseSettings({ ...PUBLISH, ...AZURE }, 'win32').updateNotices).toBe(false)
-    expect(releaseSettings({ ...PUBLISH }, 'linux').updateNotices).toBe(false)
-    expect(releaseSettings({ ...PUBLISH, ATELIER_UPDATES: '0' }, 'win32').updateNotices).toBe(false)
-    expect(releaseSettings({ ...PUBLISH, ATELIER_CHANNEL: 'dev' }, 'win32').updateNotices).toBe(false)
-    expect(releaseSettings({ ATELIER_CHANNEL: 'stable' }, 'win32').updateNotices).toBe(false)
+    expect(buildEnv(releaseSettings({ ...PUBLISH }, 'darwin'), { ...PUBLISH }).ATELIER_UPDATES).toBeUndefined()
+    expect(buildEnv(releaseSettings({}, 'darwin'), {}).ATELIER_UPDATES).toBe('0')
+    // Builds that install updates themselves never only announce; ATELIER_UPDATES=0, a dev build and a build without a repo stay silent.
+    expect(releaseSettings({ ...PUBLISH, ...SIGNED_MAC }, 'darwin').updateNotices).toBe(false)
+    for (const platform of ['win32', 'linux']) {
+      expect(releaseSettings({ ...PUBLISH }, platform)).toMatchObject({ updatesEnabled: true, updateNotices: false })
+      expect(appRelease({ ...PUBLISH }, platform).release).toMatchObject({ updatesEnabled: true, updateNotices: false })
+    }
+    expect(releaseSettings({ ...PUBLISH, ATELIER_UPDATES: '0' }, 'darwin').updateNotices).toBe(false)
+    expect(releaseSettings({ ...PUBLISH, ATELIER_CHANNEL: 'dev' }, 'darwin').updateNotices).toBe(false)
+    expect(releaseSettings({ ATELIER_CHANNEL: 'stable' }, 'darwin').updateNotices).toBe(false)
   })
 
   it('keeps only a plausible email and an https website', () => {

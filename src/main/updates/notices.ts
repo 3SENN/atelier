@@ -8,7 +8,7 @@ import type { UpdaterBackend, UpdaterBackendEvents } from './backend'
 import { compareVersions, parseVersion } from './supportFeed'
 
 // Update notices (UP-01): a build that can't install updates itself (an
-// unsigned macOS or Windows build) still looks for a newer release, and says
+// unsigned macOS build) still looks for a newer release, and says
 // so. It reads the same feed electron-updater would, the latest GitHub
 // release's latest.yml, and only compares versions: nothing is downloaded or
 // installed. The person gets the release page and runs the installer.
