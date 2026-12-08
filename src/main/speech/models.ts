@@ -93,6 +93,8 @@ export class ModelManager {
   readonly #failed = new Map<LocalModelId, string>()
   /** Ready models, once checked; a download or removal clears the entry. */
   readonly #ready = new Map<LocalModelId, boolean>()
+  /** Removals in progress: a download asked for meanwhile waits for it. */
+  readonly #removing = new Map<LocalModelId, Promise<void>>()
 
   readonly #catalog: Readonly<Record<LocalModelId, readonly ModelFile[]>>
 
@@ -162,21 +164,32 @@ export class ModelManager {
     void this.#emit(id)
   }
 
-  /** Downloads what's missing; resolves when done (or rejects with why). A second call joins the first. */
+  /**
+   * Downloads what's missing; resolves when done or cancelled, rejects with why it failed. A second call
+   * joins the first; one made while a cancelled run or a removal is still settling starts after it, so
+   * two runs never write the same file.
+   */
   download(id: LocalModelId): Promise<void> {
+    const removing = this.#removing.get(id)
+    if (removing) return removing.catch(() => undefined).then(() => this.download(id))
     const running = this.#running.get(id)
-    if (running) return running.done
+    if (running) return running.abort.signal.aborted ? running.done.then(() => this.download(id)) : running.done
+    // After the helper failed to load it, the files on disk are hashed again rather than trusted: a damaged one is fetched anew.
+    const recheck = this.#failed.has(id)
     this.#failed.delete(id)
     this.#ready.delete(id)
     const run: Running = { abort: new AbortController(), done: Promise.resolve(), received: 0 }
-    run.done = this.#download(id, run).then(
+    run.done = this.#download(id, run, recheck).then(
       () => {
         this.#running.delete(id)
         void this.#emit(id)
       },
       (err: unknown) => {
         this.#running.delete(id)
-        if (!run.abort.signal.aborted) this.#failed.set(id, err instanceof Error ? err.message : String(err))
+        void this.#emit(id)
+        // Cancel and Remove end it on purpose: not a failure to report.
+        if (run.abort.signal.aborted) return
+        this.#failed.set(id, err instanceof Error ? err.message : String(err))
         void this.#emit(id)
         throw err
       },
@@ -191,14 +204,28 @@ export class ModelManager {
     this.#running.get(id)?.abort.abort()
   }
 
-  /** Deletes a model's files. */
-  async remove(id: LocalModelId): Promise<void> {
-    this.cancel(id)
-    await this.#running.get(id)?.done.catch(() => undefined)
-    await rm(this.#dir(id), { recursive: true, force: true })
-    this.#failed.delete(id)
-    this.#ready.set(id, false)
-    void this.#emit(id)
+  /** Deletes a model's files (a download running is stopped first). */
+  remove(id: LocalModelId): Promise<void> {
+    const pending = this.#removing.get(id)
+    if (pending) return pending
+    const run = (async () => {
+      this.cancel(id)
+      await this.#running.get(id)?.done.catch(() => undefined)
+      try {
+        await rm(this.#dir(id), { recursive: true, force: true })
+      } catch (err) {
+        // Some files may be gone: what's left is checked again next time.
+        this.#ready.delete(id)
+        throw new Error(`The model’s files couldn’t all be deleted (${err instanceof Error ? err.message : String(err)}). Try again in a minute.`)
+      }
+      this.#failed.delete(id)
+      this.#ready.set(id, false)
+    })().finally(() => {
+      this.#removing.delete(id)
+      void this.#emit(id)
+    })
+    this.#removing.set(id, run)
+    return run
   }
 
   async #emit(id: LocalModelId): Promise<void> {
@@ -206,17 +233,29 @@ export class ModelManager {
     this.#deps.onChange(await this.status(id))
   }
 
-  async #download(id: LocalModelId, run: Running): Promise<void> {
+  async #download(id: LocalModelId, run: Running, recheck: boolean): Promise<void> {
     const dir = this.#dir(id)
     await mkdir(dir, { recursive: true })
     const verified = await this.#verified(id)
     const files = this.#catalog[id]
-    // Whatever is already in place counts as received.
+    // Whatever is already in place counts as received (hashed again when the helper couldn't load it).
     const todo: ModelFile[] = []
     for (const f of files) {
-      const size = await stat(join(dir, f.name)).then((s) => s.size, () => -1)
-      if (size === f.bytes && verified[f.name] === f.sha256) run.received += f.bytes
-      else todo.push(f)
+      const path = join(dir, f.name)
+      const size = await stat(path).then((s) => s.size, () => -1)
+      let ok = size === f.bytes && verified[f.name] === f.sha256
+      if (ok && recheck) {
+        const hash = createHash('sha256')
+        await hashFile(path, hash)
+        ok = hash.digest('hex') === f.sha256
+      }
+      if (run.abort.signal.aborted) throw new Error('Cancelled.')
+      if (ok) run.received += f.bytes
+      else {
+        delete verified[f.name]
+        await rm(path, { force: true })
+        todo.push(f)
+      }
     }
     const needed = todo.reduce((n, f) => n + f.bytes, 0)
     const free = await statfs(dir).then((s) => s.bavail * s.bsize, () => Number.POSITIVE_INFINITY)

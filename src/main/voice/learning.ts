@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { LearnedWord, SiteHabits } from './cleanup'
+import { isCommonWord, type LearnedWord, type SiteHabits } from './cleanup'
 
 // Learning from corrections (MV-17), the pure part: what the person changed
 // in a dictation right after it was typed, as word fixes ("cooper netties" →
@@ -82,13 +82,20 @@ export function soundsAlike(from: string, to: string): boolean {
   return distance(a, b) <= Math.max(1, Math.floor(Math.min(a.length, b.length) / 4))
 }
 
+const NEGATION = /^(?:not|no|never|nothing|none|nobody|nowhere|neither|nor|cannot|niet|geen|nooit|niets|niemand|nergens|noch)$|n['’]t$/i
+
+/** How many words say "not" in a stretch. */
+function negations(words: readonly string[]): number {
+  return words.filter((w) => NEGATION.test(w)).length
+}
+
 /** Words with where they sit, for the diff. */
 function tokens(text: string): string[] {
   return [...text.matchAll(WORD)].map((m) => m[0])
 }
 
-/** The changed stretches between two word lists (longest common subsequence). */
-function diffChunks(a: readonly string[], b: readonly string[]): Array<{ from: string[]; to: string[] }> {
+/** The changed stretches between two word lists (longest common subsequence); `at` is where the stretch sits in `b`. */
+function diffChunks(a: readonly string[], b: readonly string[]): Array<{ from: string[]; to: string[]; at: number }> {
   const n = a.length
   const m = b.length
   // Dictations are short; a field over this is not worth diffing.
@@ -96,10 +103,10 @@ function diffChunks(a: readonly string[], b: readonly string[]): Array<{ from: s
   const eq = (x: string, y: string): boolean => x === y
   const lcs: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0))
   for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) lcs[i]![j] = eq(a[i]!, b[j]!) ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!)
-  const chunks: Array<{ from: string[]; to: string[] }> = []
+  const chunks: Array<{ from: string[]; to: string[]; at: number }> = []
   let i = 0
   let j = 0
-  let cur: { from: string[]; to: string[] } | null = null
+  let cur: { from: string[]; to: string[]; at: number } | null = null
   while (i < n || j < m) {
     if (i < n && j < m && eq(a[i]!, b[j]!)) {
       if (cur) chunks.push(cur)
@@ -107,10 +114,10 @@ function diffChunks(a: readonly string[], b: readonly string[]): Array<{ from: s
       i++
       j++
     } else if (j < m && (i >= n || lcs[i]![j + 1]! >= lcs[i + 1]![j]!)) {
-      cur ??= { from: [], to: [] }
+      cur ??= { from: [], to: [], at: j }
       cur.to.push(b[j++]!)
     } else {
-      cur ??= { from: [], to: [] }
+      cur ??= { from: [], to: [], at: j }
       cur.from.push(a[i++]!)
     }
   }
@@ -132,6 +139,8 @@ export function observe(typed: string, fieldBefore: string, fieldAfter: string):
   // Most of the dictation must still be there; otherwise they wrote something else.
   const kept = a.filter((w) => b.includes(w)).length
   if (a.length === 0 || kept / a.length < 0.5) return null
+  // Where each word of the region starts, to see whether a changed word opens a sentence.
+  const starts = [...region.matchAll(WORD)].map((m) => m.index ?? 0)
   const corrections: Correction[] = []
   for (const c of diffChunks(a, b)) {
     if (c.from.length < 1 || c.from.length > 3 || c.to.length < 1 || c.to.length > 3) continue
@@ -139,6 +148,12 @@ export function observe(typed: string, fieldBefore: string, fieldAfter: string):
     const to = c.to.join(' ')
     if (from === to || to.length > 60 || !/\p{L}/u.test(to)) continue
     if (!soundsAlike(from, to)) continue
+    // A changed meaning is never a spelling: a negation put in or taken out ("can" → "can't", "not" → "now")…
+    if (negations(c.from) !== negations(c.to)) continue
+    // …nor a swap among everyday words ("in" → "on", "there" → "their"), which depends on the sentence.
+    if (c.from.every(isCommonWord)) continue
+    // A capital put on a word that now starts a sentence is grammar, not how the word is spelled.
+    if (from.toLowerCase() === to.toLowerCase() && (c.at === 0 || /[.!?…]\s*$/.test(region.slice(0, starts[c.at] ?? 0)))) continue
     corrections.push({ from: from.toLowerCase(), to })
   }
   const endedWithStop = /\.$/.test(sent)

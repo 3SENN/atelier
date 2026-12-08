@@ -1,3 +1,7 @@
+/* Copyright (c) 2026 The Atelier Authors. All rights reserved.
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
+ * You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -45,6 +49,24 @@ describe('what a correction shows', () => {
   it('only looks at the dictation, not what was there before', () => {
     const o = observe('Thanks figma team.', 'Hello. ', 'Hello. Thanks Figma team.')
     expect(o?.corrections).toEqual([{ from: 'figma', to: 'Figma' }])
+  })
+
+  it('never learns a changed meaning: a negation put in or taken out', () => {
+    expect(observe('I can come.', '', 'I can’t come.')?.corrections).toEqual([])
+    expect(observe('I will not be late.', '', 'I will now be late.')?.corrections).toEqual([])
+    expect(observe('Ik kom niet morgen.', '', 'Ik kom nu morgen.')?.corrections).toEqual([])
+  })
+
+  it('never learns a swap among everyday words, which depends on the sentence', () => {
+    expect(observe('Put it in the box.', '', 'Put it on the box.')?.corrections).toEqual([])
+    expect(observe('They left there bags.', '', 'They left their bags.')?.corrections).toEqual([])
+  })
+
+  it('never learns a capital put on a word that now starts a sentence', () => {
+    // "and" became "And" because a sentence starts there, not because of how "and" is spelled.
+    expect(observe('and then we go', 'Done ', 'Done. And then we go')?.corrections).toEqual([])
+    expect(observe('bread and butter', '', 'Bread and butter')?.corrections).toEqual([])
+    expect(observe('We need milk. bread too.', '', 'We need milk. Bread too.')?.corrections).toEqual([])
   })
 })
 
@@ -121,6 +143,24 @@ describe('the learned file', () => {
     expect(store.wipe(true)).toEqual([file])
     expect(existsSync(file)).toBe(true)
     expect(store.wipe(false)).toEqual([file])
+    expect(existsSync(file)).toBe(false)
+    expect(store.words()).toEqual([])
+  })
+
+  it('takes what is learned but not yet saved with it on a reset, so no save writes it back', async () => {
+    vi.useFakeTimers()
+    dir = mkdtempSync(join(tmpdir(), 'atelier-learn-'))
+    const { LearnStore } = await import('../src/main/voice/learnStore')
+    const store = new LearnStore(dir)
+    const file = join(dir, 'voice-learned.json')
+    const fix = { corrections: [{ from: 'figma', to: 'Figma' }], finalStop: 0 as const, lowerStart: 0 as const }
+    store.add(fix, null)
+    store.add(fix, null)
+    // Within the save delay: no file yet, but the save is waiting.
+    expect(existsSync(file)).toBe(false)
+    expect(store.wipe(false)).toEqual([file])
+    vi.advanceTimersByTime(10_000)
+    store.flush()
     expect(existsSync(file)).toBe(false)
     expect(store.words()).toEqual([])
   })

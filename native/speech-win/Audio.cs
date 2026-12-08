@@ -4,8 +4,8 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // atelier-speech.exe: audio plumbing. Every source is turned into 16 kHz mono
-// 16-bit PCM, which is what System.Speech reads, what the level meters
-// measure and what a recording keeps.
+// 16-bit PCM, which is what System.Speech and the on-device model read, what
+// the level meters measure and what a recording keeps.
 using System.Buffers.Binary;
 using System.Diagnostics;
 using NAudio.CoreAudioApi;
@@ -261,12 +261,13 @@ internal sealed class BlockingAudioStream(int capacityBytes, bool blockWhenFull)
 }
 
 /// <summary>
-/// One WASAPI capture as 16 kHz mono PCM chunks: the default microphone, or
-/// system audio through loopback on the default output. When the device goes
-/// away (unplugged, or the default output changes), Failed fires and the
-/// session starts it again on the new default.
+/// One WASAPI capture as 16 kHz mono PCM chunks: the default microphone (or
+/// a chosen one, while it is there), or system audio through loopback on the
+/// default output. When the device goes away (unplugged, or the default
+/// output changes), Failed fires and the session starts it again on the new
+/// default.
 /// </summary>
-internal sealed class CaptureSource(bool loopback, Func<float> gain) : IDisposable
+internal sealed class CaptureSource(bool loopback, Func<float> gain, string? deviceId = null) : IDisposable
 {
     private MMDevice? device;
     private WasapiCapture? capture;
@@ -275,12 +276,16 @@ internal sealed class CaptureSource(bool loopback, Func<float> gain) : IDisposab
     public event Action<byte[]>? Pcm;
     public event Action<Exception>? Failed;
 
+    /// <summary>The endpoint it opened last.</summary>
+    public string? DeviceId { get; private set; }
+
     public void Start()
     {
         Release();
         stopping = false;
         using var enumerator = new MMDeviceEnumerator();
-        device = enumerator.GetDefaultAudioEndpoint(loopback ? DataFlow.Render : DataFlow.Capture, Role.Console);
+        device = Chosen(enumerator) ?? enumerator.GetDefaultAudioEndpoint(loopback ? DataFlow.Render : DataFlow.Capture, Role.Console);
+        DeviceId = device.ID;
         capture = loopback ? new WasapiLoopbackCapture(device) : new WasapiCapture(device, false, 100);
         var converter = new PcmConverter(capture.WaveFormat);
         capture.DataAvailable += (_, e) =>
@@ -301,6 +306,24 @@ internal sealed class CaptureSource(bool loopback, Func<float> gain) : IDisposab
             if (e.Exception != null && !stopping) Failed?.Invoke(e.Exception);
         };
         capture.StartRecording();
+    }
+
+    /// <summary>The chosen microphone when it is plugged in and enabled; null otherwise (the default is used).</summary>
+    private MMDevice? Chosen(MMDeviceEnumerator enumerator)
+    {
+        if (deviceId == null || loopback) return null;
+        MMDevice? found = null;
+        try
+        {
+            found = enumerator.GetDevice(deviceId);
+            if (found.DataFlow == DataFlow.Capture && found.State == DeviceState.Active) return found;
+        }
+        catch
+        {
+            // Unknown or unplugged.
+        }
+        found?.Dispose();
+        return null;
     }
 
     public void Stop()

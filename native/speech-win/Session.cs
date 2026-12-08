@@ -11,6 +11,12 @@
 //   system:     WASAPI loopback of the default output (meeting mode), fed to
 //               System.Speech (LoopbackRecognizer) and to the recording.
 //
+// With a `model`, every word comes from the on-device model instead
+// (LocalRecognizer), for both sources, and neither WinRT dictation nor
+// System.Speech starts. Then the chosen microphone is captured (the default
+// one when it isn't there), and `started` waits for the model to load while
+// capture already runs, so nothing said meanwhile is lost.
+//
 // Pausing stops the clock and drops audio, so segment times and the
 // recording both exclude pauses. A system source that can't start leaves
 // the microphone running alone, with a non-fatal error that says so.
@@ -28,6 +34,7 @@ internal sealed class Session : IAsyncDisposable
     private readonly object gate = new();
     private MicRecognizer? micRecognizer;
     private LoopbackRecognizer? systemRecognizer;
+    private LocalRecognizer? local;
     private BlockingAudioStream? systemStream;
     private CaptureSource? micCapture;
     private CaptureSource? systemCapture;
@@ -39,6 +46,7 @@ internal sealed class Session : IAsyncDisposable
     private bool paused;
     private bool stopping;
     private long systemBytes;
+    private long micBytes;
 
     private Session(StartCommand cmd) => this.cmd = cmd;
 
@@ -62,20 +70,32 @@ internal sealed class Session : IAsyncDisposable
 
     private async Task BeginAsync()
     {
+        var onDevice = cmd.Transcribe && cmd.Model != null;
         if (Permissions.Microphone() != "granted") throw new HelperException("mic-denied", "Microphone access is off for desktop apps in Windows Settings.");
-        if (cmd.Transcribe && Permissions.Speech() == "denied") throw new HelperException("speech-denied", "Online speech recognition is off in Windows Settings › Privacy › Speech.");
+        if (cmd.Transcribe && !onDevice && Permissions.Speech() == "denied") throw new HelperException("speech-denied", "Online speech recognition is off in Windows Settings › Privacy › Speech.");
         var defaultId = Devices.DefaultCaptureId() ?? throw new HelperException("device-missing", "No microphone is connected.");
         // Windows dictation only hears the default microphone, so a chosen
         // one is replaced by it, and main shows its device-fallback warning.
-        var fallback = cmd.DeviceId != null && !string.Equals(cmd.DeviceId, defaultId, StringComparison.OrdinalIgnoreCase);
+        // Without dictation (a model given) the chosen one is captured.
+        var chosen = cmd.Model != null ? cmd.DeviceId : null;
 
         if (cmd.RecordPath != null) recorder = new Recorder(cmd.RecordPath);
         if (cmd.Levels) micLevel = new LevelMeter((rms, peak) => Level("mic", rms, peak));
-        if (cmd.Levels || recorder != null)
+        if (onDevice)
         {
-            micCapture = StartCapture("mic", loopback: false, () => (float)cmd.MicGain, OnMicPcm, fatal: true);
+            // Starts loading the model, off this thread; capture below begins at once.
+            local = new LocalRecognizer(
+                cmd.Model!,
+                cmd.Mode == "meeting" ? 2 : 1,
+                live: true,
+                (partial, source, text, from, to) => Text(partial, SourceName(source), text, from, to),
+                source => Out.Error("failed", "This PC can't transcribe fast enough, so some speech was skipped.", fatal: false, Id, SourceName(source)));
         }
-        if (cmd.Transcribe)
+        if (cmd.Levels || recorder != null || local != null)
+        {
+            micCapture = StartCapture("mic", loopback: false, () => (float)cmd.MicGain, OnMicPcm, fatal: true, chosen);
+        }
+        if (cmd.Transcribe && !onDevice)
         {
             micRecognizer = await MicRecognizer.StartAsync(
                 cmd.Locale,
@@ -86,19 +106,26 @@ internal sealed class Session : IAsyncDisposable
         }
         var systemAudio = cmd.Mode == "meeting" && StartSystem();
         tick = new Timer(_ => Tick(), null, 100, 100);
-        Out.Emit(new
+        // `model-failed` instead of `started` when it can't load.
+        if (local != null) await local.Ready;
+        var deviceId = chosen != null ? micCapture?.DeviceId ?? defaultId : defaultId;
+        var started = new Dictionary<string, object?>
         {
-            type = "started",
-            session = Id,
-            mode = cmd.Mode,
-            // Dictation goes through Microsoft's online service; capture alone stays here.
-            onDevice = !cmd.Transcribe,
-            systemAudio,
-            deviceId = defaultId,
-            locale = cmd.Locale,
-            fallbackDevice = fallback,
-        });
+            ["type"] = "started",
+            ["session"] = Id,
+            ["mode"] = cmd.Mode,
+            // Dictation goes through Microsoft's online service; capture alone, and the model, stay here.
+            ["onDevice"] = !cmd.Transcribe || onDevice,
+            ["systemAudio"] = systemAudio,
+            ["deviceId"] = deviceId,
+            ["locale"] = cmd.Locale,
+            ["fallbackDevice"] = cmd.DeviceId != null && !string.Equals(cmd.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase),
+        };
+        if (onDevice) started["engine"] = "local";
+        Out.Emit(started);
     }
+
+    private static string SourceName(int source) => source == 0 ? "mic" : "system";
 
     private bool StartSystem()
     {
@@ -113,7 +140,8 @@ internal sealed class Session : IAsyncDisposable
             return false;
         }
         if (cmd.Levels) systemLevel = new LevelMeter((rms, peak) => Level("system", rms, peak));
-        if (!cmd.Transcribe) return true;
+        // The on-device model hears it through WriteSystem.
+        if (!cmd.Transcribe || local != null) return true;
         try
         {
             systemStream = new BlockingAudioStream(LiveBufferBytes, blockWhenFull: false);
@@ -130,9 +158,9 @@ internal sealed class Session : IAsyncDisposable
         }
     }
 
-    private CaptureSource StartCapture(string source, bool loopback, Func<float> gain, Action<byte[]> onPcm, bool fatal)
+    private CaptureSource StartCapture(string source, bool loopback, Func<float> gain, Action<byte[]> onPcm, bool fatal, string? deviceId = null)
     {
-        var capture = new CaptureSource(loopback, gain);
+        var capture = new CaptureSource(loopback, gain, deviceId);
         capture.Pcm += onPcm;
         capture.Failed += error => _ = RecoverAsync(source, capture, error);
         try
@@ -191,7 +219,26 @@ internal sealed class Session : IAsyncDisposable
             if (paused || stopping) return;
             micLevel?.Add(pcm);
             recorder?.Write("mic", pcm);
+            if (local == null) return;
+            // The first audio: the time the microphone took to open is silence before it.
+            if (micBytes == 0) PadMic(0, incoming: pcm.Length);
+            local.Push(0, pcm);
+            micBytes += pcm.Length;
         }
+    }
+
+    /// <summary>
+    /// Silence where the microphone's audio is missing (it was opening, or a
+    /// lost device came back), so the on-device words' times keep to the
+    /// clock. Only the model hears it; the recording is as it always was.
+    /// </summary>
+    private void PadMic(long threshold, long incoming = 0)
+    {
+        if (local == null || micCapture == null) return;
+        var missing = ((long)(clock.AudioMs * Pcm.BytesPerMs) & ~1L) - micBytes - incoming;
+        if (missing <= threshold) return;
+        local.PushSilence(0, missing / 2);
+        micBytes += missing;
     }
 
     private void OnSystemPcm(byte[] pcm)
@@ -208,6 +255,7 @@ internal sealed class Session : IAsyncDisposable
     {
         recorder?.Write("system", pcm);
         systemStream?.Push(pcm);
+        local?.Push(1, pcm);
         systemBytes += pcm.Length;
     }
 
@@ -226,7 +274,11 @@ internal sealed class Session : IAsyncDisposable
         {
             lock (gate)
             {
-                if (!paused && !stopping) PadSystem(GapBytes);
+                if (!paused && !stopping)
+                {
+                    PadSystem(GapBytes);
+                    PadMic(GapBytes);
+                }
             }
         }
         catch
@@ -260,6 +312,7 @@ internal sealed class Session : IAsyncDisposable
             clock.Pause();
         }
         if (micRecognizer != null) await micRecognizer.PauseAsync();
+        local?.Seal();
         Out.Emit(new { type = "paused", session = Id });
     }
 
@@ -294,7 +347,8 @@ internal sealed class Session : IAsyncDisposable
         micCapture?.Stop();
         systemCapture?.Stop();
         if (systemRecognizer != null) await systemRecognizer.FinishAsync(TimeSpan.FromSeconds(10));
-        if (cmd.Transcribe && micRecognizer?.Heard != true && systemRecognizer?.Heard != true)
+        var localHeard = local != null && await FinishLocalAsync(local);
+        if (cmd.Transcribe && micRecognizer?.Heard != true && systemRecognizer?.Heard != true && !localHeard)
             Out.Error("no-speech", "No speech was heard.", fatal: false, Id);
 
         object? audio = null;
@@ -314,6 +368,28 @@ internal sealed class Session : IAsyncDisposable
         await DisposeAsync();
     }
 
+    /// <summary>The on-device model's last finals: what it still had to decode, within two minutes.</summary>
+    private async Task<bool> FinishLocalAsync(LocalRecognizer recognizer)
+    {
+        var finishing = recognizer.FinishAsync();
+        if (await Task.WhenAny(finishing, Task.Delay(TimeSpan.FromMinutes(2))) != finishing)
+        {
+            // No final may follow `stopped`.
+            await Task.WhenAny(recognizer.CancelAsync(), Task.Delay(TimeSpan.FromSeconds(10)));
+            return recognizer.Heard;
+        }
+        try
+        {
+            return await finishing;
+        }
+        catch (Exception ex)
+        {
+            var e = Errors.From(ex);
+            Out.Error(e.Code, e.Message, fatal: false, Id);
+            return recognizer.Heard;
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         lock (gate) stopping = true;
@@ -323,6 +399,8 @@ internal sealed class Session : IAsyncDisposable
         micRecognizer = null;
         systemRecognizer?.Dispose();
         systemRecognizer = null;
+        local?.Dispose();
+        local = null;
         systemStream?.Dispose();
         systemStream = null;
         micCapture?.Dispose();

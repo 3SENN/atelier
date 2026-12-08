@@ -151,7 +151,11 @@ export function rewriteBudget(fieldLength: number): number {
   return Math.min(30_000, REWRITE_BUDGET_MS + Math.floor(Math.max(0, fieldLength) / 500) * 1000)
 }
 
-const LINE_HINT = /\b(?:search|zoek(?:en)?|query|find|vind|subject|onderwerp|title|titel|name|naam|to|cc|bcc|aan|url|address|adres|tags?|labels?|filter)\b/i
+const LINE_WORD = '(?:search|zoek(?:en)?|query|q|find|vind|subject|onderwerp|title|titel|name|naam|to|cc|bcc|aan|url|address|adres|tags?|labels?|filter)'
+/** A label or placeholder that names a line ("Search mail", "To", "Title of your post"): short, and the word comes first. */
+const LINE_LABEL = new RegExp(`^(?:(?:your|je|jouw|uw|enter|type|voer)\\s+)?${LINE_WORD}\\b[^.!?]{0,24}$`, 'i')
+/** An attribute that names one (name="subject", id="search-input", autocomplete="address-line1"): its first word. */
+const LINE_ATTR = new RegExp(`^${LINE_WORD}(?:$|[^a-z])`, 'i')
 
 /** How a dictation fits the field: one line in an input; no full stop in a search, subject, title or address line. */
 export function fieldShape(focus: Pick<FocusInfo, 'rich' | 'attrs'> | null): { singleLine: boolean; noFinalStop: boolean } {
@@ -159,8 +163,8 @@ export function fieldShape(focus: Pick<FocusInfo, 'rich' | 'attrs'> | null): { s
   const singleLine = Boolean(focus && !focus.rich && attrs?.tag === 'input')
   if (!singleLine || !attrs) return { singleLine, noFinalStop: false }
   const type = attrs.type.toLowerCase()
-  const hint = [attrs.label, attrs.placeholder, attrs.name, attrs.id, attrs.autocomplete].join(' ')
-  return { singleLine, noFinalStop: type === 'search' || type === 'email' || type === 'url' || type === 'tel' || attrs.name === 'q' || LINE_HINT.test(hint) }
+  const named = [attrs.label, attrs.placeholder].some((t) => LINE_LABEL.test(t.trim())) || [attrs.name, attrs.id, attrs.autocomplete].some((t) => LINE_ATTR.test(t.trim()))
+  return { singleLine, noFinalStop: type === 'search' || type === 'email' || type === 'url' || type === 'tel' || named }
 }
 
 export type RewriteCheck =
@@ -198,12 +202,16 @@ export function numbersIn(text: string): Set<string> {
   return out
 }
 
-const stripWrapping = (s: string): string =>
-  s
-    .trim()
-    .replace(/^```[\w-]*\n?|\n?```$/g, '')
-    .replace(/^(["“'])([\s\S]*)(["”'])$/, '$2')
-    .trim()
+/**
+ * A rewrite without the fence or quotes a model may wrap it in. Quotes go only when they wrap the whole
+ * text, the field didn't start with one itself, and none sit inside ("Hi" said "bye" stays as it is).
+ */
+function stripWrapping(s: string, field: string): string {
+  let out = s.trim().replace(/^```[\w-]*\n?|\n?```$/g, '').trim()
+  const m = /^(["“'])([\s\S]*)(["”'])$/.exec(out)
+  if (m && !/^["“'‘]/.test(field.trim()) && !(m[1] === "'" ? /'/ : /["“”]/).test(m[2]!)) out = m[2]!
+  return out.trim()
+}
 
 /**
  * Whether a rewrite is safe to put in the field (Resonant's fact guard). Any
@@ -212,7 +220,7 @@ const stripWrapping = (s: string): string =>
  * so it also may not drop a "not" or name someone who wasn't said.
  */
 export function checkRewrite(field: string, spoken: string, out: string): RewriteCheck {
-  const text = stripWrapping(out)
+  const text = stripWrapping(out, field)
   const base = field.trim()
   const append = base.length > 0 ? text.startsWith(base) : true
   if (!text) return { ok: false, reason: 'empty', append }

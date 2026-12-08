@@ -8,7 +8,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { HelperCommand, LocalModelId, LocalModelStatus, TranscriptionSettings } from '../src/shared/speech'
+import { localEngineHears, type HelperCommand, type LocalModelId, type LocalModelStatus, type TranscriptionSettings } from '../src/shared/speech'
 import { createSpeechBroker } from '../src/main/speech/broker'
 import { createFakeSpeechHelper, type FakeLine } from '../src/main/speech/fake'
 import { HelperLink } from '../src/main/speech/helper'
@@ -79,6 +79,13 @@ describe('the model catalog', () => {
   })
 })
 
+describe('the languages it hears', () => {
+  it('hears Parakeet’s 25 European languages, by their language code', () => {
+    for (const locale of ['en-US', 'nl-NL', 'de-DE', 'fr', 'uk-UA', 'pt_BR', 'MT-mt']) expect(localEngineHears(locale)).toBe(true)
+    for (const locale of ['ja-JP', 'zh-CN', 'ar', 'tr-TR', 'no-NO', 'ga-IE', '', '-']) expect(localEngineHears(locale)).toBe(false)
+  })
+})
+
 describe('ModelManager', () => {
   it('is absent until downloaded, reads nothing to say so, and is ready after', async () => {
     const dir = tempDir()
@@ -139,6 +146,54 @@ describe('ModelManager', () => {
     expect(await m.status('speakers')).toMatchObject({ state: 'absent' })
     expect(existsSync(join(dir, 'speakers'))).toBe(false)
   })
+
+  it('hashes the files again on Try again after the helper couldn’t load them, and fetches only a damaged one', async () => {
+    const dir = tempDir()
+    const f = fixture()
+    const m = new ModelManager({ dir, fetch: f.fetch, catalog: f.catalog })
+    await m.download('speech')
+    // Damaged on disk after it was checked: same size, different bytes.
+    const a = join(dir, 'speech', 'a.onnx')
+    const bytes = readFileSync(a)
+    bytes[0] = bytes[0]! ^ 0xff
+    writeFileSync(a, bytes)
+    m.markFailed('speech', 'damaged')
+    f.requests.length = 0
+    await m.download('speech')
+    expect(f.requests.map((r) => r.url)).toEqual(['https://models.test/a'])
+    expect(sha(readFileSync(a))).toBe(f.catalog.speech[0]!.sha256)
+    expect(await m.status('speech')).toMatchObject({ state: 'ready' })
+  })
+
+  it('settles a cancelled download without an error, and starts one asked for meanwhile after it', async () => {
+    const dir = tempDir()
+    const f = fixture()
+    let hang = true
+    const fetch: FetchLike = async (url, init) => {
+      if (!hang) return f.fetch(url, init)
+      hang = false
+      // A server that sends a little and then nothing, until the download is cancelled.
+      return {
+        status: 200,
+        ok: true,
+        body: new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(new Uint8Array(f.files.b.subarray(0, 100)))
+            init.signal.addEventListener('abort', () => c.error(new DOMException('Aborted', 'AbortError')))
+          },
+        }),
+      }
+    }
+    const m = new ModelManager({ dir, fetch, catalog: f.catalog })
+    const first = m.download('speakers')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(await m.status('speakers')).toMatchObject({ state: 'downloading' })
+    m.cancel('speakers')
+    const second = m.download('speakers')
+    await expect(first).resolves.toBeUndefined()
+    await second
+    expect(await m.status('speakers')).toMatchObject({ state: 'ready' })
+  })
 })
 
 describe('the helper protocol', () => {
@@ -192,9 +247,29 @@ describe('the broker and the local engine', () => {
   it('falls back to the system engine when the model won’t load', async () => {
     const { broker, starts, failed } = setup([READY, { on: 'start', once: true, lines: [{ type: 'error', session: '$session', code: 'model-failed', message: 'damaged', fatal: true }] }])
     const session = await broker.begin({ purpose: 'dictation', mode: 'dictation' })
+    const heard: string[] = []
+    session.on((e) => heard.push(e.type === 'error' ? `error:${e.code}` : e.type))
     expect(session.id).toBeTruthy()
     expect(starts().map((s) => Boolean(s.model))).toEqual([true, false])
     expect(failed).toEqual(['speech'])
+    // The session the system's engine started is the live one: it isn't ended by the model's failure, and stopping it reaches the helper.
+    expect(broker.status().active?.id).toBe(session.id)
+    await session.stop()
+    expect(heard).not.toContain('error:model-failed')
+    expect(heard).toContain('stopped')
+  })
+
+  it('falls back for a file too, whether the helper calls the failure fatal or not', async () => {
+    for (const fatal of [true, false]) {
+      const { broker, spawn, failed } = setup([READY, { on: 'transcribe', once: true, lines: [{ type: 'error', session: '$session', code: 'model-failed', message: 'damaged', fatal }] }])
+      const events: string[] = []
+      await broker.transcribeFile('C:/rec/a.m4a', (e) => events.push(e.type === 'error' ? `error:${e.code}` : e.type))
+      const sent = (spawn.last()?.commands ?? []).filter((c): c is Extract<HelperCommand, { cmd: 'transcribe' }> => c.cmd === 'transcribe')
+      expect(sent.map((c) => Boolean(c.model)), String(fatal)).toEqual([true, false])
+      expect(failed).toEqual(['speech'])
+      expect(events).toEqual(['progress', 'stopped'])
+      expect(broker.status().active).toBeNull()
+    }
   })
 
   it('asks who spoke when', async () => {

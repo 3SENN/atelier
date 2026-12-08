@@ -10,7 +10,8 @@ import type { Session } from 'electron'
 import { MEDIA_SCHEME } from '../appProtocol'
 import { log } from '../log'
 
-// The atelier-media:// handler: meeting audio and the microphone test, with
+// The atelier-media:// handler: meeting audio (a rejoin's stretch has its own
+// file) and the microphone test, with
 // Range support so <audio> can seek. Only two shapes of address are served,
 // each confined to its own folder, and only on the chrome and float session
 // (the default session); web and profile partitions never get the handler.
@@ -29,10 +30,11 @@ export function mediaTarget(url: string, dataDir: string): string | null {
   let base: string
   let file: string
   if (parsed.host === 'meeting') {
-    const match = /^\/([^/]+)\/audio$/.exec(parsed.pathname)
+    // /<id>/audio, or /<id>/audio-2 and on for the stretches recorded after rejoining the call.
+    const match = /^\/([^/]+)\/audio(?:-([2-9]|[1-9]\d{1,2}))?$/.exec(parsed.pathname)
     if (!match?.[1] || !UUID.test(match[1])) return null
     base = resolve(dataDir, 'meetings')
-    file = join(base, match[1].toLowerCase(), 'audio.m4a')
+    file = join(base, match[1].toLowerCase(), match[2] ? `audio-${match[2]}.m4a` : 'audio.m4a')
   } else if (parsed.host === 'speech' && parsed.pathname === '/test') {
     base = resolve(dataDir, 'speech')
     file = join(base, 'test.m4a')

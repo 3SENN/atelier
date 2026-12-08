@@ -96,7 +96,7 @@ export function LocalEngineSection({ tr, set, available }: Props): ReactElement 
   )
 }
 
-/** One model: download with its size, progress with Cancel, ready with Remove, or failed with Try again. */
+/** One model: download with its size, progress with Cancel, ready with Remove, or failed with Try again and Remove. */
 function ModelRow({ model, onDownload, onError }: { model: LocalModelStatus; onDownload(): void; onError(message: string): void }): ReactElement {
   const title = model.id === 'speech' ? t('speech.engine.modelSpeech') : t('speech.engine.modelSpeakers')
   const size = formatBytes(model.bytes)
@@ -120,7 +120,8 @@ function ModelRow({ model, onDownload, onError }: { model: LocalModelStatus; onD
           </Button>
         </>
       )}
-      {model.state === 'ready' && (
+      {/* A model that failed may still have files on disk: they can go too. */}
+      {(model.state === 'ready' || model.state === 'failed') && (
         <Button size="sm" variant="ghost" onClick={remove}>
           {t('speech.engine.remove')}
         </Button>

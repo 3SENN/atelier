@@ -1,3 +1,7 @@
+/* Copyright (c) 2026 The Atelier Authors. All rights reserved.
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
+ * You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { describe, expect, it } from 'vitest'
 import type { FieldAttributes } from '../src/shared/fields'
 import { checkRewrite, fieldShape, micHint, numbersIn, REWRITE_BUDGET_MS, rewriteBudget } from '../src/main/voice/router'
@@ -17,6 +21,9 @@ describe('the rewrite guard', () => {
   it('takes off quotes and code fences around the reply', () => {
     expect(checkRewrite('', 'hello there', '"Hello there."')).toMatchObject({ ok: true, text: 'Hello there.' })
     expect(checkRewrite('', 'hello there', '```\nHello there.\n```')).toMatchObject({ ok: true, text: 'Hello there.' })
+    // Quotes that belong to the text stay: inner quotes, or a field that starts with one.
+    expect(checkRewrite('"Hi"', 'add said bye', '"Hi" said "bye"')).toMatchObject({ ok: true, text: '"Hi" said "bye"' })
+    expect(checkRewrite('"To be or not', 'finish the quote', '"To be or not to be"')).toMatchObject({ ok: true, text: '"To be or not to be"' })
   })
 
   it('refuses a reply that talks like an assistant', () => {
@@ -98,6 +105,16 @@ describe('the field’s shape', () => {
 
   it('keeps the full stop in other one-line fields', () => {
     expect(fieldShape({ rich: false, attrs: attrs({ placeholder: 'Write a message' }) })).toEqual({ singleLine: true, noFinalStop: false })
+    // A hint word inside a sentence doesn't make it a line.
+    expect(fieldShape({ rich: false, attrs: attrs({ placeholder: 'Add a comment to this post' }) })).toEqual({ singleLine: true, noFinalStop: false })
+    expect(fieldShape({ rich: false, attrs: attrs({ label: 'Tell us what you want to find out' }) })).toEqual({ singleLine: true, noFinalStop: false })
+    expect(fieldShape({ rich: false, attrs: attrs({ id: 'comment-to-post', name: 'quantity' }) })).toEqual({ singleLine: true, noFinalStop: false })
+  })
+
+  it('reads a line from a short label or the first word of an attribute', () => {
+    for (const a of [{ placeholder: 'Search mail' }, { label: 'To' }, { placeholder: 'Title of your post' }, { label: 'Your name' }, { id: 'search-input' }, { autocomplete: 'address-line1' }, { name: 'to' }]) {
+      expect(fieldShape({ rich: false, attrs: attrs(a) }), JSON.stringify(a)).toEqual({ singleLine: true, noFinalStop: true })
+    }
   })
 })
 

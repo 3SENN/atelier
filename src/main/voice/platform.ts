@@ -211,15 +211,22 @@ export const WATCH_MS = { first: 8000, quiet: 4000, max: 45_000 } as const
 // stays quiet for a while after a change, or the time is up. Resolves to the
 // field's text at that moment (the last non-empty one, so sending a message,
 // which empties the box, still counts what was sent), or null when nothing
-// changed. Only events are listened to: nothing runs in between.
-const WATCH_SCRIPT = `(() => {
+// changed. Only the field the dictation went into is watched (it must hold
+// what was typed), never a password field. Only events are listened to:
+// nothing runs in between.
+const watchScript = (typed: string): string => `(() => {
+  const typed = ${JSON.stringify(typed.slice(0, 200))}
   let el = document.activeElement
   while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement
   if (!el || el.tagName === 'IFRAME' || el.tagName === 'FRAME') return null
   const tag = el.tagName.toLowerCase()
   const field = tag === 'input' || tag === 'textarea'
   if (!field && !el.isContentEditable) return null
+  if (tag === 'input' && String(el.type).toLowerCase() === 'password') return null
   const read = () => String(field ? el.value || '' : el.innerText || '').slice(0, 20000)
+  const start = read()
+  const squash = (s) => s.replace(/\\s+/g, ' ')
+  if (!squash(start).includes(squash(typed).trim())) return null
   return new Promise((resolve) => {
     let last = null
     let quiet = 0
@@ -230,7 +237,7 @@ const WATCH_SCRIPT = `(() => {
       el.removeEventListener('input', onInput, true)
       el.removeEventListener('blur', finish, true)
       window.removeEventListener('pagehide', finish, true)
-      resolve(last)
+      resolve(last === start ? null : last)
     }
     const onInput = () => {
       const v = read()
@@ -246,13 +253,16 @@ const WATCH_SCRIPT = `(() => {
   })
 })()`
 
-/** The focused field's text once the person is done correcting it, or null (no change, a frame, a failure). Main frame only. */
-export async function watchField(wc: WebContents): Promise<string | null> {
+/**
+ * The focused field's text once the person is done correcting it, or null (no change, a frame, another
+ * field than the one `typed` went into, a password field, a failure). Main frame only.
+ */
+export async function watchField(wc: WebContents, typed: string): Promise<string | null> {
   if (wc.isDestroyed()) return null
   // A field inside a frame is out of reach of the isolated world.
   if (wc.focusedFrame && wc.focusedFrame !== wc.mainFrame) return null
   try {
-    const raw: unknown = await within(wc.executeJavaScriptInIsolatedWorld(VOICE_WORLD, [{ code: WATCH_SCRIPT }]), WATCH_MS.max + 2000)
+    const raw: unknown = await within(wc.executeJavaScriptInIsolatedWorld(VOICE_WORLD, [{ code: watchScript(typed) }]), WATCH_MS.max + 2000)
     return typeof raw === 'string' ? raw.slice(0, 20_000) : null
   } catch (err) {
     log.debug('voice', 'correction watch ended', { error: errorMessage(err) })

@@ -29,6 +29,8 @@
     <PublishTrimmed>false</PublishTrimmed>
     <InvariantGlobalization>false</InvariantGlobalization>
     <DebugType>embedded</DebugType>
+    <!-- UTF-8 as the process's ANSI code page: sherpa-onnx takes model paths as narrow strings, so a user folder like C:\Users\Søren would otherwise not load. -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- Shown in the file's properties; neutral, since the same helper ships in every branding. -->
     <Product>Speech helper</Product>
     <Description>Speech recognition and audio capture on Windows.</Description>
@@ -39,5 +41,8 @@
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <!-- SAPI desktop recognition for system audio and files, on this PC; MIT. -->
     <PackageReference Include="System.Speech" Version="8.0.0" />
+    <!-- On-device words (Parakeet through ONNX Runtime), silero voice detection and speaker diarization; Apache-2.0.
+         Its native DLLs (sherpa-onnx-c-api, onnxruntime) load only when a model is first used. -->
+    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.3" />
   </ItemGroup>
 </Project>

@@ -250,7 +250,8 @@ export function setupSpeech(ctx: AppContext): SpeechSetup {
         // Under smoke nothing leaves the machine.
         if (ctx.smoke) throw new Error('Downloads are off in the smoke run.')
         await models.download(id)
-        log.info('speech', 'model downloaded', { id })
+        // A cancel ends it too, without an error.
+        if ((await models.status(id)).state === 'ready') log.info('speech', 'model downloaded', { id })
       },
       cancelModel: (id) => models.cancel(id),
       removeModel: async (id) => {

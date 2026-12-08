@@ -98,6 +98,8 @@ const lower = (s: string): string => s.toLocaleLowerCase()
  * recognizer's pause ("we should, uh, meet").
  */
 function mergeSeps(left: string, right: string, atStart: boolean, atEnd: boolean): string {
+  // A dictated bullet stays with the word that follows ("bullet point, um, milk"), after any sentence end before it.
+  if (/(?:^|\n)- $/.test(left) && !atEnd) return `${left.replace(/[^\n.!?…]/g, '')}- `
   if (atStart) return (left + right).replace(/[^\n]/g, '')
   const lp = left.replace(/\s/g, '')
   const rp = right.replace(/\s/g, '')
@@ -161,12 +163,15 @@ const NO_REPEAT = new Set([
 
 /**
  * "Scratch that": the sentence so far (or, said at the start of one, the
- * sentence before) goes. Only "scratch that" works mid-sentence; the others
- * mean something else there ("delete that file", "laat maar zien"), so they
- * count only on their own, before a pause or the end.
+ * sentence before) goes. Only "scratch that" works mid-sentence, and not
+ * where it is plain English ("scratch that itch"); the others mean something
+ * else inside a sentence ("please delete that", "laat maar zien"), so they
+ * count only as a sentence of their own: at its start, before a pause or the end.
  */
 const SCRATCH = [['scratch', 'that'], ['delete', 'that'], ['strike', 'that'], ['schrap', 'dat'], ['streep', 'dat', 'door'], ['laat', 'maar']]
 const SCRATCH_ANYWHERE = 'scratch that'
+/** Words after "scratch that" that make it plain English rather than a command. */
+const SCRATCH_LITERAL = new Set(['itch', 'off', 'out', 'surface', 'part', 'one', 'up', 'record', 'disc', 'paint', 'car', 'screen', 'lottery', 'ticket', 'card'])
 
 /** "three, no wait, four": one word swapped for the next. */
 const SWAP = [['no', 'wait'], ['wait', 'no'], ['i', 'mean'], ['sorry', 'i', 'mean'], ['nee', 'wacht'], ['wacht', 'nee'], ['ik', 'bedoel'], ['sorry', 'ik', 'bedoel']]
@@ -207,6 +212,12 @@ const CONTINUING = new Set([
   'today', 'tomorrow', 'tonight', 'yesterday', 'now', 'later', 'soon', 'here', 'again', 'too', 'first', 'next', 'last', 'every',
   'vandaag', 'morgen', 'vanavond', 'gisteren', 'nu', 'straks', 'hier', 'weer', 'eerst', 'volgende', 'vorige', 'elke', 'iedere',
 ])
+
+/** A small or everyday word (articles, pronouns, common verbs, days): never one to learn a fixed spelling for (MV-17). */
+export function isCommonWord(word: string): boolean {
+  const w = lower(word)
+  return COMMON.has(w) || CONTINUING.has(w) || NO_REPEAT.has(w)
+}
 
 const TLDS = new Set(['com', 'nl', 'org', 'net', 'io', 'be', 'de', 'eu', 'co', 'uk', 'dev', 'app', 'ai', 'fr', 'es', 'it', 'edu', 'gov', 'info', 'me', 'us', 'ch', 'at', 'se', 'no', 'dk', 'fi', 'pl'])
 
@@ -286,7 +297,9 @@ function takeBacks(p: Pieces): void {
     if (!phrase) continue
     const end = i + phrase.length
     const alone = end === p.words.length || /[.,!?;:…\n]/.test(p.seps[end] ?? '')
-    if (!alone && phrase.join(' ') !== SCRATCH_ANYWHERE) continue
+    if (phrase.join(' ') === SCRATCH_ANYWHERE) {
+      if (!alone && SCRATCH_LITERAL.has(lower(p.words[end] ?? ''))) continue
+    } else if (!alone || !startsSentence(p, i)) continue
     let from = sentenceStart(p, i)
     if (from === i && i > 0) from = sentenceStart(p, i - 1)
     removeWords(p, from, end)
@@ -315,7 +328,7 @@ function takeBacks(p: Pieces): void {
   }
 }
 
-/** Spoken addresses ("anna dot de vries at gmail dot com") and percentages ("50 percent"). */
+/** Spoken addresses ("anna dot devries at gmail dot com") and percentages ("50 percent"). */
 function emailsAndPercent(p: Pieces): { made: Set<string> } {
   const made = new Set<string>()
   const AT = new Set(['at', 'apenstaartje'])
@@ -340,6 +353,8 @@ function emailsAndPercent(p: Pieces): { made: Set<string> } {
     }
     if (!tight(p, s, i - s + 1) || !tight(p, i, j - i + 1)) continue
     if (!name.every((n) => /^[\p{L}\p{N}_-]+$/u.test(n))) continue
+    // "anna dot de vries at …": a spoken name with a space in it can't be told; it stays as said rather than half an address.
+    if (s >= 2 && DOT.has(lower(p.words[s - 2]!)) && tight(p, s - 2, 3)) continue
     // "look at google dot com" is not an address: a known mail service, a dotted name or the word "email" nearby makes it one.
     const cue = MAIL_CUES.test(p.words.slice(Math.max(0, s - 6), s).join(' '))
     if (!MAIL_DOMAINS.has(domain[0]!) && name.length < 2 && !cue) continue
@@ -410,7 +425,8 @@ function pageNames(p: Pieces, names: readonly string[]): Set<string> {
   const exact = new Set(usable.map(lower))
   for (let i = 0; i < p.words.length; i++) {
     const w = p.words[i]!
-    if (w.length < 3 || !isCapitalised(w) || exact.has(lower(w)) || COMMON.has(lower(w))) continue
+    // A sentence's first word has a capital anyway ("Dear", "Thanks"): only a capital mid-sentence says it's a name.
+    if (w.length < 3 || !isCapitalised(w) || exact.has(lower(w)) || COMMON.has(lower(w)) || startsSentence(p, i)) continue
     const max = w.length <= 5 ? 1 : 2
     let best: string | null = null
     let bestD = max + 1
@@ -432,8 +448,12 @@ function pageNames(p: Pieces, names: readonly string[]): Set<string> {
   return made
 }
 
-/** After words went, each sentence starts with a capital again, and stray punctuation is tidied. */
-function tidy(text: string): string {
+/**
+ * After words went, each sentence starts with a capital again, and stray
+ * punctuation is tidied. `midSentence`: the field goes on from a sentence,
+ * so the first word gets no capital the recognizer didn't give it.
+ */
+function tidy(text: string, midSentence: boolean): string {
   let out = text
     .replace(/[ \t]+/g, ' ')
     .replace(/ +([,.;:!?…])/g, '$1')
@@ -442,7 +462,10 @@ function tidy(text: string): string {
     .replace(/^[\s,;:]+(?=\S)/, (m) => m.replace(/[^\n]/g, ''))
     .replace(/ *\n */g, '\n')
   const p = split(out)
-  for (let i = 0; i < p.words.length; i++) if (startsSentence(p, i) && /^\p{Ll}[\p{Ll}'’-]*$/u.test(p.words[i]!)) p.words[i] = capitalise(p.words[i]!)
+  for (let i = 0; i < p.words.length; i++) {
+    if (i === 0 && midSentence && !(p.seps[0] ?? '').includes('\n')) continue
+    if (startsSentence(p, i) && /^\p{Ll}[\p{Ll}'’-]*$/u.test(p.words[i]!)) p.words[i] = capitalise(p.words[i]!)
+  }
   out = join(p)
   return out.replace(/\s+$/, (m) => m.replace(/[^\n]/g, ''))
 }
@@ -455,6 +478,12 @@ function applyHabits(text: string, habits: SiteHabits | null): string {
   return out
 }
 
+/** Whether text typed after `before` starts a sentence (an empty field, a sentence end or a new line). */
+function opensSentence(before: string): boolean {
+  const trimmed = before.replace(/[ \t]+$/, '')
+  return trimmed === '' || /[.!?…]["'”’)]*$/.test(trimmed) || /\n$/.test(before)
+}
+
 /** The text placed at the caret: spacing and capitals that fit what is already there. */
 export function fitToField(text: string, ctx: Pick<CleanupContext, 'before' | 'after' | 'singleLine' | 'noFinalStop'> & { habits?: SiteHabits | null }): string {
   let out = text
@@ -464,7 +493,7 @@ export function fitToField(text: string, ctx: Pick<CleanupContext, 'before' | 'a
   const after = ctx.after ?? ''
   if (before !== null) {
     const trimmed = before.replace(/[ \t]+$/, '')
-    const sentence = trimmed === '' || /[.!?…]["'”’)]*$/.test(trimmed) || /\n$/.test(before)
+    const sentence = opensSentence(before)
     const first = /^[\s]*([\p{L}][\p{L}'’-]*)/u.exec(out)?.[1] ?? ''
     // A site where the person starts with a small letter keeps it, even at the start.
     if (sentence && !ctx.habits?.lowerStart) out = out.replace(/^(\s*)(\p{Ll})/u, (_m, s: string, c: string) => s + c.toLocaleUpperCase())
@@ -515,7 +544,7 @@ export function cleanDictation(raw: string, ctx: Partial<CleanupContext> = {}, o
     step('addresses', (p) => emailsAndPercent(p).made, (w, made) => made.has(w))
     step('learned', (p) => learnedWords(p, c.learned), (w, made) => made.has(w))
     step('names', (p) => pageNames(p, c.names), (w, made) => made.has(w))
-    const tidied = tidy(text)
+    const tidied = tidy(text, c.before !== null && !opensSentence(c.before))
     if (tidied !== text && keepsWords(text, tidied)) {
       text = tidied
       stages.push('tidy')

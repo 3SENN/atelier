@@ -9,19 +9,29 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { MeetingProvider } from '@shared/meetingCapture'
 import {
+  CONTINUE_WITHIN_MS,
+  DEFAULT_MEETING_TEMPLATE,
   MEETING_LABEL_MAX,
+  MEETING_SPEAKERS_MAX,
+  MEETING_NOTE_MAX,
+  MEETING_NOTES_MAX,
   MEETING_TITLE_MAX,
   UNSETTLED_STATUSES,
+  isMeetingTemplate,
   type AudioOnlyReason,
+  type ContinuationCandidate,
   type MeetingCreateInput,
   type MeetingDetail,
   type MeetingFinish,
   type MeetingKind,
   type MeetingListFilter,
+  type MeetingNote,
   type MeetingNotes,
+  type MeetingSpeakers,
   type MeetingStatus,
   type MeetingStore,
   type MeetingSummary,
+  type MeetingTemplate,
   type MeetingWarning,
   type TranscriptSegment,
 } from '@shared/meetings'
@@ -37,11 +47,25 @@ import { writeAtomic } from '../settings'
 // may still be in the parts the helper writes while recording (hidden
 // `.audio.m4a.<source>.<start>.part.aac` files); those are the recording, and
 // the library has the helper put them back together (recoverable, recovered).
+//
+// Typed notes are appended to notes.jsonl and read only when the meeting's
+// detail is first needed. A rejoin of the same call continues the meeting
+// (resume): its lines follow the earlier ones on one clock, and its audio is
+// kept as its own file, audio-2.m4a, audio-3.m4a…, listed in meta.parts.
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const SNIPPET_MAX = 160
 /** Statuses where the transcript can still change; attached meetings wait for these to pass (MV-14). */
 export const UNSETTLED: readonly MeetingStatus[] = UNSETTLED_STATUSES
+/** A meeting can be continued from these: settled with a transcript (a summary still being written lands without ending the rejoin). */
+export const CONTINUABLE: readonly MeetingStatus[] = ['transcribed', 'summarizing', 'summarized', 'summary-pending']
+/** Rejoins one meeting can take; a call dropped more often than this starts a new meeting. */
+export const PARTS_MAX = 50
+
+/** A later stretch's audio file: audio-2.m4a for the first rejoin. */
+export function partFile(index: number): string {
+  return `audio-${index + 2}.m4a`
+}
 
 interface Meta {
   v: 1
@@ -65,6 +89,16 @@ interface Meta {
   labelsEdited: { mic: boolean; system: boolean }
   error: SpeechErrorCode | null
   warnings: MeetingWarning[]
+  /** The title it started with: a rejoin matches on it after a summary renamed the meeting. */
+  startTitle: string
+  /** What the notes are written for. */
+  template: MeetingTemplate
+  /** Stretches recorded after rejoining the same call; stretch i's audio is partFile(i). */
+  parts: Array<{ at: number; offsetMs: number; audioBytes: number }>
+  /** MV-20: names given to the voices told apart, by number. */
+  speakerNames: Record<string, string>
+  /** MV-20: how many stretches (the meeting, then each rejoin) have had their voices told apart. */
+  diarized: number
 }
 
 interface Entry {
@@ -75,13 +109,25 @@ interface Entry {
   /** 0..1 while transcribing again from the audio. */
   progress: number | null
   transcriptBytes: number
+  /** Typed notes; null until the meeting's detail is first needed (notes.jsonl isn't read before). */
+  notes: MeetingNote[] | null
+  /** MV-20: its voices are being told apart now (memory only). */
+  separating?: boolean
+  /** MV-20: the highest voice number on its lines (0: none), kept so the list never scans transcripts. */
+  speakerCount: number
+  /** Goes up whenever its lines change (memory only), so work done on older lines can tell. */
+  rev?: number
 }
+
+const topSpeaker = (segments: readonly TranscriptSegment[]): number => segments.reduce((n, s) => Math.max(n, s.speaker ?? 0), 0)
 
 export interface LiveChange {
   id: string
   appended: TranscriptSegment[]
   live: Partial<Record<SpeechSource, string>>
   status: MeetingStatus
+  /** Notes just added. */
+  notes?: MeetingNote[]
 }
 
 export interface StoreLabels {
@@ -95,6 +141,8 @@ export interface MeetingStoreOptions {
   /** Moves a folder to the Trash; falls back to deleting it when that fails. */
   trash?(path: string): Promise<void>
   now?(): number
+  /** MV-20: whether telling speakers apart is on (Settings › Transcription), so a meeting can offer it. */
+  speakersOn?(): boolean
 }
 
 const KINDS: readonly MeetingKind[] = ['meeting', 'recording']
@@ -117,11 +165,12 @@ export function readMeta(raw: unknown, id: string, labels: StoreLabels): Meta | 
   const status = STATUSES.includes(m.status as MeetingStatus) ? (m.status as MeetingStatus) : 'failed'
   const rawLabels = (m.labels && typeof m.labels === 'object' ? m.labels : {}) as Record<string, unknown>
   const edited = (m.labelsEdited && typeof m.labelsEdited === 'object' ? m.labelsEdited : {}) as Record<string, unknown>
+  const title = str(m.title, MEETING_TITLE_MAX).trim() || 'Untitled meeting'
   return {
     v: 1,
     id,
     kind: KINDS.includes(m.kind as MeetingKind) ? (m.kind as MeetingKind) : 'meeting',
-    title: str(m.title, MEETING_TITLE_MAX).trim() || 'Untitled meeting',
+    title,
     titleEdited: m.titleEdited === true,
     provider: typeof m.provider === 'string' ? (m.provider as MeetingProvider) : null,
     url: typeof m.url === 'string' ? m.url.slice(0, 2048) : null,
@@ -140,7 +189,59 @@ export function readMeta(raw: unknown, id: string, labels: StoreLabels): Meta | 
     labelsEdited: { mic: edited.mic === true, system: edited.system === true },
     error: typeof m.error === 'string' ? (m.error as SpeechErrorCode) : null,
     warnings: Array.isArray(m.warnings) ? (m.warnings.filter((w) => WARNINGS.includes(w as MeetingWarning)) as MeetingWarning[]) : [],
+    // Meetings from before templates, notes and rejoins read back as general, with one stretch.
+    startTitle: str(m.startTitle, MEETING_TITLE_MAX).trim() || title,
+    template: isMeetingTemplate(m.template) ? m.template : DEFAULT_MEETING_TEMPLATE,
+    parts: Array.isArray(m.parts)
+      ? m.parts.slice(0, PARTS_MAX).flatMap((p: unknown) => {
+          if (!p || typeof p !== 'object') return []
+          const part = p as Record<string, unknown>
+          return [{ at: num(part.at), offsetMs: num(part.offsetMs), audioBytes: num(part.audioBytes) }]
+        })
+      : [],
+    speakerNames: readSpeakerNames(m.speakerNames),
+    diarized: Math.floor(num(m.diarized)),
   }
+}
+
+/** Names given to voices, read back defensively: numbers 1…MEETING_SPEAKERS_MAX, short labels. */
+function readSpeakerNames(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object') return {}
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const n = Number(key)
+    const name = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, MEETING_LABEL_MAX) : ''
+    if (Number.isInteger(n) && n >= 1 && n <= MEETING_SPEAKERS_MAX && name) out[String(n)] = name
+  }
+  return out
+}
+
+/** A line's voice number as stored: 1…MEETING_SPEAKERS_MAX on a 'system' line, nothing otherwise. */
+function speakerOf(source: SpeechSource, value: unknown): number | undefined {
+  return source === 'system' && typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MEETING_SPEAKERS_MAX ? value : undefined
+}
+
+/** A note as typed: one line, at most MEETING_NOTE_MAX characters. */
+export function cleanNote(text: string): string {
+  return text.replace(/\s+/g, ' ').trim().slice(0, MEETING_NOTE_MAX)
+}
+
+/** notes.jsonl back into notes; a torn last line is skipped, and only the first MEETING_NOTES_MAX count. */
+export function parseNotes(text: string): MeetingNote[] {
+  const out: MeetingNote[] = []
+  for (const line of text.split('\n')) {
+    if (!line.trim() || out.length >= MEETING_NOTES_MAX) continue
+    try {
+      const n = JSON.parse(line) as Partial<MeetingNote>
+      const clean = typeof n.text === 'string' ? cleanNote(n.text) : ''
+      if (!clean) continue
+      const atMs = typeof n.atMs === 'number' && Number.isFinite(n.atMs) && n.atMs >= 0 ? n.atMs : null
+      out.push({ id: typeof n.id === 'string' ? n.id : randomUUID(), text: clean, atMs, createdAt: num(n.createdAt) })
+    } catch {
+      // A partial line from an interrupted write.
+    }
+  }
+  return out
 }
 
 /** transcript.jsonl back into segments; a torn last line (a crash mid-write) is skipped. */
@@ -151,7 +252,8 @@ export function parseTranscript(text: string): TranscriptSegment[] {
     try {
       const s = JSON.parse(line) as Partial<TranscriptSegment>
       if ((s.source === 'mic' || s.source === 'system') && typeof s.text === 'string' && typeof s.startMs === 'number' && typeof s.endMs === 'number') {
-        out.push({ id: typeof s.id === 'string' ? s.id : randomUUID(), source: s.source, text: s.text, startMs: s.startMs, endMs: s.endMs })
+        const speaker = speakerOf(s.source, s.speaker)
+        out.push({ id: typeof s.id === 'string' ? s.id : randomUUID(), source: s.source, text: s.text, startMs: s.startMs, endMs: s.endMs, ...(speaker ? { speaker } : {}) })
       }
     } catch {
       // A partial line from an interrupted write.
@@ -160,15 +262,25 @@ export function parseTranscript(text: string): TranscriptSegment[] {
   return out
 }
 
-/** Recording parts a session never merged into audio.m4a (a crash, a force quit, a failed merge): AAC on macOS, WAV from Windows' helper. */
-const PART = /^\.audio\.m4a\..+\.part\.(aac|m4a|wav)$/i
+/**
+ * Recording parts a session never merged into its file (a crash, a force
+ * quit, a failed merge): AAC on macOS, WAV from Windows' helper. The first
+ * group is the file they belong to: audio.m4a, or a rejoin's audio-2.m4a.
+ */
+const PART = /^\.(audio(?:-\d+)?\.m4a)\..+\.part\.(?:aac|m4a|wav)$/i
 
-function hasLeftParts(dir: string): boolean {
+/** The audio files in `dir` that have recording parts left beside them. */
+function leftParts(dir: string): Set<string> {
+  const files = new Set<string>()
   try {
-    return readdirSync(dir).some((name) => PART.test(name))
+    for (const name of readdirSync(dir)) {
+      const file = PART.exec(name)?.[1]
+      if (file) files.add(file.toLowerCase())
+    }
   } catch {
-    return false
+    // An unreadable folder has nothing to put back together.
   }
+  return files
 }
 
 /**
@@ -215,6 +327,8 @@ export class MeetingFileStore extends EventEmitter<{ changed: [id: string]; live
   /** Meetings with recording parts left to put back together; `#waiting` ones settle when that's done. */
   readonly #leftBehind = new Set<string>()
   readonly #waiting = new Set<string>()
+  /** A rejoin's audio left in parts (its transcript already stands): meeting id and the file to rebuild. */
+  readonly #leftBehindParts: Array<{ id: string; path: string }> = []
 
   constructor(root: string, opts: MeetingStoreOptions) {
     super()
@@ -232,6 +346,7 @@ export class MeetingFileStore extends EventEmitter<{ changed: [id: string]; live
     this.#search.clear()
     this.#leftBehind.clear()
     this.#waiting.clear()
+    this.#leftBehindParts.length = 0
     mkdirSync(this.root, { recursive: true })
     let names: string[] = []
     try {
@@ -266,8 +381,15 @@ export class MeetingFileStore extends EventEmitter<{ changed: [id: string]; live
       }
       const audio = join(dir, 'audio.m4a')
       // Parts left behind are the recording: an audio.m4a beside them may be half written (merged again once they're put together).
-      const parts = hasLeftParts(dir)
+      const left = leftParts(dir)
+      const parts = left.has('audio.m4a')
       meta.audioBytes = !parts && existsSync(audio) ? statSync(audio).size : 0
+      meta.parts.forEach((part, i) => {
+        const path = join(dir, partFile(i))
+        const unmerged = left.has(partFile(i))
+        part.audioBytes = !unmerged && existsSync(path) ? statSync(path).size : 0
+        if (unmerged) this.#leftBehindParts.push({ id, path })
+      })
       const before = meta.status
       const recovered = recoveredStatus(before, segments.length, pending.includes(id), { only: meta.audioOnly !== null, kept: meta.audioBytes > 0, parts })
       if (parts) {
@@ -285,7 +407,7 @@ export class MeetingFileStore extends EventEmitter<{ changed: [id: string]; live
       }
       // A transcript left half-rewritten by a crashed retranscribe is dropped; the original stays.
       rmSync(join(dir, 'transcript.next.jsonl'), { force: true })
-      const entry: Entry = { meta, segments, live: {}, summary, progress: null, transcriptBytes }
+      const entry: Entry = { meta, segments, live: {}, summary, progress: null, transcriptBytes, notes: null, speakerCount: topSpeaker(segments) }
       this.#entries.set(id, entry)
       if (recovered !== before) this.#writeMeta(entry)
     }
@@ -294,11 +416,12 @@ export class MeetingFileStore extends EventEmitter<{ changed: [id: string]; live
 
   create(i: MeetingCreateInput): MeetingSummary {
     const id = randomUUID()
+    const title = i.title.trim().slice(0, MEETING_TITLE_MAX) || 'Untitled meeting'
     const meta: Meta = {
       v: 1,
       id,
       kind: i.kind,
-      title: i.title.trim().slice(0, MEETING_TITLE_MAX) || 'Untitled meeting',
+      title,
       titleEdited: false,
       provider: i.provider ?? null,
       url: i.url ?? null,
@@ -314,9 +437,14 @@ export class MeetingFileStore extends EventEmitter<{ changed: [id: string]; live
       labelsEdited: { mic: false, system: false },
       error: null,
       warnings: [],
+      startTitle: title,
+      template: DEFAULT_MEETING_TEMPLATE,
+      parts: [],
+      speakerNames: {},
+      diarized: 0,
     }
     mkdirSync(join(this.root, id), { recursive: true })
-    const entry: Entry = { meta, segments: [], live: {}, summary: null, progress: null, transcriptBytes: 0 }
+    const entry: Entry = { meta, segments: [], live: {}, summary: null, progress: null, transcriptBytes: 0, notes: [], speakerCount: 0 }
     this.#entries.set(id, entry)
     this.#writeMeta(entry)
     this.#changed(id)
@@ -338,6 +466,7 @@ export class MeetingFileStore extends EventEmitter<{ changed: [id: string]; live
     appendFileSync(join(this.root, id, 'transcript.jsonl'), line, { mode: 0o600 })
     entry.transcriptBytes += Buffer.byteLength(line)
     entry.segments.push(segment)
+    entry.rev = (entry.rev ?? 0) + 1
     // The final replaces that source's partial.
     delete entry.live[s.source]
     entry.meta.durationMs = Math.max(entry.meta.durationMs, s.endMs)
@@ -363,7 +492,8 @@ export class MeetingFileStore extends EventEmitter<{ changed: [id: string]; live
 
   setAudioOnly(id: string, reason: AudioOnlyReason): void {
     const entry = this.#entries.get(id)
-    if (!entry || entry.meta.audioOnly === reason) return
+    // A rejoin that can only record keeps the meeting's transcript; its audio is kept either way.
+    if (!entry || entry.meta.audioOnly === reason || entry.meta.parts.length > 0) return
     entry.meta.audioOnly = reason
     entry.meta.recordAudio = true
     this.#writeMeta(entry)
@@ -374,12 +504,23 @@ export class MeetingFileStore extends EventEmitter<{ changed: [id: string]; live
     const entry = this.#entries.get(id)
     if (!entry) return
     const meta = entry.meta
+    // After a rejoin, the stretch that just ended is the last part, with its own audio file.
+    const part = meta.parts.at(-1)
     meta.endedAt = r.endedAt
-    meta.durationMs = Math.max(r.durationMs, entry.segments.at(-1)?.endMs ?? 0)
-    meta.audioBytes = r.audio?.bytes ?? 0
+    meta.durationMs = Math.max(r.durationMs, entry.segments.at(-1)?.endMs ?? 0, part?.offsetMs ?? 0)
+    if (part) part.audioBytes = r.audio?.bytes ?? 0
+    else meta.audioBytes = r.audio?.bytes ?? 0
+    let status: MeetingStatus = r.status
+    if (part && entry.segments.length > 0) {
+      // A rejoin that failed or could only record leaves the earlier transcript standing; one that heard nothing new keeps its notes.
+      const heard = entry.segments.some((s) => s.startMs >= part.offsetMs)
+      status = !heard && entry.summary ? 'summarized' : 'transcribed'
+      // One that never got going (its session couldn't start) leaves no trace.
+      if (!heard && r.status === 'failed' && !r.audio) meta.parts.pop()
+    }
     // Nothing heard at all is a failure the page can explain, not an empty meeting; an audio-only one without its audio is too.
-    const empty = (r.status === 'transcribed' && entry.segments.length === 0) || (r.status === 'recorded' && meta.audioBytes === 0)
-    meta.status = empty ? 'failed' : r.status
+    const empty = (status === 'transcribed' && entry.segments.length === 0) || (status === 'recorded' && meta.audioBytes === 0)
+    meta.status = empty ? 'failed' : status
     meta.error = meta.status === 'failed' ? (r.error ?? (r.status === 'recorded' ? 'recording-failed' : entry.segments.length === 0 ? 'no-speech' : 'failed')) : null
     entry.live = {}
     this.#writeMeta(entry)
@@ -423,6 +564,157 @@ export class MeetingFileStore extends EventEmitter<{ changed: [id: string]; live
     this.#writeMeta(entry)
     this.emit('live', { id, appended: [], live: {}, status: meta.status })
     this.#changed(id)
+  }
+
+  /** Rejoins whose audio was left in parts (their transcript already stands): the library has the helper rebuild each file. */
+  recoverableParts(): Array<{ id: string; path: string }> {
+    return this.#leftBehindParts.map((p) => ({ ...p }))
+  }
+
+  /** A rejoin's audio was put back together (`bytes`), or couldn't be (null; the parts stay for the next start). */
+  partRecovered(id: string, path: string, bytes: number | null): void {
+    const at = this.#leftBehindParts.findIndex((p) => p.id === id && p.path === path)
+    if (at >= 0) this.#leftBehindParts.splice(at, 1)
+    const entry = this.#entries.get(id)
+    const index = entry?.meta.parts.findIndex((_, i) => join(this.root, id, partFile(i)) === path) ?? -1
+    const part = entry?.meta.parts[index]
+    if (!entry || !part || !bytes) return
+    part.audioBytes = bytes
+    this.#writeMeta(entry)
+    this.#changed(id)
+  }
+
+  // ── rejoining the same call ──
+
+  /** Meetings that ended within CONTINUE_WITHIN_MS of `now`: what a new start could continue (from memory, nothing read). */
+  recent(now: number): ContinuationCandidate[] {
+    const out: ContinuationCandidate[] = []
+    for (const { meta: m } of this.#entries.values()) {
+      if (m.endedAt === null || now - m.endedAt > CONTINUE_WITHIN_MS || m.endedAt > now) continue
+      out.push({ id: m.id, kind: m.kind, title: m.startTitle, provider: m.provider, url: m.url, status: m.status, endedAt: m.endedAt, audioOnly: m.audioOnly })
+    }
+    return out
+  }
+
+  /**
+   * Makes a finished meeting live again for a rejoin of the same call. The
+   * new stretch starts where the meeting ended on its clock (`offsetMs`) and
+   * records its audio to its own file; the earlier audio, transcript and
+   * notes stay as they are.
+   */
+  resume(id: string, at: number): { meeting: MeetingSummary; offsetMs: number; audioPath: string } | null {
+    const entry = this.#entries.get(id)
+    if (!entry) return null
+    const meta = entry.meta
+    if (!CONTINUABLE.includes(meta.status) || meta.audioOnly || meta.parts.length >= PARTS_MAX || entry.segments.length === 0) return null
+    const offsetMs = Math.max(meta.durationMs, entry.segments.at(-1)?.endMs ?? 0)
+    meta.parts.push({ at, offsetMs, audioBytes: 0 })
+    meta.status = 'live'
+    meta.endedAt = null
+    meta.error = null
+    meta.durationMs = offsetMs
+    this.#writeMeta(entry)
+    this.emit('live', { id, appended: [], live: {}, status: 'live' })
+    this.#changed(id)
+    return { meeting: this.#summary(entry), offsetMs, audioPath: join(this.root, id, partFile(meta.parts.length - 1)) }
+  }
+
+  /** The meeting's stretches on the transcript's clock, each with the audio file it kept (null when none). */
+  stretches(id: string): Array<{ startMs: number; endMs: number | null; audioPath: string | null }> {
+    const m = this.#require(id).meta
+    const starts = [0, ...m.parts.map((p) => p.offsetMs)]
+    return starts.map((startMs, i) => {
+      const bytes = i === 0 ? m.audioBytes : (m.parts[i - 1]?.audioBytes ?? 0)
+      return { startMs, endMs: starts[i + 1] ?? null, audioPath: bytes > 0 ? (i === 0 ? this.audioPathFor(id) : join(this.root, id, partFile(i - 1))) : null }
+    })
+  }
+
+  // ── who said what (MV-20) ──
+
+  /** How many stretches have had their voices told apart (the next one to do is this index). */
+  diarizedCount(id: string): number {
+    return this.#require(id).meta.diarized
+  }
+
+  /** The transcript's revision now: setSpeakers takes it back to know the lines are still the ones it matched. */
+  transcriptRev(id: string): number {
+    return this.#require(id).rev ?? 0
+  }
+
+  setSeparating(id: string, on: boolean): void {
+    const entry = this.#entries.get(id)
+    if (!entry || Boolean(entry.separating) === on) return
+    entry.separating = on
+    this.#changed(id)
+  }
+
+  /**
+   * Puts a voice on each line (null: none) and marks `diarized` stretches done. `rev` is the
+   * transcript's revision when the voices were matched: a transcript that changed since (a rejoin, a
+   * transcribe again) is left alone, and false says so.
+   */
+  setSpeakers(id: string, speakers: ReadonlyArray<number | null>, diarized: number, rev: number): boolean {
+    const entry = this.#entries.get(id)
+    if (!entry || (entry.rev ?? 0) !== rev || speakers.length !== entry.segments.length) return false
+    const segments = entry.segments.map((s, i): TranscriptSegment => {
+      const { speaker: _old, ...rest } = s
+      const n = speakerOf(s.source, speakers[i])
+      return n ? { ...rest, speaker: n } : rest
+    })
+    const body = segments.map((s) => JSON.stringify(s)).join('\n') + (segments.length ? '\n' : '')
+    const dir = join(this.root, id)
+    writeAtomic(join(dir, 'transcript.next.jsonl'), body)
+    renameSync(join(dir, 'transcript.next.jsonl'), join(dir, 'transcript.jsonl'))
+    entry.segments = segments
+    entry.rev = (entry.rev ?? 0) + 1
+    entry.transcriptBytes = Buffer.byteLength(body)
+    entry.speakerCount = topSpeaker(segments)
+    entry.meta.diarized = Math.max(0, Math.floor(diarized))
+    this.#writeMeta(entry)
+    this.#changed(id)
+    return true
+  }
+
+  renameSpeaker(id: string, speaker: number, label: string): void {
+    const entry = this.#require(id)
+    if (!Number.isInteger(speaker) || speaker < 1 || speaker > MEETING_SPEAKERS_MAX) throw new Error('No such speaker.')
+    const clean = label.replace(/\s+/g, ' ').trim().slice(0, MEETING_LABEL_MAX)
+    if (!clean) throw new Error('A label can’t be empty.')
+    entry.meta.speakerNames = { ...entry.meta.speakerNames, [String(speaker)]: clean }
+    this.#search.delete(id)
+    this.#writeMeta(entry)
+    this.#changed(id)
+  }
+
+  // ── templates and typed notes ──
+
+  setTemplate(id: string, template: MeetingTemplate): void {
+    const entry = this.#require(id)
+    if (!isMeetingTemplate(template)) throw new Error('Unknown template.')
+    if (entry.meta.template === template) return
+    entry.meta.template = template
+    this.#writeMeta(entry)
+    this.#changed(id)
+  }
+
+  /** How many notes the meeting has (reads notes.jsonl the first time). */
+  noteCount(id: string): number {
+    return this.#notes(this.#require(id)).length
+  }
+
+  /** Appends a typed note; `atMs` is the recording's time, or null for a note added after the meeting. */
+  addNote(id: string, text: string, atMs: number | null): MeetingNote {
+    const entry = this.#require(id)
+    const clean = cleanNote(text)
+    if (!clean) throw new Error('A note can’t be empty.')
+    const notes = this.#notes(entry)
+    if (notes.length >= MEETING_NOTES_MAX) throw new Error('This meeting has as many notes as it can hold.')
+    const note: MeetingNote = { id: randomUUID(), text: clean, atMs: atMs === null || !Number.isFinite(atMs) ? null : Math.max(0, Math.round(atMs)), createdAt: this.#opts.now?.() ?? Date.now() }
+    appendFileSync(join(this.root, id, 'notes.jsonl'), `${JSON.stringify(note)}\n`, { mode: 0o600 })
+    notes.push(note)
+    // Open pages hear it with the live lines; nothing in the list row changes.
+    this.emit('live', { id, appended: [], live: { ...entry.live }, status: entry.meta.status, notes: [{ ...note }] })
+    return { ...note }
   }
 
   /** Marks a stopping recording; the recorder calls finish() once the audio is merged. */
@@ -507,11 +799,15 @@ export class MeetingFileStore extends EventEmitter<{ changed: [id: string]; live
       const next = labels?.[source]?.trim()
       if (next && !entry.meta.labelsEdited[source]) entry.meta.labels[source] = next.slice(0, MEETING_LABEL_MAX)
     }
-    entry.meta.status = 'summarized'
-    entry.meta.error = null
+    // Rejoined while these were written: they're kept, the meeting stays live, and its end writes them again.
+    const continued = UNSETTLED.includes(entry.meta.status)
+    if (!continued) {
+      entry.meta.status = 'summarized'
+      entry.meta.error = null
+    }
     this.#search.delete(id)
     this.#writeMeta(entry)
-    this.emit('live', { id, appended: [], live: {}, status: 'summarized' })
+    if (!continued) this.emit('live', { id, appended: [], live: {}, status: 'summarized' })
     this.#changed(id)
   }
 
@@ -524,10 +820,13 @@ export class MeetingFileStore extends EventEmitter<{ changed: [id: string]; live
     writeAtomic(join(dir, 'transcript.next.jsonl'), body)
     renameSync(join(dir, 'transcript.next.jsonl'), join(dir, 'transcript.jsonl'))
     entry.segments = kept
+    entry.rev = (entry.rev ?? 0) + 1
     entry.transcriptBytes = Buffer.byteLength(body)
     entry.meta.durationMs = Math.max(entry.meta.durationMs, kept.at(-1)?.endMs ?? 0)
-    // Transcribed now: no longer audio only.
+    // Transcribed now: no longer audio only. The new lines have no voices yet (the names given stay).
     entry.meta.audioOnly = null
+    entry.meta.diarized = 0
+    entry.speakerCount = 0
     this.#search.delete(id)
   }
 
@@ -572,11 +871,28 @@ export class MeetingFileStore extends EventEmitter<{ changed: [id: string]; live
 
   #size(entry: Entry): number {
     // meta.json and summary.json are a few KB at most; the audio and transcript dominate.
-    return entry.meta.audioBytes + entry.transcriptBytes + 2048
+    return entry.meta.audioBytes + entry.meta.parts.reduce((sum, p) => sum + p.audioBytes, 0) + entry.transcriptBytes + 2048
+  }
+
+  #notes(entry: Entry): MeetingNote[] {
+    if (entry.notes === null) {
+      let text = ''
+      try {
+        text = readFileSync(join(this.root, entry.meta.id, 'notes.jsonl'), 'utf8')
+      } catch {
+        text = ''
+      }
+      entry.notes = parseNotes(text)
+    }
+    return entry.notes
   }
 
   #summary(entry: Entry): MeetingSummary {
     const m = entry.meta
+    const now = this.#opts.now?.() ?? Date.now()
+    // While a rejoin records, the clock runs on from where the meeting ended, not from its first start.
+    const part = m.parts.at(-1)
+    const running = part ? part.offsetMs + Math.max(0, now - part.at) : now - m.startedAt
     return {
       id: m.id,
       kind: m.kind,
@@ -584,28 +900,42 @@ export class MeetingFileStore extends EventEmitter<{ changed: [id: string]; live
       provider: m.provider,
       url: m.url,
       startedAt: m.startedAt,
-      durationMs: m.status === 'live' ? Math.max(m.durationMs, (this.#opts.now?.() ?? Date.now()) - m.startedAt) : m.durationMs,
+      durationMs: m.status === 'live' ? Math.max(m.durationMs, running) : m.durationMs,
       status: m.status,
-      hasAudio: m.audioBytes > 0,
+      hasAudio: m.audioBytes > 0 || m.parts.some((p) => p.audioBytes > 0),
       sizeBytes: this.#size(entry),
       snippet: snippetOf(entry),
       progress: entry.progress,
       labels: { ...m.labels },
       audioOnly: m.audioOnly,
+      ...this.#speakers(entry),
     }
+  }
+
+  /** MV-20: the voices told apart, when there are any, it's running, or it's on and could be done. */
+  #speakers(entry: Entry): { speakers?: MeetingSpeakers } {
+    const m = entry.meta
+    const running = Boolean(entry.separating)
+    if (entry.speakerCount === 0 && !running && !this.#opts.speakersOn?.()) return {}
+    return { speakers: { count: entry.speakerCount, names: { ...m.speakerNames }, running, done: m.diarized >= 1 + m.parts.length } }
   }
 
   #detail(entry: Entry): MeetingDetail {
     const summary = this.#summary(entry)
+    const id = entry.meta.id
     return {
       ...summary,
       segments: entry.segments.map((s) => ({ ...s })),
       live: { ...entry.live },
       labels: { ...entry.meta.labels },
       summary: entry.summary,
-      audioUrl: summary.hasAudio ? `atelier-media://meeting/${entry.meta.id}/audio` : null,
+      audioUrl: entry.meta.audioBytes > 0 ? `atelier-media://meeting/${id}/audio` : null,
       error: entry.meta.error,
       warnings: [...entry.meta.warnings],
+      template: entry.meta.template,
+      locale: entry.meta.locale,
+      notes: this.#notes(entry).map((n) => ({ ...n })),
+      parts: entry.meta.parts.map((p, i) => ({ at: p.at, offsetMs: p.offsetMs, audioUrl: p.audioBytes > 0 ? `atelier-media://meeting/${id}/audio-${i + 2}` : null })),
     }
   }
 

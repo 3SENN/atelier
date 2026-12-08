@@ -4,11 +4,12 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { MessageKey } from '@shared/i18n/core'
-import type { MeetingKind, MeetingStatus, MeetingSummary, TranscriptSegment } from '@shared/meetings'
+import { meetingTimeline, type MeetingDetail, type MeetingKind, type MeetingNote, type MeetingPart, type MeetingStatus, type MeetingSummary, type MeetingTemplate, type TranscriptSegment } from '@shared/meetings'
 
 // Pure rules behind atelier://meetings: reading its address, labels for each
-// status, the audio clock, which transcript line is playing, and how the
-// transcript groups into bubbles.
+// status, the audio clock, which transcript line is playing, how the
+// transcript groups into bubbles around typed notes and rejoin markers, and
+// which stretch of audio plays a line.
 
 export type MeetingsFilter = 'meetings' | 'recordings'
 
@@ -92,18 +93,32 @@ export function activeSegment(segments: readonly Pick<TranscriptSegment, 'startM
 
 export interface TranscriptRun {
   source: TranscriptSegment['source']
+  /** MV-20: the voice among the others, when they were told apart. */
+  speaker?: number
   /** Index of the first segment in the run. */
   start: number
   segments: TranscriptSegment[]
 }
 
-/** Consecutive lines from the same source share one label, like a chat. */
+/** How many hues the voices take turns with (meetings.css has one class per hue). */
+export const VOICE_HUES = 7
+
+/** The hue class number (1…VOICE_HUES) for a voice. */
+export function voiceHue(speaker: number): number {
+  return ((Math.max(1, Math.floor(speaker)) - 1) % VOICE_HUES) + 1
+}
+
+const sameVoice = (run: TranscriptRun, s: TranscriptSegment): boolean => run.source === s.source && run.speaker === s.speaker
+
+const newRun = (s: TranscriptSegment, start: number): TranscriptRun => ({ source: s.source, ...(s.speaker ? { speaker: s.speaker } : {}), start, segments: [s] })
+
+/** Consecutive lines from the same source (and voice, once told apart) share one label, like a chat. */
 export function transcriptRuns(segments: readonly TranscriptSegment[]): TranscriptRun[] {
   const runs: TranscriptRun[] = []
   segments.forEach((s, i) => {
     const last = runs[runs.length - 1]
-    if (last && last.source === s.source) last.segments.push(s)
-    else runs.push({ source: s.source, start: i, segments: [s] })
+    if (last && sameVoice(last, s)) last.segments.push(s)
+    else runs.push(newRun(s, i))
   })
   return runs
 }
@@ -113,6 +128,65 @@ export function appendSegments(current: readonly TranscriptSegment[], appended: 
   if (appended.length === 0) return [...current]
   const seen = new Set(current.map((s) => s.id))
   return [...current, ...appended.filter((s) => !seen.has(s.id))]
+}
+
+/** Merges new typed notes into a detail's, skipping any already there (the page's own reply and the live event both bring it). */
+export function appendNotes(current: readonly MeetingNote[], added: readonly MeetingNote[]): MeetingNote[] {
+  const seen = new Set(current.map((n) => n.id))
+  return [...current, ...added.filter((n) => !seen.has(n.id))]
+}
+
+export type TranscriptGroup = { kind: 'run'; run: TranscriptRun } | { kind: 'note'; note: MeetingNote } | { kind: 'continued'; part: MeetingPart }
+
+/** The transcript's bubbles with typed notes and "Continued at" markers at their time; a note or marker splits a run. */
+export function transcriptGroups(segments: readonly TranscriptSegment[], notes: readonly MeetingNote[] = [], parts: readonly MeetingPart[] = []): TranscriptGroup[] {
+  const groups: TranscriptGroup[] = []
+  for (const item of meetingTimeline(segments, notes, parts)) {
+    if (item.kind === 'note') groups.push({ kind: 'note', note: item.note })
+    else if (item.kind === 'continued') groups.push({ kind: 'continued', part: item.part })
+    else {
+      const last = groups[groups.length - 1]
+      if (last?.kind === 'run' && sameVoice(last.run, item.segment)) last.run.segments.push(item.segment)
+      else groups.push({ kind: 'run', run: newRun(item.segment, item.index) })
+    }
+  }
+  return groups
+}
+
+export interface AudioStretch {
+  src: string
+  /** Where it starts on the transcript's clock. */
+  offsetMs: number
+  /** Where the next stretch starts; null for the last one. */
+  endMs: number | null
+  durationMs: number
+  /** When it was recorded. */
+  at: number
+}
+
+/** The meeting's audio, one player per stretch that kept it: the meeting itself, then each rejoin. */
+export function audioStretches(m: Pick<MeetingDetail, 'audioUrl' | 'parts' | 'durationMs' | 'startedAt'>): AudioStretch[] {
+  const starts = [{ src: m.audioUrl, offsetMs: 0, at: m.startedAt }, ...(m.parts ?? []).map((p) => ({ src: p.audioUrl, offsetMs: p.offsetMs, at: p.at }))]
+  return starts.flatMap((s, i) => {
+    if (!s.src) return []
+    const endMs = starts[i + 1]?.offsetMs ?? null
+    return [{ src: s.src, offsetMs: s.offsetMs, endMs, at: s.at, durationMs: Math.max(0, (endMs ?? m.durationMs) - s.offsetMs) }]
+  })
+}
+
+/** The player (index into `stretches`) whose audio holds `ms`; -1 when its stretch kept no audio. */
+export function stretchAt(stretches: readonly Pick<AudioStretch, 'offsetMs' | 'endMs'>[], ms: number): number {
+  return stretches.findIndex((s) => ms >= s.offsetMs && (s.endMs === null || ms < s.endMs))
+}
+
+/** The template picker's choices, in the order shown. */
+export const TEMPLATE_LABELS: Record<MeetingTemplate, MessageKey> = {
+  general: 'meetings.template.general',
+  'one-on-one': 'meetings.template.one-on-one',
+  standup: 'meetings.template.standup',
+  sales: 'meetings.template.sales',
+  interview: 'meetings.template.interview',
+  lecture: 'meetings.template.lecture',
 }
 
 /** A size for humans: 820 KB, 14.2 MB. */

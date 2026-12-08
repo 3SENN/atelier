@@ -1,0 +1,361 @@
+/* Copyright (c) 2026 The Atelier Authors. All rights reserved.
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
+ * You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { CONTINUE_WITHIN_MS, type ContinuationCandidate, type MeetingDetail } from '@shared/meetings'
+import type { TranscriptionSettings } from '@shared/speech'
+import { createFakeBroker } from '../src/main/speech/fake'
+import { continuationFor, type ContinuationStart } from '../src/main/meetings/capture/continuation'
+import { Recorder } from '../src/main/meetings/capture/recorder'
+import { exportMeeting, meetingMarkdown, stretchPath } from '../src/main/meetings/export'
+import { mediaTarget } from '../src/main/meetings/media'
+import { MeetingFileStore, partFile } from '../src/main/meetings/store'
+import { FileMeetingSummarizer, transcriptLines } from '../src/main/meetings/summarize'
+import { audioStretches, stretchAt } from '../src/renderer/src/meetings/logic'
+
+// Rejoining a call: a start on the same call within ten minutes of the last
+// one ending continues that meeting. Its lines run on after the earlier ones,
+// its audio is kept as audio-2.m4a (and on), and the transcript says where
+// it was continued.
+
+const ID = '11111111-1111-4111-8111-111111111111'
+const MEET = 'https://meet.google.com/abc-defg-hij'
+const T0 = Date.UTC(2026, 11, 8, 14, 0)
+
+let dataDir: string
+let root: string
+
+beforeEach(() => {
+  dataDir = mkdtempSync(join(tmpdir(), 'atelier-rejoin-'))
+  root = join(dataDir, 'meetings')
+})
+
+afterEach(() => {
+  rmSync(dataDir, { recursive: true, force: true })
+})
+
+function store(now: () => number = () => T0): MeetingFileStore {
+  const s = new MeetingFileStore(root, { labels: { you: 'You', others: 'Others' }, now })
+  s.load()
+  return s
+}
+
+const candidate = (over: Partial<ContinuationCandidate> = {}): ContinuationCandidate => ({ id: 'a', kind: 'meeting', title: 'Google Meet', provider: 'meet', url: MEET, status: 'summarized', endedAt: T0, audioOnly: null, ...over })
+const start = (over: Partial<ContinuationStart> = {}): ContinuationStart => ({ kind: 'meeting', title: 'Google Meet', provider: 'meet', url: MEET, at: T0 + 5 * 60_000, audioOnly: null, ...over })
+
+describe('continuationFor', () => {
+  it('continues the same call within ten minutes of its end', () => {
+    expect(continuationFor([candidate()], start())).toBe('a')
+    expect(continuationFor([candidate()], start({ at: T0 + CONTINUE_WITHIN_MS }))).toBe('a')
+    expect(continuationFor([candidate()], start({ at: T0 + CONTINUE_WITHIN_MS + 1 }))).toBeNull()
+    expect(continuationFor([candidate()], start({ at: T0 - 1 }))).toBeNull()
+    expect(continuationFor([], start())).toBeNull()
+  })
+
+  it('matches the same meeting behind two forms of its address, never another call', () => {
+    expect(continuationFor([candidate()], start({ url: `${MEET}?authuser=1` }))).toBe('a')
+    expect(continuationFor([candidate()], start({ url: 'https://meet.google.com/xyz-abcd-efg' }))).toBeNull()
+    expect(continuationFor([candidate({ url: null })], start())).toBeNull()
+    expect(continuationFor([candidate()], start({ url: 'https://example.com/a' }))).toBeNull()
+    expect(continuationFor([candidate({ url: 'https://example.com/a' })], start({ url: 'https://example.com/a' }))).toBe('a')
+  })
+
+  it('without an address, needs the same app and the same title', () => {
+    const call = candidate({ url: null, provider: 'zoom', title: 'Zoom call' })
+    expect(continuationFor([call], start({ url: null, provider: 'zoom', title: '  zoom   CALL ' }))).toBe('a')
+    expect(continuationFor([call], start({ url: null, provider: 'teams', title: 'Zoom call' }))).toBeNull()
+    expect(continuationFor([call], start({ url: null, provider: 'zoom', title: 'Planning' }))).toBeNull()
+    // Two recordings started by hand with no app behind them stay apart.
+    expect(continuationFor([candidate({ url: null, provider: null, title: 'Notes' })], start({ url: null, provider: null, title: 'Notes' }))).toBeNull()
+  })
+
+  it('leaves recordings, audio only and meetings without a settled transcript alone', () => {
+    expect(continuationFor([candidate()], start({ kind: 'recording' }))).toBeNull()
+    expect(continuationFor([candidate({ kind: 'recording' })], start())).toBeNull()
+    expect(continuationFor([candidate()], start({ audioOnly: 'chosen' }))).toBeNull()
+    expect(continuationFor([candidate({ audioOnly: 'speech-denied' })], start())).toBeNull()
+    for (const status of ['live', 'finishing', 'failed', 'recorded'] as const) expect(continuationFor([candidate({ status })], start()), status).toBeNull()
+    for (const status of ['transcribed', 'summarizing', 'summarized', 'summary-pending'] as const) expect(continuationFor([candidate({ status })], start()), status).toBe('a')
+    expect(continuationFor([candidate({ endedAt: null })], start())).toBeNull()
+  })
+
+  it('picks the most recently ended of several', () => {
+    expect(continuationFor([candidate({ id: 'old', endedAt: T0 - 60_000 }), candidate({ id: 'new' }), candidate({ id: 'mid', endedAt: T0 - 1000 })], start())).toBe('new')
+  })
+})
+
+function finished(s: MeetingFileStore, over: { url?: string | null; audio?: number } = {}): string {
+  const m = s.create({ kind: 'meeting', title: 'Google Meet', url: over.url === undefined ? MEET : over.url, provider: 'meet', locale: 'en-US', startedAt: T0 - 60_000, recordAudio: true })
+  s.appendSegment(m.id, { source: 'mic', text: 'First half.', startMs: 0, endMs: 50_000 })
+  s.finish(m.id, { endedAt: T0, durationMs: 60_000, audio: over.audio ? { path: s.audioPathFor(m.id), bytes: over.audio } : null, status: 'transcribed' })
+  return m.id
+}
+
+describe('the store continues a meeting', () => {
+  it('offers recent meetings from memory and resumes one on the same clock', () => {
+    const s = store(() => T0 + 5 * 60_000)
+    const id = finished(s, { audio: 4096 })
+    expect(s.recent(T0 + 5 * 60_000).map((c) => [c.id, c.title, c.status])).toEqual([[id, 'Google Meet', 'transcribed']])
+    expect(s.recent(T0 + CONTINUE_WITHIN_MS + 1)).toEqual([])
+    // A summary renaming the meeting doesn't change what a rejoin matches on.
+    s.setSummary(id, { title: 'Q3 planning', summary: 's', takeaways: [], decisions: [], actionItems: [], participants: [] })
+    expect(s.recent(T0 + 1)[0]).toMatchObject({ title: 'Google Meet', status: 'summarized' })
+
+    const r = s.resume(id, T0 + 5 * 60_000)
+    expect(r).toMatchObject({ offsetMs: 60_000, audioPath: join(root, id, 'audio-2.m4a'), meeting: { id, status: 'live', title: 'Q3 planning' } })
+    expect(s.get(id)?.durationMs).toBe(60_000)
+    // A live meeting isn't continued twice.
+    expect(s.resume(id, T0 + 6 * 60_000)).toBeNull()
+    s.appendSegment(id, { source: 'system', text: 'Second half.', startMs: 60_500, endMs: 62_000 })
+    s.finish(id, { endedAt: T0 + 7 * 60_000, durationMs: 63_000, audio: { path: r?.audioPath ?? '', bytes: 2048 }, status: 'transcribed' })
+
+    const d = s.get(id) as MeetingDetail
+    expect(d.status).toBe('transcribed')
+    expect(d.segments.map((x) => x.text)).toEqual(['First half.', 'Second half.'])
+    expect(d.durationMs).toBe(63_000)
+    expect(d.audioUrl).toBe(`atelier-media://meeting/${id}/audio`)
+    expect(d.parts).toEqual([{ at: T0 + 5 * 60_000, offsetMs: 60_000, audioUrl: `atelier-media://meeting/${id}/audio-2` }])
+    expect(d.summary?.title).toBe('Q3 planning')
+    expect(s.storage().bytes).toBeGreaterThan(4096 + 2048)
+    expect(s.stretches(id)).toEqual([
+      { startMs: 0, endMs: 60_000, audioPath: join(root, id, 'audio.m4a') },
+      { startMs: 60_000, endMs: null, audioPath: join(root, id, 'audio-2.m4a') },
+    ])
+    expect(JSON.parse(readFileSync(join(root, id, 'meta.json'), 'utf8')).parts).toEqual([{ at: T0 + 5 * 60_000, offsetMs: 60_000, audioBytes: 2048 }])
+  })
+
+  it('refuses to continue audio-only or unsettled meetings', () => {
+    const s = store()
+    const audio = s.create({ kind: 'meeting', title: 'x', locale: 'en-US', startedAt: 1, recordAudio: true, audioOnly: 'chosen' })
+    s.finish(audio.id, { endedAt: 2, durationMs: 10, audio: { path: 'x', bytes: 10 }, status: 'recorded' })
+    expect(s.resume(audio.id, 3)).toBeNull()
+    const live = s.create({ kind: 'meeting', title: 'y', locale: 'en-US', startedAt: 1, recordAudio: false })
+    expect(s.resume(live.id, 3)).toBeNull()
+    expect(s.resume(ID, 3)).toBeNull()
+  })
+
+  it('keeps the earlier transcript and notes when the rejoin fails or hears nothing', () => {
+    const s = store()
+    const id = finished(s)
+    s.setSummary(id, { title: 'Notes', summary: 's', takeaways: [], decisions: [], actionItems: [], participants: [] })
+    s.resume(id, T0 + 60_000)
+    s.setAudioOnly(id, 'speech-denied')
+    expect(s.get(id)?.audioOnly).toBeNull()
+    s.finish(id, { endedAt: T0 + 2 * 60_000, durationMs: 60_000, audio: null, status: 'failed', error: 'mic-busy' })
+    expect(s.get(id)).toMatchObject({ status: 'summarized', error: null })
+    expect(s.get(id)?.segments).toHaveLength(1)
+    // It never got going, so the transcript says nothing about a rejoin.
+    expect(s.get(id)?.parts).toEqual([])
+
+    // One that recorded but heard nothing new keeps its marker and audio, and the notes it had.
+    s.resume(id, T0 + 3 * 60_000)
+    s.finish(id, { endedAt: T0 + 4 * 60_000, durationMs: 70_000, audio: { path: 'x', bytes: 5 }, status: 'transcribed' })
+    expect(s.get(id)).toMatchObject({ status: 'summarized', durationMs: 70_000, parts: [{ offsetMs: 60_000 }] })
+  })
+
+  it('writes the summary again when the call was rejoined and ended while it was being written', async () => {
+    const s = store()
+    const id = finished(s)
+    const prompts: string[] = []
+    const quick = {
+      ready: async () => ({ ok: true, engine: null }),
+      json: async (r: { prompt: string }) => {
+        prompts.push(r.prompt)
+        // The first run is still writing when the call is rejoined, heard and ended again.
+        if (prompts.length === 1) {
+          s.resume(id, T0 + 60_000)
+          s.appendSegment(id, { source: 'system', text: 'Said after the rejoin.', startMs: 61_000, endMs: 63_000 })
+          s.finish(id, { endedAt: T0 + 2 * 60_000, durationMs: 64_000, audio: null, status: 'transcribed' })
+        }
+        return { title: `Run ${prompts.length}`, summary: 's', takeaways: [], decisions: [], actionItems: [], participants: [] }
+      },
+    } as unknown as ConstructorParameters<typeof FileMeetingSummarizer>[0]['quick']
+    await new FileMeetingSummarizer({ store: s, quick, queuePath: join(root, 'pending.json') }).request(id)
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1]).toContain('Said after the rejoin.')
+    expect(s.get(id)).toMatchObject({ status: 'summarized', summary: { title: 'Run 2' } })
+  })
+
+  it('keeps a summary that lands while the meeting is continued, without ending the rejoin', () => {
+    const s = store()
+    const id = finished(s)
+    s.setStatus(id, 'summarizing')
+    s.resume(id, T0 + 60_000)
+    s.setSummary(id, { title: 'Early notes', summary: 's', takeaways: [], decisions: [], actionItems: [], participants: [] })
+    expect(s.get(id)).toMatchObject({ status: 'live', summary: { title: 'Early notes' } })
+  })
+
+  it('reads a continued meeting back at start-up, and rebuilds a rejoin’s audio left in parts', () => {
+    const s = store()
+    const id = finished(s, { audio: 10 })
+    writeFileSync(join(root, id, 'audio.m4a'), Buffer.alloc(10))
+    s.resume(id, T0 + 60_000)
+    s.appendSegment(id, { source: 'mic', text: 'After the crash.', startMs: 61_000, endMs: 62_000 })
+    // Atelier quits hard mid-rejoin: the helper left its parts beside audio-2.m4a.
+    writeFileSync(join(root, id, '.audio-2.m4a.mic.0.part.aac'), 'aac')
+    const again = store()
+    expect(again.get(id)).toMatchObject({ status: 'transcribed', hasAudio: true })
+    expect(again.get(id)?.parts?.[0]).toMatchObject({ offsetMs: 60_000, audioUrl: null })
+    expect(again.recoverable()).toEqual([])
+    expect(again.recoverableParts()).toEqual([{ id, path: join(root, id, partFile(0)) }])
+    again.partRecovered(id, join(root, id, 'audio-2.m4a'), 777)
+    expect(again.recoverableParts()).toEqual([])
+    expect(again.get(id)?.parts?.[0]?.audioUrl).toBe(`atelier-media://meeting/${id}/audio-2`)
+  })
+})
+
+describe('the recorder continues a rejoined call', () => {
+  const settings: TranscriptionSettings = {
+    mic: 'built-in', locale: null, secondaryLocale: null, vocabulary: '', autoSummarize: false, alertCalendar: true, alertMeetingSites: true,
+    micSensitivity: 1, systemSensitivity: 1, recordAudio: true, recordOnly: false, setupDismissed: false, alertDesktopCalls: true, desktopCallsMuted: [], engine: 'system', speakers: false,
+  }
+
+  it('appends the new lines after the earlier ones and records to the next audio file', async () => {
+    let now = T0
+    const s = store(() => now)
+    const broker = createFakeBroker({ stopResult: { durationMs: 1000, audio: { path: 'x', bytes: 100 } } })
+    const recorder = new Recorder({
+      broker,
+      store: s,
+      summarizer: { request: async () => undefined, pending: () => [] },
+      transcription: () => settings,
+      systemLocale: () => 'en-GB',
+      appInView: () => true,
+      notify: () => undefined,
+      transcribed: () => undefined,
+      now: () => now,
+    })
+    try {
+      const first = await recorder.start({ kind: 'meeting', url: MEET })
+      broker.emit({ type: 'final', source: 'mic', text: 'Can you hear me?', startMs: 0, endMs: 1500 })
+      now += 90_000
+      await recorder.stop()
+      expect(s.get(first)).toMatchObject({ status: 'transcribed', durationMs: 90_000 })
+
+      // The connection dropped; back in four minutes.
+      now += 4 * 60_000
+      const again = await recorder.start({ kind: 'meeting', url: MEET })
+      expect(again).toBe(first)
+      expect(broker.sessions[1]?.options.record).toBe(join(root, first, 'audio-2.m4a'))
+      broker.emit({ type: 'final', source: 'system', text: 'You dropped for a bit.', startMs: 0, endMs: 2000 })
+      now += 30_000
+      expect(recorder.status().elapsedMs).toBe(120_000)
+      await recorder.stop()
+
+      const d = s.get(first) as MeetingDetail
+      expect(d.segments.map((x) => [x.text, x.startMs])).toEqual([['Can you hear me?', 0], ['You dropped for a bit.', 90_000]])
+      expect(d.durationMs).toBe(120_000)
+      expect(d.parts?.[0]).toMatchObject({ offsetMs: 90_000, at: T0 + 90_000 + 4 * 60_000 })
+      expect(s.list()).toHaveLength(1)
+      expect(transcriptLines(d)).toEqual(['[0:00] You: Can you hear me?', '[1:30] (the call was rejoined here; the meeting goes on)', '[1:30] Others: You dropped for a bit.'])
+
+      // Eleven minutes later it's a new meeting, and so is another call.
+      now += 11 * 60_000
+      const later = await recorder.start({ kind: 'meeting', url: MEET })
+      expect(later).not.toBe(first)
+      await recorder.stop()
+      const other = await recorder.start({ kind: 'meeting', url: 'https://meet.google.com/xyz-abcd-efg' })
+      expect(other).not.toBe(later)
+      await recorder.stop()
+    } finally {
+      recorder.dispose()
+    }
+  })
+
+  it('asks for no new summary when a rejoin added nothing, and for one when it added a note', async () => {
+    let now = T0
+    const s = store(() => now)
+    const id = finished(s)
+    s.setSummary(id, { title: 'Planning', summary: 's', takeaways: [], decisions: [], actionItems: [], participants: [] })
+    const broker = createFakeBroker({ stopResult: { durationMs: 1000, audio: { path: 'x', bytes: 100 } } })
+    const requested: string[] = []
+    const recorder = new Recorder({
+      broker,
+      store: s,
+      summarizer: { request: async (m: string) => void requested.push(m), pending: () => [] },
+      transcription: () => ({ ...settings, autoSummarize: true }),
+      systemLocale: () => 'en-GB',
+      appInView: () => true,
+      notify: () => undefined,
+      transcribed: () => undefined,
+      now: () => now,
+    })
+    try {
+      now += 60_000
+      expect(await recorder.start({ kind: 'meeting', url: MEET })).toBe(id)
+      now += 20_000
+      await recorder.stop()
+      await new Promise((r) => setTimeout(r, 0))
+      expect(s.get(id)?.status).toBe('summarized')
+      expect(requested).toEqual([])
+      expect(recorder.wrapUp()).toMatchObject({ phase: 'ready', summarized: true })
+
+      now += 60_000
+      expect(await recorder.start({ kind: 'meeting', url: MEET })).toBe(id)
+      s.addNote(id, 'Ask Sam about the budget', recorder.status().elapsedMs)
+      await recorder.stop()
+      await new Promise((r) => setTimeout(r, 0))
+      expect(requested).toEqual([id])
+    } finally {
+      recorder.dispose()
+    }
+  })
+})
+
+describe('a continued meeting’s audio and export', () => {
+  it('serves each stretch’s audio from its own address, confined to the meeting', () => {
+    expect(mediaTarget(`atelier-media://meeting/${ID}/audio-2`, dataDir)).toBe(join(dataDir, 'meetings', ID, 'audio-2.m4a'))
+    expect(mediaTarget(`atelier-media://meeting/${ID}/audio-12`, dataDir)).toBe(join(dataDir, 'meetings', ID, 'audio-12.m4a'))
+    for (const bad of ['audio-1', 'audio-0', 'audio-02', 'audio-x', 'audio-1000', 'audio-2/../../x']) expect(mediaTarget(`atelier-media://meeting/${ID}/${bad}`, dataDir), bad).toBeNull()
+  })
+
+  it('exports every stretch’s audio beside the chosen file', async () => {
+    const s = store()
+    const id = finished(s, { audio: 3 })
+    writeFileSync(join(root, id, 'audio.m4a'), 'one')
+    s.resume(id, T0 + 60_000)
+    writeFileSync(join(root, id, 'audio-2.m4a'), 'two')
+    s.finish(id, { endedAt: T0 + 2 * 60_000, durationMs: 90_000, audio: { path: join(root, id, 'audio-2.m4a'), bytes: 3 }, status: 'transcribed' })
+    const out = join(dataDir, 'out')
+    mkdirSync(out)
+    const path = await exportMeeting(s.get(id) as MeetingDetail, 'audio', {
+      downloads: out,
+      save: async (o) => o.defaultPath,
+      audioPath: (mid) => s.audioPathFor(mid),
+      audioFiles: (mid) => s.stretches(mid).flatMap((x) => (x.audioPath ? [x.audioPath] : [])),
+    })
+    expect(path).toBe(join(out, 'Google Meet.m4a'))
+    expect(readFileSync(join(out, 'Google Meet.m4a'), 'utf8')).toBe('one')
+    expect(readFileSync(join(out, 'Google Meet-2.m4a'), 'utf8')).toBe('two')
+    expect(stretchPath('C:\\a.b\\Plan', 2)).toBe('C:\\a.b\\Plan-3')
+  })
+
+  it('marks where it was continued in the Markdown', () => {
+    const s = store()
+    const id = finished(s)
+    s.resume(id, T0 + 60_000)
+    s.appendSegment(id, { source: 'system', text: 'Back again.', startMs: 61_000, endMs: 62_000 })
+    s.finish(id, { endedAt: T0 + 2 * 60_000, durationMs: 62_000, audio: null, status: 'transcribed' })
+    const md = meetingMarkdown(s.get(id) as MeetingDetail, 'en-GB')
+    expect(md).toMatch(/\*\*You\*\* \[0:00\]: First half\.\n\n_Continued at [^_]+_\n\n\*\*Others\*\* \[1:01\]: Back again\./)
+    expect(existsSync(join(root, id, 'audio-2.m4a'))).toBe(false)
+  })
+
+  it('gives the page one player per stretch that kept audio, and finds the one for a line', () => {
+    const m = { audioUrl: 'a1', startedAt: 1, durationMs: 200, parts: [{ at: 2, offsetMs: 100, audioUrl: null }, { at: 3, offsetMs: 150, audioUrl: 'a3' }] }
+    const stretches = audioStretches(m)
+    expect(stretches).toEqual([
+      { src: 'a1', offsetMs: 0, endMs: 100, at: 1, durationMs: 100 },
+      { src: 'a3', offsetMs: 150, endMs: null, at: 3, durationMs: 50 },
+    ])
+    expect(stretchAt(stretches, 50)).toBe(0)
+    expect(stretchAt(stretches, 120)).toBe(-1)
+    expect(stretchAt(stretches, 199)).toBe(1)
+    expect(audioStretches({ audioUrl: null, startedAt: 1, durationMs: 5 })).toEqual([])
+  })
+})

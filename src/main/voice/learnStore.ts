@@ -104,14 +104,16 @@ export class LearnStore {
     this.#write()
   }
 
-  /** Reset Atelier: the file goes. */
+  /** Reset Atelier: the file goes, and so does anything learned but not yet saved (a save still waiting would write it back). */
   wipe(dryRun: boolean): string[] {
-    if (!existsSync(this.#path)) return []
+    const held = this.#state !== null && (this.#state.words.length > 0 || Object.keys(this.#state.sites).length > 0)
+    if (!existsSync(this.#path) && !held && !this.#timer) return []
     if (!dryRun) {
       if (this.#timer) clearTimeout(this.#timer)
       this.#timer = null
       this.#state = null
       rmSync(this.#path, { force: true })
+      this.#onChange?.()
     }
     return [this.#path]
   }

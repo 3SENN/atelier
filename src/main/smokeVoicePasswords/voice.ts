@@ -208,7 +208,8 @@ const dictation: SmokeCheck = {
         })
         await waitForHud(p, () => p.hud().inserted === 'typed', 6000, 'the text to be typed in')
         const value = await wc.executeJavaScript(`document.getElementById('voice-field').value`)
-        assert(String(value).includes('remember the oat milk'), `the field holds the words (got ${JSON.stringify(value)})`)
+        // Tidied to fit the field (MV-15): an empty one starts with a capital.
+        assert(value === 'Remember the oat milk', `the field holds the words, tidied to fit it (got ${JSON.stringify(value)})`)
         // A password field never takes dictation.
         await wc.executeJavaScript(`document.getElementById('voice-secret').focus(); true`)
         voiceSmoke.say('not for this field')

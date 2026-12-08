@@ -11,10 +11,12 @@ import { clock } from './logic'
 // The meeting's kept audio (MV-13), served by atelier-media with Range
 // so seeking works: play and pause, a seek bar, the time, and playFrom() for
 // the transcript's play-from-line buttons. It reports the time so the line
-// being played can be highlighted.
+// being played can be highlighted. A meeting continued after rejoining its
+// call has one player per stretch, each captioned with when it began.
 
 export interface AudioPlayerHandle {
   playFrom(ms: number): void
+  pause(): void
 }
 
 export interface AudioPlayerProps {
@@ -22,9 +24,14 @@ export interface AudioPlayerProps {
   /** The meeting's length, used until the file's own duration is known. */
   durationMs: number
   onTime(ms: number | null): void
+  /** Which stretch this is, when the meeting has more than one: shown ("From 14:32") and read out (`label`). */
+  caption?: string
+  label?: string
+  /** It started playing (the page pauses the other stretches). */
+  onPlay?(): void
 }
 
-export const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function AudioPlayer({ src, durationMs, onTime }, ref): ReactElement {
+export const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function AudioPlayer({ src, durationMs, onTime, caption, label, onPlay }, ref): ReactElement {
   const t = useT()
   const audio = useRef<HTMLAudioElement>(null)
   const [playing, setPlaying] = useState(false)
@@ -40,6 +47,7 @@ export const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(funct
       setTime(ms)
       void el.play().catch(() => setFailed(true))
     },
+    pause: () => audio.current?.pause(),
   }))
 
   const toggle = (): void => {
@@ -61,12 +69,15 @@ export const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(funct
   }
 
   return (
-    <div className="mt-player" role="group" aria-label={t('meetings.player.label')}>
+    <div className="mt-player" role="group" aria-label={label ?? t('meetings.player.label')}>
       <audio
         ref={audio}
         src={src}
         preload="metadata"
-        onPlay={() => setPlaying(true)}
+        onPlay={() => {
+          setPlaying(true)
+          onPlay?.()
+        }}
         onPause={() => {
           setPlaying(false)
         }}
@@ -88,6 +99,11 @@ export const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(funct
       <button type="button" className="mt-player__play" aria-label={playing ? t('meetings.player.pause') : t('meetings.player.play')} onClick={toggle}>
         {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
       </button>
+      {caption && (
+        <span className="mt-player__caption" aria-hidden="true">
+          {caption}
+        </span>
+      )}
       <span className="mt-player__time mt-tabular" aria-hidden="true">
         {clock(time)}
       </span>

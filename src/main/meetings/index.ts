@@ -5,7 +5,8 @@
 
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, session, shell } from 'electron'
-import { UNSETTLED_STATUSES, type MeetingResolver, type MeetingStore, type MeetingSummarizer, type MeetingsServices } from '@shared/meetings'
+import type { CaptureStatus } from '@shared/meetingCapture'
+import { MEETING_NOTES_MAX, UNSETTLED_STATUSES, noteTime, type MeetingResolver, type MeetingStore, type MeetingSummarizer, type MeetingsServices } from '@shared/meetings'
 import { SpeechError, type SpeechBroker } from '@shared/speech'
 import type { AppContext } from '../features/types'
 import { mainT } from '../i18n/mainT'
@@ -16,6 +17,7 @@ import { setMeetingResolver } from '../agent/attachments'
 import { exportMeeting, meetingMarkdown } from './export'
 import { handleMediaProtocol } from './media'
 import { createMeetingResolver } from './resolver'
+import { createSpeakerSeparation } from './speakers'
 import { MeetingFileStore } from './store'
 import { FileMeetingSummarizer } from './summarize'
 
@@ -23,7 +25,7 @@ import { FileMeetingSummarizer } from './summarize'
 // userData/meetings, the summarizer on ctx.quick, the resolver chats use for
 // attached meetings, the atelier-media handler, the `meeting-recordings`
 // storage category and the `meetings` service. Changes reach the chrome as
-// `meetings` (the list) and `meeting-live` (one meeting's new lines).
+// `meetings` (the list) and `meeting-live` (one meeting's new lines and typed notes).
 
 export interface MeetingsLibrarySetup {
   store: MeetingStore
@@ -37,6 +39,8 @@ export interface MeetingsLibrarySetup {
 const PENDING_RETRY_MS = 5 * 60_000
 /** How long a discussion waits for a transcript that is still being finished. */
 const DISCUSS_WAIT_MS = 120_000
+/** How long a summary waits for the voices to be told apart before it goes ahead without them. */
+const SEPARATE_WAIT_MS = 180_000
 
 let current: { store: MeetingFileStore; summarizer: FileMeetingSummarizer; recoverLeft(): Promise<void> } | null = null
 
@@ -87,11 +91,20 @@ function waitSettled(store: MeetingFileStore, id: string, ms: number): Promise<v
 
 export function setupMeetingsLibrary(ctx: AppContext, deps: { broker: SpeechBroker }): MeetingsLibrarySetup {
   const root = join(ctx.dataDir, 'meetings')
+  // MV-20: telling the other voices apart, after a meeting and on request. A summary waits for it, briefly.
+  const speakersWanted = (): boolean => ctx.settings.get().transcription.speakers && typeof deps.broker.diarize === 'function'
   const store = new MeetingFileStore(root, {
     labels: { you: mainT('meetings.label.you'), others: mainT('meetings.label.others') },
     trash: (path) => shell.trashItem(path),
+    speakersOn: speakersWanted,
   })
-  const summarizer = new FileMeetingSummarizer({ store, quick: ctx.quick, queuePath: join(root, 'pending.json') })
+  const separation = createSpeakerSeparation(store, deps.broker, speakersWanted)
+  const summarizer = new FileMeetingSummarizer({
+    store,
+    quick: ctx.quick,
+    queuePath: join(root, 'pending.json'),
+    beforeSummary: (id) => separation.wait(id, SEPARATE_WAIT_MS),
+  })
   store.load(summarizer.pending())
   const resolver = createMeetingResolver(store)
 
@@ -110,8 +123,19 @@ export function setupMeetingsLibrary(ctx: AppContext, deps: { broker: SpeechBrok
         store.recovered(id, null)
       }
     }
+    // A stretch recorded after rejoining a call keeps its own audio file; its transcript already stands.
+    for (const { id, path } of store.recoverableParts()) {
+      try {
+        const r = await deps.broker.recoverRecording(path)
+        if (r.error) log.warn('meetings', 'A rejoin’s recording left behind could not be put back together', { id, error: r.error })
+        store.partRecovered(id, path, r.audio?.bytes ?? null)
+      } catch (err) {
+        log.warn('meetings', 'Putting a rejoin’s recording back together failed', { id, error: String(err) })
+        store.partRecovered(id, path, null)
+      }
+    }
   }
-  if (store.recoverable().length > 0) void recoverLeft()
+  if (store.recoverable().length > 0 || store.recoverableParts().length > 0) void recoverLeft()
   current = { store, summarizer, recoverLeft }
   setMeetingResolver(resolver)
 
@@ -125,19 +149,28 @@ export function setupMeetingsLibrary(ctx: AppContext, deps: { broker: SpeechBrok
     }, 150)
   }
   store.on('changed', onChanged)
-  store.on('live', (c) => ctx.broadcast({ type: 'meeting-live', id: c.id, appended: c.appended, live: c.live, status: c.status }))
+  store.on('live', (c) => ctx.broadcast({ type: 'meeting-live', id: c.id, appended: c.appended, live: c.live, status: c.status, ...(c.notes ? { notes: c.notes } : {}) }))
 
   // ST-20: with auto-summarize on, a finished meeting is summarised straight away (a request the recorder also makes joins this one).
+  // MV-20: its voices are told apart first, when that is on; the summary waits for it a while.
   store.on('finished', (id) => {
+    separation.after(id)
     if (!ctx.settings.get().transcription.autoSummarize) return
     void summarizer.request(id).catch((err: unknown) => log.warn('meetings', 'Summarising a finished meeting failed', { id, error: String(err) }))
   })
 
   // Queued summaries run once an engine is ready: at start-up, after a settings change (a new key or engine), and on a slow timer.
   let settingsTimer: ReturnType<typeof setTimeout> | null = null
+  // MV-20: the list rows say whether telling speakers apart is on, so open pages hear it switch.
+  let speakersWere = speakersWanted()
   const onSettings = (): void => {
     if (settingsTimer) clearTimeout(settingsTimer)
     settingsTimer = setTimeout(() => void summarizer.flush(), 1000)
+    const speakersNow = speakersWanted()
+    if (speakersNow !== speakersWere) {
+      speakersWere = speakersNow
+      onChanged()
+    }
   }
   ctx.settings.on('changed', onSettings)
   const retry = setInterval(() => void summarizer.flush(), PENDING_RETRY_MS)
@@ -180,20 +213,32 @@ export function setupMeetingsLibrary(ctx: AppContext, deps: { broker: SpeechBrok
     retranscribing = id
     const before = detail.status
     const segments: Array<{ source: 'mic' | 'system'; text: string; startMs: number; endMs: number }> = []
+    // A meeting continued after a rejoin is transcribed stretch by stretch, each from its own audio and
+    // placed after the earlier ones; a stretch that kept no audio keeps the lines it has.
+    const stretches = store.stretches(id)
     store.setStatus(id, 'finishing')
     store.setProgress(id, 0)
     let fatal: string | null = null
     try {
-      await deps.broker.transcribeFile(store.audioPathFor(id), (e) => {
-        if (e.type === 'progress') store.setProgress(id, e.fraction)
-        else if (e.type === 'final') segments.push({ source: e.source, text: e.text, startMs: e.startMs, endMs: e.endMs })
-        else if (e.type === 'error' && e.fatal) fatal = e.message
-      })
-      if (fatal) throw new Error(fatal)
+      for (const [i, stretch] of stretches.entries()) {
+        const inStretch = (ms: number): boolean => ms >= stretch.startMs && (stretch.endMs === null || ms < stretch.endMs)
+        if (!stretch.audioPath) {
+          segments.push(...detail.segments.filter((s) => inStretch(s.startMs)))
+          continue
+        }
+        await deps.broker.transcribeFile(stretch.audioPath, (e) => {
+          if (e.type === 'progress') store.setProgress(id, (i + e.fraction) / stretches.length)
+          else if (e.type === 'final') segments.push({ source: e.source, text: e.text, startMs: e.startMs + stretch.startMs, endMs: e.endMs + stretch.startMs })
+          else if (e.type === 'error' && e.fatal) fatal = e.message
+        })
+        if (fatal) throw new Error(fatal)
+      }
       if (segments.length === 0) throw new Error(mainT('meetings.error.noSpeech'))
       store.replaceTranscript(id, segments)
       store.setProgress(id, null)
       store.setStatus(id, 'transcribed')
+      // The new lines have no voices yet.
+      separation.after(id)
       if (ctx.settings.get().transcription.autoSummarize) void summarizer.request(id).catch((err: unknown) => log.warn('meetings', 'Summarising after transcribing again failed', { id, error: String(err) }))
     } catch (err) {
       store.setProgress(id, null)
@@ -218,6 +263,7 @@ export function setupMeetingsLibrary(ctx: AppContext, deps: { broker: SpeechBrok
         exportMeeting(need(id), format, {
           downloads: app.getPath('downloads'),
           audioPath: (mid) => store.audioPathFor(mid),
+          audioFiles: (mid) => store.stretches(mid).flatMap((s) => (s.audioPath ? [s.audioPath] : [])),
           save: async (o) => {
             if (ctx.smoke) return smokeSaves.shift() ?? null
             const parent = BrowserWindow.getFocusedWindow()
@@ -238,6 +284,30 @@ export function setupMeetingsLibrary(ctx: AppContext, deps: { broker: SpeechBrok
         await waitSettled(store, id, DISCUSS_WAIT_MS)
         const detail = need(id)
         return ctx.agent.start(mainT('meetings.discuss.opener', { title: detail.title }), companionId ? { companionId } : {}, [{ kind: 'meeting', meetingId: id }])
+      },
+      setTemplate: (id, template) => {
+        if (!store.has(id)) throw new Error(mainT('meetings.error.gone'))
+        store.setTemplate(id, template)
+      },
+      addNote: (id, text) => {
+        if (!store.has(id)) throw new Error(mainT('meetings.error.gone'))
+        if (store.noteCount(id) >= MEETING_NOTES_MAX) throw new Error(mainT('meetings.error.notesFull', { count: MEETING_NOTES_MAX }))
+        // Stamped here from the recorder's clock, so a note lines up with the words heard as it was typed.
+        let status: CaptureStatus | null = null
+        try {
+          status = ctx.personal.recorder.status()
+        } catch {
+          status = null
+        }
+        return store.addNote(id, text, noteTime(status, id))
+      },
+      renameSpeaker: (id, speaker, label) => store.renameSpeaker(id, speaker, label),
+      separateSpeakers: async (id) => {
+        const detail = need(id)
+        if (UNSETTLED_STATUSES.includes(detail.status)) throw new Error(mainT('meetings.error.busy'))
+        if (!detail.hasAudio) throw new Error(mainT('meetings.speakers.noAudio'))
+        if (typeof deps.broker.diarize !== 'function') throw new Error(mainT('meetings.speakers.unavailable'))
+        return separation.run(id)
       },
     },
   }

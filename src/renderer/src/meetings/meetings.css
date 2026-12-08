@@ -582,6 +582,8 @@
 
 .mt-notes__actions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
   margin-top: var(--space-4);
 }
@@ -644,6 +646,118 @@
   accent-color: var(--text-primary);
 }
 
+/* A meeting continued after rejoining its call: one player per stretch, sticking together. */
+.mt-players {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-5);
+}
+
+.mt-players .mt-player {
+  position: static;
+  margin-bottom: 0;
+}
+
+.mt-player__caption {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+/* The kind of meeting the notes are written for, at the end of the notes' actions. */
+.mt-template {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+}
+
+/* Typing a note, above the transcript. */
+.mt-composer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.mt-composer__icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--text-tertiary);
+}
+
+.mt-composer__input {
+  flex: 1;
+  min-width: 180px;
+}
+
+.mt-composer .mt-template {
+  margin-left: 0;
+}
+
+/* A note you typed, in the transcript at its time. */
+.mt-typed {
+  align-self: center;
+  width: min(100%, 560px);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border-left: 3px solid var(--accent);
+  background: var(--bg-card);
+  box-shadow: inset 0 0 0 1px var(--border-default);
+}
+
+.mt-typed__label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.mt-typed__label svg {
+  width: 12px;
+  height: 12px;
+}
+
+.mt-typed__time {
+  margin-left: auto;
+  font-weight: 400;
+}
+
+.mt-typed__text {
+  margin: var(--space-1) 0 0;
+  color: var(--text-primary);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* Where a meeting picked up again after rejoining its call. */
+.mt-continued {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.mt-continued::before,
+.mt-continued::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border-default);
+}
+
 .mt-section__head {
   display: flex;
   flex-wrap: wrap;
@@ -688,6 +802,38 @@
 
 .mt-speaker--mic .mt-speaker__dot {
   background: var(--accent);
+}
+
+/* MV-20: one hue per voice among the others, from the group palette (it repeats after seven). */
+.mt-voice-1 { --mt-voice: var(--group-berry-ring, #c2427f); --mt-voice-text: var(--group-berry-text, #8a2357); }
+.mt-voice-2 { --mt-voice: var(--group-lagoon-ring, #2f8ea2); --mt-voice-text: var(--group-lagoon-text, #1d6372); }
+.mt-voice-3 { --mt-voice: var(--group-honey-ring, #c48b22); --mt-voice-text: var(--group-honey-text, #7d5510); }
+.mt-voice-4 { --mt-voice: var(--group-iris-ring, #6d5fd0); --mt-voice-text: var(--group-iris-text, #4b3fa0); }
+.mt-voice-5 { --mt-voice: var(--group-fern-ring, #4a9853); --mt-voice-text: var(--group-fern-text, #2d6534); }
+.mt-voice-6 { --mt-voice: var(--group-coral-ring, #d4664a); --mt-voice-text: var(--group-coral-text, #97402a); }
+.mt-voice-7 { --mt-voice: var(--group-sage-ring, #7a9070); --mt-voice-text: var(--group-sage-text, #4b5e43); }
+
+.mt-speaker[class*='mt-voice-'] .mt-speaker__dot {
+  background: var(--mt-voice);
+}
+
+.mt-run[class*='mt-voice-'] .mt-run__label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--mt-voice-text);
+}
+
+.mt-run[class*='mt-voice-'] .mt-run__label::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--mt-voice);
+}
+
+.mt-speakers__status {
+  color: var(--text-tertiary);
 }
 
 /* Transcript bubbles: your microphone on the right, everyone else on the left. */

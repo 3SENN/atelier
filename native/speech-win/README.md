@@ -10,11 +10,12 @@ line on stdout, and nothing else on stdout. Main's parser
 
 ## What runs where
 
-| Source | How | `source` |
-|---|---|---|
-| Microphone | `Windows.Media.SpeechRecognition.SpeechRecognizer`, continuous dictation (`MicRecognizer.cs`) | `mic` |
-| System audio | WASAPI loopback (NAudio.Wasapi), resampled to 16 kHz mono, into System.Speech's `SpeechRecognitionEngine` with a `DictationGrammar` through `SetInputToAudioStream` (`LoopbackRecognizer.cs`) | `system` |
-| Files | System.Speech, from a decoded file (`FileTranscriber.cs`) | `mic` |
+| Source | How | With a `model` (on-device) | `source` |
+|---|---|---|---|
+| Microphone | `Windows.Media.SpeechRecognition.SpeechRecognizer`, continuous dictation (`MicRecognizer.cs`) | WASAPI capture of the chosen microphone into Parakeet (`LocalRecognizer.cs`) | `mic` |
+| System audio | WASAPI loopback (NAudio.Wasapi), resampled to 16 kHz mono, into System.Speech's `SpeechRecognitionEngine` with a `DictationGrammar` through `SetInputToAudioStream` (`LoopbackRecognizer.cs`) | the same loopback into Parakeet | `system` |
+| Files | System.Speech, from a decoded file (`FileTranscriber.cs`) | Parakeet, read as fast as it decodes | `mic` |
+| Speakers | — | `diarize`: pyannote segmentation and speaker embeddings, clustered (`Diarizer.cs`) | — |
 
 - `Session.cs` holds one session at a time: capture, levels, `pause` and
   `resume` (paused audio is neither transcribed nor recorded), and `stop`.
@@ -25,12 +26,16 @@ line on stdout, and nothing else on stdout. Main's parser
 - `Protocol.cs` reads commands strictly (anything malformed is an `invalid`
   error, never a crash) and maps Windows failures onto the speech helper's error codes
   (`mic-denied`, `speech-denied`, `mic-busy`, `device-missing`,
-  `locale-unsupported`, `no-speech`, `recording-failed`, `failed`).
+  `locale-unsupported`, `no-speech`, `recording-failed`, `model-failed`,
+  `failed`).
+- `LocalModel.cs` and `LocalRecognizer.cs` run the on-device model;
+  `Diarizer.cs` answers `diarize` (see below).
 
 Commands: `hello`, `permissions`, `request`, `devices`, `locales`, `start`,
 `pause`, `resume`, `stop`, `transcribe`, `authenticate`, `frontmost`,
-`activate`. The lid line (`{"type":"lid"}`) is macOS-only; on Windows, Atelier
-pauses a meeting recording on Electron's `powerMonitor` `suspend` instead.
+`activate`, `recover`, `diarize`. The lid line (`{"type":"lid"}`) is
+macOS-only; on Windows, Atelier pauses a meeting recording on Electron's
+`powerMonitor` `suspend` instead.
 
 ## Permissions
 
@@ -55,6 +60,58 @@ only captures audio), and every `locales` item has `onDevice: false`. Atelier's
 privacy wording reads these flags, so it never claims on-device dictation on
 Windows.
 
+With a `model`, nothing leaves the PC: `started` says `"engine":"local"` and
+`"onDevice":true`, and online speech recognition isn't needed.
+
+## The on-device model
+
+`ready` lists `"features":["local-asr","diarize"]`. Everything below is
+additive: without `model`, `start` and `transcribe` work exactly as before.
+
+- `start` and `transcribe` take an optional
+  `"model":{"encoder","decoder","joiner","tokens","vad"}`, absolute paths to
+  NVIDIA's Parakeet TDT 0.6B v3 (int8, through sherpa-onnx; 25 European
+  languages, detected by itself) and silero's voice detector. Each path is
+  checked (absolute, there, at most 4096 characters); a file that isn't is a
+  fatal `model-failed` for the session, so main falls back to the system's
+  engine. A `model` that isn't an object is `invalid`.
+- With `model` and `transcribe`, every word comes from the model, for both
+  sources; WinRT dictation and System.Speech don't start. Capture, levels,
+  recording, `pause`/`resume` and device recovery are as without it. The chosen
+  `deviceId` is captured (`fallbackDevice` is true only when it isn't there and
+  the default is used instead).
+- Each source has its own voice detector. A stretch of speech is decoded when
+  it ends and printed as a `final` (stretches are cut at 20 s); while it goes
+  on, a `partial` of it so far is printed at most once a second, only when the
+  decoder is idle. Times run on the session's clock, pauses excluded. A `pause`
+  ends the stretch in progress, so its final comes at once.
+- One worker thread runs the detectors and the decoder for both sources; the
+  capture threads only copy samples. `started` waits for the model to load,
+  but capture starts at once and what is said meanwhile is decoded once it's
+  ready. On `stop`, the stretches still in progress count, everything is
+  decoded, and when nothing came of it at all, the capture's last 30 s are
+  decoded whole once (quiet speech the detector missed) before `no-speech`.
+- A model that can't load (a damaged file, too little memory) is a fatal
+  `model-failed` error: in place of `started`, or as `transcribe`'s error.
+- `{"cmd":"diarize","id","path","segmentation","embedding","speakers"?,"threshold"?}`
+  is answered with one `{"type":"diarized","id","turns":[{"startMs","endMs","speaker"}]}`,
+  speakers numbered 0, 1, 2… as they first speak, or with `"turns":[]` and an
+  `"error"`. It runs on its own below-normal thread, one recording at a time,
+  beside any session; recordings over 90 minutes are refused.
+
+### Models
+
+Where the model files come from (download, SHA-256, updates) is main's job;
+the helper only loads the paths it is given. None of them is in the repo.
+Nothing is loaded when the helper starts: the first command with a `model`
+loads it (about 1.5 s, roughly 750 MB of memory) and its DLLs, it is kept for
+the next one, and dropped 3 minutes after the last one ends
+(`ATELIER_SPEECH_IDLE_MS` changes that, for tests). The speaker models are
+loaded for each `diarize` and let go after it.
+
+sherpa-onnx is handed model paths as narrow strings, so `app.manifest` makes
+UTF-8 the process's code page; a user folder like `C:\Users\Søren` works.
+
 ## Building
 
 It needs the .NET 8 SDK and Windows, so it is built in CI (the
@@ -67,6 +124,10 @@ node scripts/build-speech-helper.mjs --arch=arm64 # or x64
 
 `build.mjs` runs `dotnet publish` (self-contained, single file, not trimmed)
 into `build/win-<arch>/` and copies the result to `build/atelier-speech.exe`.
+The single file carries sherpa-onnx's two native DLLs; like any single-file
+.NET app with native libraries, the first run of each build extracts them to
+`%TEMP%\.net\atelier-speech\<hash>\` (about 23 MB), and later runs only check
+that they are there.
 Atelier runs that file in development (`speechHelperPath()` in
 `src/main/speech/helper.ts`), and electron-builder packages it as
 `resources/atelier-speech.exe`. On Linux the helper is unavailable, and Atelier
@@ -76,3 +137,5 @@ says so.
 
 - NAudio.Wasapi 2.2.1 (MIT): WASAPI capture and loopback, Media Foundation.
 - System.Speech 8.0.0 (MIT): the desktop recogniser.
+- org.k2fsa.sherpa.onnx 2.0.3 (Apache-2.0): Parakeet, silero voice detection
+  and speaker diarization through ONNX Runtime, for win-x64 and win-arm64.

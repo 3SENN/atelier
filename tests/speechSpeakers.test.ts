@@ -50,4 +50,14 @@ describe('who said what (MV-20)', () => {
     expect(performance.now() - t0).toBeLessThan(500)
     expect(out.every((n) => n !== null)).toBe(true)
   })
+
+  it('stays quick when one turn spans the whole meeting', () => {
+    const turns: SpeakerTurn[] = [turn(0, 20_000 * 600, 9)]
+    for (let i = 0; i < 20_000; i++) turns.push(turn(i * 600, i * 600 + 600, i % 4))
+    const segments: TimedSegment[] = []
+    for (let i = 0; i < 5000; i++) segments.push(sys(i * 1200, i * 1200 + 1100))
+    const t0 = performance.now()
+    assignSpeakers(segments, turns)
+    expect(performance.now() - t0).toBeLessThan(500)
+  })
 })

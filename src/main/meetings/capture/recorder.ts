@@ -20,6 +20,7 @@ import {
 } from '@shared/speech'
 import { EngineUnavailableError } from '../../agent/quick'
 import { mainT } from '../../i18n/mainT'
+import { continuationFor } from './continuation'
 
 // The meeting recorder (MV-10, MV-11). One meeting at a time:
 // store.create, a broker session in meeting mode, finals into the store and
@@ -29,7 +30,9 @@ import { mainT } from '../../i18n/mainT'
 // nobody answers, and keeps the wrap-up card's state. With Record audio only,
 // or when this Mac can't transcribe (Speech Recognition off, a language it
 // doesn't support), it records the audio alone instead: no transcript and no
-// summary, and the meeting can be transcribed later.
+// summary, and the meeting can be transcribed later. Rejoining the same call
+// soon after it ended continues that meeting (continuation.ts): the new
+// lines run on from where it stopped, and the audio goes to its own file.
 
 export const LONG_RECORDING_MS = 2 * 60 * 60_000
 export const SILENCE_MS = 10 * 60_000
@@ -99,6 +102,8 @@ export class Recorder extends EventEmitter<RecorderEvents> implements MeetingRec
   #meetingId: string | null = null
   #title = ''
   #startedAt: number | null = null
+  /** A continued meeting's length before this stretch: its lines, notes and clock run on from here. */
+  #offsetMs = 0
   /** Elapsed time banked before the current run (pauses left out). */
   #banked = 0
   #runningSince: number | null = null
@@ -134,7 +139,7 @@ export class Recorder extends EventEmitter<RecorderEvents> implements MeetingRec
       state: this.#state,
       meetingId: this.#meetingId,
       startedAt: this.#startedAt,
-      elapsedMs: this.#elapsed(),
+      elapsedMs: this.#offsetMs + this.#elapsed(),
       systemAudio: this.#systemAudio,
       origin: { ...this.#origin },
       warnings: [...this.#warnings],
@@ -241,7 +246,7 @@ export class Recorder extends EventEmitter<RecorderEvents> implements MeetingRec
       } catch {
         // The helper is going away anyway.
       }
-      this.#safe(() => this.#deps.store.finish(id, { endedAt: this.#now(), durationMs: this.#banked, audio: null, status: this.#audioOnly ? 'recorded' : 'transcribed' }))
+      this.#safe(() => this.#deps.store.finish(id, { endedAt: this.#now(), durationMs: this.#offsetMs + this.#banked, audio: null, status: this.#audioOnly ? 'recorded' : 'transcribed' }))
     }
     this.removeAllListeners()
   }
@@ -280,15 +285,26 @@ export class Recorder extends EventEmitter<RecorderEvents> implements MeetingRec
     this.#emitStatus()
 
     let id: string
+    let audioPath: (() => string) | null = null
     try {
       const provider = detected?.provider ?? (o.call ? DESKTOP_CALL_APPS[o.call.app].provider : null)
-      id = store.create({ kind: o.kind, title, url: o.url ?? null, provider, locale: settings.locale ?? this.#deps.systemLocale(), startedAt: now, recordAudio: settings.recordAudio, audioOnly }).id
+      // Rejoining the call that just ended continues that meeting rather than starting a second one.
+      const resumed = this.#continuation({ kind: o.kind, title, provider, url: o.url ?? null, at: now, audioOnly, smoke: this.#deps.smoke })
+      if (resumed) {
+        id = resumed.meeting.id
+        this.#offsetMs = resumed.offsetMs
+        this.#title = resumed.meeting.title
+        audioPath = () => resumed.audioPath
+      } else {
+        id = store.create({ kind: o.kind, title, url: o.url ?? null, provider, locale: settings.locale ?? this.#deps.systemLocale(), startedAt: now, recordAudio: settings.recordAudio, audioOnly }).id
+      }
     } catch (err) {
       this.#toIdle()
       throw err
     }
     this.#meetingId = id
     this.#startedAt = now
+    const recordTo = audioPath ?? (() => store.audioPathFor(id))
 
     const begin = (transcribe: boolean): Promise<SpeechSession> =>
       broker.begin({
@@ -296,7 +312,7 @@ export class Recorder extends EventEmitter<RecorderEvents> implements MeetingRec
         mode: 'meeting',
         locale: settings.locale,
         // Audio only always keeps the audio: it is the meeting.
-        record: settings.recordAudio || !transcribe ? store.audioPathFor(id) : null,
+        record: settings.recordAudio || !transcribe ? recordTo() : null,
         transcribe,
         levels: true,
         // A desktop call records only that app's sound as the other side.
@@ -317,7 +333,8 @@ export class Recorder extends EventEmitter<RecorderEvents> implements MeetingRec
         session = await begin(false)
       }
     } catch (err) {
-      this.#safe(() => store.finish(id, { endedAt: this.#now(), durationMs: 0, audio: null, status: 'failed', error: errorCode(err) }))
+      // A continued meeting keeps what it had (the store leaves its transcript standing).
+      this.#safe(() => store.finish(id, { endedAt: this.#now(), durationMs: this.#offsetMs, audio: null, status: 'failed', error: errorCode(err) }))
       this.#toIdle()
       throw err
     }
@@ -330,6 +347,14 @@ export class Recorder extends EventEmitter<RecorderEvents> implements MeetingRec
     this.#startWatch()
     this.#emitStatus()
     return id
+  }
+
+  /** The meeting this start continues, made live again; null for a new one. Looks only at what the store has in memory. */
+  #continuation(start: Parameters<typeof continuationFor>[1]): { meeting: { id: string; title: string }; offsetMs: number; audioPath: string } | null {
+    const { store } = this.#deps
+    if (!store.recent || !store.resume) return null
+    const target = continuationFor(this.#safe(() => store.recent?.(start.at) ?? []) ?? [], start)
+    return target ? this.#safe(() => store.resume?.(target, start.at) ?? null) : null
   }
 
   async #stop(reason: 'user' | 'long' | 'silent'): Promise<void> {
@@ -370,7 +395,7 @@ export class Recorder extends EventEmitter<RecorderEvents> implements MeetingRec
   #finish(id: string, result: SpeechStopResult, reason: 'user' | 'long' | 'silent' | 'helper'): void {
     this.#detach()
     const audioOnly = this.#audioOnly
-    this.#safe(() => this.#deps.store.finish(id, { endedAt: this.#now(), durationMs: this.#banked, audio: result.audio, status: audioOnly ? 'recorded' : 'transcribed' }))
+    this.#safe(() => this.#deps.store.finish(id, { endedAt: this.#now(), durationMs: this.#offsetMs + this.#banked, audio: result.audio, status: audioOnly ? 'recorded' : 'transcribed' }))
     if (!audioOnly) this.#deps.transcribed()
     this.#state = 'processing'
     if (!this.#wrapUp || this.#wrapUp.meetingId !== id) this.#setWrapUp({ meetingId: id, title: this.#title, phase: 'processing', audioOnly })
@@ -389,10 +414,23 @@ export class Recorder extends EventEmitter<RecorderEvents> implements MeetingRec
     const { store, summarizer } = this.#deps
     if (this.#audioOnly) {
       // Nothing to summarise: the card says the recording is saved (or that it failed without its audio).
-      const saved = this.#safe(() => store.get(id))?.status === 'recorded'
+      // A rejoin that could only record leaves its meeting transcribed, which is saved too.
+      const status = this.#safe(() => store.get(id))?.status
+      const saved = status !== undefined && status !== 'failed'
       this.#updateWrapUp(id, saved ? { phase: 'ready', summarized: false, audioOnly: this.#audioOnly } : { phase: 'failed', error: 'recording-failed' })
       this.#settle(id)
       return
+    }
+    // A rejoin that added nothing (no words, no notes) keeps the summary it had: no model call to write it again.
+    const offset = this.#offsetMs
+    if (offset > 0) {
+      const settled = this.#safe(() => store.get(id))
+      const noted = settled?.notes?.some((n) => n.atMs !== null && n.atMs >= offset) ?? false
+      if (settled?.status === 'summarized' && !noted) {
+        this.#updateWrapUp(id, { phase: 'ready', summarized: true, title: settled.title })
+        this.#settle(id)
+        return
+      }
     }
     if (!this.#deps.transcription().autoSummarize) {
       this.#updateWrapUp(id, { phase: 'ready', summarized: false })
@@ -435,7 +473,7 @@ export class Recorder extends EventEmitter<RecorderEvents> implements MeetingRec
       // Already gone.
     }
     if (id) {
-      this.#safe(() => this.#deps.store.finish(id, { endedAt: this.#now(), durationMs: this.#banked, audio: null, status: 'failed', error: code }))
+      this.#safe(() => this.#deps.store.finish(id, { endedAt: this.#now(), durationMs: this.#offsetMs + this.#banked, audio: null, status: 'failed', error: code }))
       this.#setWrapUp({ meetingId: id, title: this.#title, phase: 'failed', error: code, audioOnly: this.#audioOnly })
       if (!this.#deps.appInView()) this.#deps.notify({ title: mainT('capture.notify.failedTitle'), body: mainT(this.#audioOnly ? 'capture.notify.failedAudioBody' : 'capture.notify.failedBody'), target: `atelier://meetings/${id}` })
     }
@@ -453,7 +491,9 @@ export class Recorder extends EventEmitter<RecorderEvents> implements MeetingRec
         this.#lastSoundAt = this.#now()
         return
       case 'final': {
-        if (e.text.trim()) this.#safe(() => store.appendSegment(id, { source: e.source, text: e.text, startMs: e.startMs, endMs: e.endMs }))
+        // The helper's clock starts at zero each session; a continued meeting's lines run on after the earlier ones.
+        const off = this.#offsetMs
+        if (e.text.trim()) this.#safe(() => store.appendSegment(id, { source: e.source, text: e.text, startMs: e.startMs + off, endMs: e.endMs + off }))
         const live = { ...this.#live }
         delete live[e.source]
         this.#live = live
@@ -587,6 +627,7 @@ export class Recorder extends EventEmitter<RecorderEvents> implements MeetingRec
     this.#meetingId = null
     this.#title = ''
     this.#startedAt = null
+    this.#offsetMs = 0
     this.#banked = 0
     this.#runningSince = null
     this.#systemAudio = false

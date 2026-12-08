@@ -81,8 +81,8 @@ export interface SpeechBrokerHost extends SpeechBroker {
   dispose(): void
 }
 
-/** Telling speakers apart in a long recording runs on one low-priority thread: give it time. */
-const DIARIZE_TIMEOUT_MS = 30 * 60_000
+/** Telling speakers apart runs on one low-priority thread at a few times real time: the longest recording it takes (DIARIZE_MAX_MS) needs this on a slow PC. */
+const DIARIZE_TIMEOUT_MS = 60 * 60_000
 
 type Started = Extract<HelperLine, { type: 'started' }>
 
@@ -304,11 +304,26 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
     if (active) throw new SpeechError('busy', active.cancelled ? 'The last recording is still finishing.' : 'Another recording is already running.', active.purpose)
   }
 
+  /**
+   * MV-19: sessions started with Atelier's own model that it hasn't loaded yet. A `model-failed` for one
+   * is the broker's to handle (it starts again on the system's engine, under the same id), so it neither
+   * reaches the session's listeners nor ends it.
+   */
+  const modelPending = new Map<BrokerSession, (message: string) => void>()
+
   // Lines for the active session fan out to it; every line goes to onLine listeners (for the `lid` lines).
   link.on('line', (line) => {
     for (const fn of lineListeners) fn(line)
     const s = active
     if (!s || lineSession(line) !== s.id) return
+    if (line.type === 'error' && line.code === 'model-failed') {
+      const onFail = modelPending.get(s)
+      if (onFail) {
+        modelPending.delete(s)
+        onFail(line.message)
+        return
+      }
+    }
     const { session: _session, ...event } = line as Extract<HelperLine, { session: string }>
     const merger = mergers.get(s)
     for (const e of merger ? merger.push(event as SpeechSessionEvent, now()) : [event as SpeechSessionEvent]) {
@@ -470,7 +485,12 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
       // MV-19: Atelier's own model, when chosen, downloaded and the helper can run it; it hears one language at a time.
       const model = transcribe && !secondary ? await localModel(settings) : null
       const startWith = async (withModel: LocalModelPaths | null): Promise<Started> => {
-        const started = link.waitFor((l): l is Started | Extract<HelperLine, { type: 'error' }> => (l.type === 'started' || (l.type === 'error' && l.fatal)) && lineSession(l) === s.id, startTimeoutMs)
+        // A model that can't load answers `model-failed` (fatal or not) instead of `started`.
+        const started = link.waitFor(
+          (l): l is Started | Extract<HelperLine, { type: 'error' }> => (l.type === 'started' || (l.type === 'error' && (l.fatal || (withModel !== null && l.code === 'model-failed')))) && lineSession(l) === s.id,
+          startTimeoutMs,
+        )
+        if (withModel) modelPending.set(s, () => undefined)
         link.send({
           cmd: 'start',
           session: s.id,
@@ -487,11 +507,13 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
           ...(secondary ? { secondaryLocale: secondary } : {}),
           ...(withModel ? { model: withModel } : {}),
         })
-        const line = await started.catch((err: unknown) => {
-          // No answer: ask the helper to drop it, so a late start can't hold the mic.
-          send('stop')
-          throw err
-        })
+        const line = await started
+          .catch((err: unknown) => {
+            // No answer: ask the helper to drop it, so a late start can't hold the mic.
+            send('stop')
+            throw err
+          })
+          .finally(() => modelPending.delete(s))
         if (line.type === 'error') throw new SpeechError(line.code, line.message)
         return line
       }
@@ -556,12 +578,16 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
       const run = (withModel: LocalModelPaths | null): Promise<void> =>
         new Promise<void>((resolve, reject) => {
           let drain: NodeJS.Timeout | null = null
-          const off = s.on((e) => {
-            if (withModel && e.type === 'error' && e.code === 'model-failed') {
+          // The model says `model-failed` before any other line when it can't load; the broker hears it, not the session.
+          if (withModel) {
+            modelPending.set(s, (message) => {
               off()
-              reject(new SpeechError(e.code, e.message))
-              return
-            }
+              reject(new SpeechError('model-failed', message))
+            })
+          }
+          const off = s.on((e) => {
+            // Any line means the model loaded.
+            modelPending.delete(s)
             onEvent(e)
             if (e.type === 'error' && e.fatal) reject(new SpeechError(e.code, e.message))
             if (e.type === 'stopped') resolve()
@@ -587,6 +613,7 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
       s.finish({ durationMs: 0, audio: null })
       throw err instanceof SpeechError ? err : new SpeechError('failed', err instanceof Error ? err.message : String(err))
     } finally {
+      modelPending.delete(s)
       if (active === s) {
         active = null
         emitStatus()

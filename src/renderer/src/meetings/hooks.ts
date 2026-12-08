@@ -8,11 +8,11 @@ import { IDLE_CAPTURE, type CaptureStatus } from '@shared/meetingCapture'
 import type { MeetingDetail, MeetingKind, MeetingSummary } from '@shared/meetings'
 import { atelier, call, errorText } from '../api'
 import { useEvent } from '../settings/data'
-import { appendSegments } from './logic'
+import { appendNotes, appendSegments } from './logic'
 
 // Live data for atelier://meetings: the list (kept in step with 'meetings'),
-// one meeting (with 'meeting-live' lines as they arrive) and the recorder's
-// status for the live row and the start pill.
+// one meeting (with 'meeting-live' lines and typed notes as they arrive) and
+// the recorder's status for the live row and the start pill.
 
 export interface ListState {
   items: MeetingSummary[] | null
@@ -69,6 +69,8 @@ export interface DetailState {
   /** The meeting was deleted while open. */
   gone: boolean
   reload(): Promise<void>
+  /** Applies a change the page just made (a note, a template) before main's echo arrives. */
+  patch(fn: (m: MeetingDetail) => MeetingDetail): void
 }
 
 export function useMeetingDetail(id: string): DetailState {
@@ -97,7 +99,7 @@ export function useMeetingDetail(id: string): DetailState {
 
   useEvent('meeting-live', (e) => {
     if (e.id !== id) return
-    setMeeting((m) => (m ? { ...m, segments: appendSegments(m.segments, e.appended), live: e.live, status: e.status } : m))
+    setMeeting((m) => (m ? { ...m, segments: appendSegments(m.segments, e.appended), live: e.live, status: e.status, ...(e.notes ? { notes: appendNotes(m.notes ?? [], e.notes) } : {}) } : m))
   })
 
   // Titles, summaries, labels and progress come with the list; reload when this meeting's row changed.
@@ -110,17 +112,17 @@ export function useMeetingDetail(id: string): DetailState {
       return
     }
     if (!current) return
-    const sameLabels = !row.labels || (row.labels.mic === current.labels.mic && row.labels.system === current.labels.system)
-    if (!sameLabels) {
-      setMeeting({ ...current, labels: { ...row.labels! } })
-      return
-    }
     // Recording switched to audio only (this Mac couldn't transcribe), or a transcribe made it an ordinary meeting.
     const sameAudioOnly = (row.audioOnly ?? null) === (current.audioOnly ?? null)
-    if (sameAudioOnly && row.title === current.title && row.status === current.status && row.hasAudio === current.hasAudio && (row.progress ?? null) === (current.progress ?? null) && row.snippet === current.snippet) return
-    // Progress alone needs no full reload.
-    if (sameAudioOnly && row.title === current.title && row.status === current.status && row.snippet === current.snippet && row.hasAudio === current.hasAudio) {
-      setMeeting({ ...current, progress: row.progress ?? null })
+    // MV-20: voices told apart put numbers on the lines, which only a reload brings; a name or "running" doesn't.
+    const sameVoices = (row.speakers?.count ?? 0) === (current.speakers?.count ?? 0) && (row.speakers?.done ?? false) === (current.speakers?.done ?? false)
+    if (sameAudioOnly && sameVoices && row.title === current.title && row.status === current.status && row.hasAudio === current.hasAudio && row.snippet === current.snippet) {
+      // Labels, voice names and progress alone need no full reload.
+      const sameLabels = !row.labels || (row.labels.mic === current.labels.mic && row.labels.system === current.labels.system)
+      const sameSpeakers = JSON.stringify(row.speakers ?? null) === JSON.stringify(current.speakers ?? null)
+      if (sameLabels && sameSpeakers && (row.progress ?? null) === (current.progress ?? null)) return
+      const { speakers: _old, ...rest } = current
+      setMeeting({ ...rest, labels: row.labels ? { ...row.labels } : current.labels, progress: row.progress ?? null, ...(row.speakers ? { speakers: row.speakers } : {}) })
       return
     }
     if (reloadTimer.current) clearTimeout(reloadTimer.current)
@@ -130,7 +132,8 @@ export function useMeetingDetail(id: string): DetailState {
     if (reloadTimer.current) clearTimeout(reloadTimer.current)
   }, [])
 
-  return { meeting, error, gone, reload: load }
+  const patch = (fn: (m: MeetingDetail) => MeetingDetail): void => setMeeting((m) => (m ? fn(m) : m))
+  return { meeting, error, gone, reload: load, patch }
 }
 
 /** The recorder's status, live. */

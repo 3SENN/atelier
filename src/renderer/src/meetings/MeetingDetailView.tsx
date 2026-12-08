@@ -5,30 +5,37 @@
 
 import { useRef, useState, type ReactElement } from 'react'
 import { ArrowLeft, AudioLines, Ellipsis, FileQuestion, MessageSquarePlus, Mic, Square } from 'lucide-react'
-import type { MeetingDetail } from '@shared/meetings'
+import { formatBytes, formatTime } from '@shared/i18n/format'
+import { DEFAULT_MEETING_TEMPLATE, type MeetingDetail, type MeetingTemplate } from '@shared/meetings'
+import { localEngineHears } from '@shared/speech'
 import { atelier, call, errorText } from '../api'
 import { useT } from '../i18n/useT'
 import { isWindows } from '../system/platform'
 import { DestinationFrame } from '../settings/destinations/common'
+import { useEvent } from '../settings/data'
 import { Notice } from '../settings/kit'
 import { Button, EmptyState, ErrorState, IconButton, InlineRename, SkeletonRows, Spinner, cx, formatAbsolute, showPopoverMenu, toast, useConfirm, type PopoverItem } from '../ui'
 import { AudioPlayer, type AudioPlayerHandle } from './AudioPlayer'
-import { SummaryCard } from './SummaryCard'
+import { NoteComposer } from './NoteComposer'
+import { SummaryCard, TemplatePicker } from './SummaryCard'
 import { SpeakerLabels, Transcript } from './Transcript'
 import { askAboutMeeting, attachToChat, deleteMeeting, exportMeetingFile, retranscribeMeeting, summarizeMeeting } from './actions'
 import { useCaptureStatus, useMeetingDetail } from './hooks'
-import { clock, rowActions, statusBadge, transcribeLabel } from './logic'
+import { appendNotes, audioStretches, clock, rowActions, statusBadge, stretchAt, transcribeLabel } from './logic'
 import './meetings.css'
 
 // atelier://meetings/<id> (MV-13): the notes card, the transcript as labelled
 // bubbles, the audio player when audio was kept, a live banner with captions
 // while transcription runs, and "Ask about this meeting", which
 // opens a chat with the meeting attached. A meeting recorded as audio only
-// is its player, with why and Transcribe, until it is transcribed.
+// is its player, with why and Transcribe, until it is transcribed. You can
+// type notes during the meeting or after it, pick the kind of meeting the
+// notes are written for, and a meeting continued after rejoining its call
+// has a player per stretch.
 
 export function MeetingDetailView({ tabId, meetingId }: { tabId: string; meetingId: string }): ReactElement {
   const t = useT()
-  const { meeting, error, gone, reload } = useMeetingDetail(meetingId)
+  const { meeting, error, gone, reload, patch } = useMeetingDetail(meetingId)
   const back = (): void => void atelier.nav.go(tabId, 'atelier://meetings')
 
   if (gone || (error && !meeting && /no longer exists/i.test(error))) {
@@ -55,7 +62,7 @@ export function MeetingDetailView({ tabId, meetingId }: { tabId: string; meeting
       </DestinationFrame>
     )
   }
-  return <Detail meeting={meeting} onBack={back} />
+  return <Detail meeting={meeting} onBack={back} patch={patch} />
 }
 
 function BackLink({ onClick }: { onClick(): void }): ReactElement {
@@ -74,11 +81,11 @@ const WARNING_KEYS = {
   interrupted: 'meetings.warning.interrupted',
 } as const
 
-function Detail({ meeting, onBack }: { meeting: MeetingDetail; onBack(): void }): ReactElement {
+function Detail({ meeting, onBack, patch }: { meeting: MeetingDetail; onBack(): void; patch(fn: (m: MeetingDetail) => MeetingDetail): void }): ReactElement {
   const t = useT()
   const confirm = useConfirm()
   const capture = useCaptureStatus()
-  const player = useRef<AudioPlayerHandle>(null)
+  const players = useRef<Array<AudioPlayerHandle | null>>([])
   const [playingMs, setPlayingMs] = useState<number | null>(null)
   const [busy, setBusy] = useState<'summarize' | 'retranscribe' | 'stop' | null>(null)
   const actions = rowActions(meeting)
@@ -87,6 +94,46 @@ function Detail({ meeting, onBack }: { meeting: MeetingDetail; onBack(): void })
   const recordingThis = capture.meetingId === meeting.id && capture.state !== 'idle'
   // No transcript yet: the notes and transcript sections wait until it is transcribed.
   const audioOnly = Boolean(meeting.audioOnly)
+  // One player per stretch that kept audio: the meeting, then each rejoin of its call.
+  const stretches = audioStretches(meeting)
+  const playFrom = (ms: number): void => {
+    const at = stretchAt(stretches, ms)
+    const stretch = stretches[at]
+    if (!stretch) return
+    players.current.forEach((p, i) => i !== at && p?.pause())
+    players.current[at]?.playFrom(ms - stretch.offsetMs)
+  }
+  const onlyPlaying = (at: number) => (): void => players.current.forEach((p, i) => i !== at && p?.pause())
+  const playerEls = stretches.map((s, i) => {
+    const time = formatTime(s.at)
+    return (
+      <AudioPlayer
+        key={s.src}
+        ref={(handle) => {
+          players.current[i] = handle
+        }}
+        src={s.src}
+        durationMs={s.durationMs}
+        onTime={(ms) => setPlayingMs(ms === null ? null : s.offsetMs + ms)}
+        onPlay={onlyPlaying(i)}
+        {...(stretches.length > 1 ? { caption: t('meetings.player.from', { time }), label: t('meetings.player.labelFrom', { time }) } : {})}
+      />
+    )
+  })
+
+  const changeTemplate = async (template: MeetingTemplate): Promise<void> => {
+    const before = meeting.template ?? DEFAULT_MEETING_TEMPLATE
+    patch((m) => ({ ...m, template }))
+    try {
+      await call('meetings', 'setTemplate', meeting.id, template)
+    } catch (err) {
+      patch((m) => ({ ...m, template: before }))
+      toast.show({ message: errorText(err), tone: 'error' })
+      return
+    }
+    // Notes already written are written again for the new kind of meeting.
+    if (meeting.summary && actions.summarize) await summarize()
+  }
 
   const rename = async (title: string): Promise<void> => {
     try {
@@ -219,9 +266,10 @@ function Detail({ meeting, onBack }: { meeting: MeetingDetail; onBack(): void })
 
       {meeting.status === 'recorded' && <AudioOnlyNotice meeting={meeting} transcribing={busy === 'retranscribe'} onTranscribe={() => void retranscribe()} />}
 
-      {!audioOnly && <SummaryCard meeting={meeting} busy={busy === 'summarize'} onSummarize={() => void summarize()} />}
+      {!audioOnly && <SummaryCard meeting={meeting} busy={busy === 'summarize'} onSummarize={() => void summarize()} onTemplate={(template) => void changeTemplate(template)} />}
 
-      {meeting.audioUrl && <AudioPlayer ref={player} src={meeting.audioUrl} durationMs={meeting.durationMs} onTime={setPlayingMs} />}
+      {/* A lone player sticks by itself; several stick together. */}
+      {stretches.length > 1 ? <div className="mt-players">{playerEls}</div> : playerEls}
 
       {!audioOnly && (
         <section className="mt-section" aria-labelledby="mt-transcript-heading">
@@ -231,10 +279,69 @@ function Detail({ meeting, onBack }: { meeting: MeetingDetail; onBack(): void })
             </h2>
             <SpeakerLabels meeting={meeting} />
           </div>
-          <Transcript meeting={meeting} playingMs={playingMs} onPlayFrom={meeting.audioUrl ? (ms) => player.current?.playFrom(ms) : null} />
+          <NoteComposer
+            meeting={meeting}
+            onAdded={(note) => patch((m) => ({ ...m, notes: appendNotes(m.notes ?? [], [note]) }))}
+            // While it records the notes card is hidden, so the kind of meeting is picked here.
+            trailing={live ? <TemplatePicker meeting={meeting} onChange={(template) => void changeTemplate(template)} /> : undefined}
+          />
+          <Transcript meeting={meeting} playingMs={playingMs} onPlayFrom={stretches.length > 0 ? playFrom : null} playable={(ms) => stretchAt(stretches, ms) >= 0} />
         </section>
       )}
     </DestinationFrame>
+  )
+}
+
+/**
+ * Transcribe on this computer (MV-19) while the system's engine is chosen: asks once with the
+ * download's size, switches the engine, downloads the model and transcribes. Nothing is asked of
+ * the helper before the click.
+ */
+function LocalEngineOffer({ onReady }: { onReady(): void }): ReactElement | null {
+  const t = useT()
+  const confirm = useConfirm()
+  const [phase, setPhase] = useState<'idle' | 'checking' | 'downloading' | 'unavailable'>('idle')
+  const [percent, setPercent] = useState(0)
+  useEvent('speech-model', (e) => {
+    if (e.model.id === 'speech' && e.model.state === 'downloading') setPercent(Math.round((e.model.fraction ?? 0) * 100))
+  })
+  if (phase === 'unavailable') return null
+  const start = async (): Promise<void> => {
+    setPhase('checking')
+    try {
+      const engine = await call('transcription', 'localEngine')
+      const model = engine.models.find((m) => m.id === 'speech')
+      if (!engine.supported || !model) {
+        setPhase('unavailable')
+        toast.show({ message: t('meetings.localEngine.notHere') })
+        return
+      }
+      if (model.state !== 'ready') {
+        const ok = await confirm({ title: t('meetings.localEngine.offerTitle'), message: t('meetings.localEngine.offerMessage', { size: formatBytes(model.bytes) }), confirmLabel: t('meetings.localEngine.offerConfirm') })
+        if (!ok) {
+          setPhase('idle')
+          return
+        }
+      }
+      await atelier.settings.set({ transcription: { engine: 'local' } })
+      if (model.state !== 'ready') {
+        setPhase('downloading')
+        await call('transcription', 'downloadModel', 'speech')
+      }
+      setPhase('idle')
+      // A download cancelled from Settings leaves the model absent: nothing to transcribe with yet.
+      const after = await call('transcription', 'localEngine')
+      if (after.models.find((m) => m.id === 'speech')?.state === 'ready') onReady()
+    } catch (err) {
+      toast.show({ message: errorText(err), tone: 'error' })
+      setPhase('idle')
+    }
+  }
+  const busy = phase === 'checking' || phase === 'downloading'
+  return (
+    <Button size="sm" variant="ghost" loading={busy} onClick={() => void start()}>
+      {phase === 'downloading' ? t('meetings.localEngine.downloading', { percent }) : t('meetings.localEngine.offer')}
+    </Button>
   )
 }
 
@@ -258,6 +365,8 @@ function AudioOnlyNotice({ meeting, transcribing, onTranscribe }: { meeting: Mee
               {t((isWindows() ? 'meetings.detail.allowSpeech.win' : 'meetings.detail.allowSpeech'))}
             </Button>
           )}
+          {/* MV-19 offered where it helps: the system's engine couldn't transcribe this, Atelier's own can. */}
+          {isWindows() && reason !== 'chosen' && localEngineHears(meeting.locale ?? '') && <LocalEngineOffer onReady={onTranscribe} />}
           <Button size="sm" variant="secondary" loading={transcribing} onClick={onTranscribe}>
             {t('meetings.row.transcribe')}
           </Button>

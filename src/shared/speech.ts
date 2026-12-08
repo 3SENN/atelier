@@ -124,6 +124,17 @@ export interface LocalModelPaths {
   vad: string
 }
 
+/** MV-19: the languages Atelier's own model (Parakeet TDT 0.6B v3) hears, by ISO 639-1 code. */
+const LOCAL_ENGINE_LANGUAGES: ReadonlySet<string> = new Set(['bg', 'cs', 'da', 'de', 'el', 'en', 'es', 'et', 'fi', 'fr', 'hr', 'hu', 'it', 'lt', 'lv', 'mt', 'nl', 'pl', 'pt', 'ro', 'ru', 'sk', 'sl', 'sv', 'uk'])
+
+/** Whether Atelier's own model hears a language (a BCP 47 tag such as nl-NL). */
+export function localEngineHears(locale: string): boolean {
+  return LOCAL_ENGINE_LANGUAGES.has(locale.split(/[-_]/)[0]?.toLowerCase() ?? '')
+}
+
+/** The longest recording the helper tells speakers apart in (its Diarizer refuses longer ones). */
+export const DIARIZE_MAX_MS = 90 * 60_000
+
 /** One stretch of one voice in a recording, from `diarize`; speakers count from 0 in the order they first speak. */
 export interface SpeakerTurn {
   startMs: number
@@ -317,6 +328,11 @@ export interface SpeechBroker {
   onLine(fn: (line: HelperLine) => void): () => void
   /** Desktop calls: keeps the helper reporting `calls` lines (running apps under these prefixes), across restarts; null stops. */
   watchCalls(apps: string[] | null): void
+  /**
+   * MV-20: who spoke when in a recording (`speakers`: how many, when known). Null when it can't be told
+   * here: a helper without speaker models, or models not downloaded. Runs beside any session.
+   */
+  diarize?(path: string, speakers: number | null): Promise<SpeakerTurn[] | null>
 }
 
 

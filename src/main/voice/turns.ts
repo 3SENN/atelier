@@ -98,6 +98,10 @@ export class VoiceTurns {
   #watchSeq = 0
   /** Called when the last dictation appears or goes (the Edit menu's item). */
   onLastChanged: (() => void) | null = null
+  /** The turn the person dismissed: its text no longer goes into the field. */
+  #dismissed: number | null = null
+  /** The field rewrite under way, so a dismiss can stop it. */
+  #rewriteAbort: AbortController | null = null
 
   constructor(ctx: AppContext, rt: VoiceRuntime) {
     this.#ctx = ctx
@@ -258,6 +262,9 @@ export class VoiceTurns {
   action(action: HudAction): void {
     switch (action) {
       case 'dismiss':
+        // Nothing of this turn reaches the field any more: a rewrite under way stops.
+        this.#dismissed = this.#hud.turn
+        this.#rewriteAbort?.abort()
         this.#cancelTurn()
         this.close()
         return
@@ -304,6 +311,7 @@ export class VoiceTurns {
   }
 
   dispose(): void {
+    this.#rewriteAbort?.abort()
     this.#cancelTurn()
     this.#clearCountdown()
     if (this.#flush) clearTimeout(this.#flush)
@@ -399,7 +407,7 @@ export class VoiceTurns {
     const host = hostOf(wc)
     // MV-15, MV-16: tidied, with the page's names and what was learned, and fitted to the text around the caret.
     const names = v.tidy ? await Promise.race([turn.names, new Promise<string[]>((resolve) => setTimeout(() => resolve([]), NAMES_WAIT_MS))]) : []
-    if (this.#hud.turn !== turn.id) return
+    if (!this.#current(turn.id)) return
     const cleaned = this.#clean(turn.text, {
       before: focus?.before ?? null,
       after: focus?.after ?? null,
@@ -412,7 +420,7 @@ export class VoiceTurns {
     const typed = cleaned.text || said
     // DC-09: plain dictation skips the rewrite when a decision model is sure; edit requests still wait on the companion.
     const dictated = v.rewriteField && focus ? await dictationOnly(turn.text, focus.value, turn.context.win?.kind === 'private') : false
-    if (this.#hud.turn !== turn.id) return
+    if (!this.#current(turn.id)) return
     if (v.rewriteField && focus && !dictated) return this.#rewrite(turn, focus, said, typed)
     try {
       await insertText(wc, typed)
@@ -429,20 +437,23 @@ export class VoiceTurns {
     const wc = turn.context.wc
     this.#apply({ type: 'rewriting' })
     const abort = new AbortController()
+    this.#rewriteAbort = abort
     const timer = setTimeout(() => abort.abort(), rewriteBudget(focus.value.length))
     let out: string
     try {
       const { system, prompt } = rewritePrompt(focus.value, said)
       out = await this.#ctx.quick.text({ system, prompt, maxTokens: 2000, signal: abort.signal })
     } catch (err) {
-      if (this.#hud.turn !== turn.id) return
+      // Dismissed, or a newer turn: nothing to say.
+      if (!this.#current(turn.id)) return
       // Out of time: the field stays as it was, and what you said can still be copied or sent.
       if (abort.signal.aborted) return this.#error('rewrite-unsure', said, err)
       return this.#error(voiceErrorFor(err), said, err)
     } finally {
       clearTimeout(timer)
+      if (this.#rewriteAbort === abort) this.#rewriteAbort = null
     }
-    if (this.#hud.turn !== turn.id) return
+    if (!this.#current(turn.id)) return
     const check = checkRewrite(focus.value, said, out)
     try {
       if (check.ok) {
@@ -460,6 +471,11 @@ export class VoiceTurns {
     }
   }
 
+  /** Whether turn `id` is still the HUD's and wasn't dismissed: only then may its text reach the field. */
+  #current(id: number): boolean {
+    return this.#hud.turn === id && this.#dismissed !== id
+  }
+
   /** The learning store when learning is on and the window isn't private; null otherwise. */
   #learning(win: WindowContext | null): LearnStore | null {
     return this.#ctx.settings.get().voice.learn && win?.kind !== 'private' ? this.#learnStore() : null
@@ -468,7 +484,7 @@ export class VoiceTurns {
   /** MV-17: after a dictation, what the person changes in the field (only while learning is on). */
   #watchCorrections(wc: WebContents, store: LearnStore, typed: string, fieldBefore: string, host: string | null): void {
     const seq = ++this.#watchSeq
-    void watchField(wc).then((after) => {
+    void watchField(wc, typed).then((after) => {
       // A newer dictation's watch has the field now; learning may have been turned off meanwhile.
       if (seq !== this.#watchSeq || after === null || !this.#ctx.settings.get().voice.learn) return
       const o = observe(typed, fieldBefore, after)

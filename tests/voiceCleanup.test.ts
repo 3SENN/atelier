@@ -55,6 +55,15 @@ describe('taken-back words', () => {
   it('leaves the phrases alone where they mean something else', () => {
     expect(clean('Laat maar zien wat je hebt.')).toBe('Laat maar zien wat je hebt.')
     expect(clean('Please delete that file.')).toBe('Please delete that file.')
+    // Inside a sentence "delete that" is what the person wants done, not a take-back.
+    expect(clean('The draft is wrong. Please delete that.')).toBe('The draft is wrong. Please delete that.')
+    expect(clean('That file is old, you can delete that, it is not needed.')).toBe('That file is old, you can delete that, it is not needed.')
+    expect(clean('Ik schrap dat stuk morgen.', { language: 'nl' })).toBe('Ik schrap dat stuk morgen.')
+    expect(clean('I need to scratch that itch.')).toBe('I need to scratch that itch.')
+  })
+
+  it('takes a sentence back with “delete that” said as a sentence of its own', () => {
+    expect(clean('Meet on Tuesday. Delete that. Meet on Wednesday.')).toBe('Meet on Wednesday.')
   })
 })
 
@@ -64,6 +73,11 @@ describe('spoken formatting', () => {
     expect(clean('Thanks new paragraph best regards')).toBe('Thanks\n\nBest regards')
     expect(clean('Shopping bullet point milk bullet point eggs')).toBe('Shopping\n- Milk\n- Eggs')
     expect(clean('Hoi nieuwe regel tot morgen')).toBe('Hoi\nTot morgen')
+  })
+
+  it('keeps a bullet when a filler follows it', () => {
+    expect(clean('bullet point um milk')).toBe('- Milk')
+    expect(clean('Eggs bullet point, uh, milk bullet point bread')).toBe('Eggs\n- Milk\n- Bread')
   })
 
   it('leaves the words alone after a determiner', () => {
@@ -82,6 +96,10 @@ describe('addresses and percentages', () => {
 
   it('leaves “look at google dot com” alone', () => {
     expect(clean('Look at google dot com.')).toBe('Look at google dot com.')
+  })
+
+  it('leaves an address with a spaced name as said, rather than half of it', () => {
+    expect(clean('Mail anna dot de vries at gmail dot com.')).toBe('Mail anna dot de vries at gmail dot com.')
   })
 
   it('writes 50 percent as 50%', () => {
@@ -107,6 +125,20 @@ describe('learned words and names on the page', () => {
     expect(clean('Mark the date.', { names: ['Marc'] })).toBe('Mark the date.')
     expect(clean('Thanks Ana.', { names: ['Anna', 'Ania'] })).toBe('Thanks Ana.')
     expect(clean('Thanks Bob.', { names: ['Rob'] })).toBe('Thanks Bob.')
+  })
+
+  it('leaves a sentence’s first word alone: its capital says nothing about a name', () => {
+    const names = ['Dean', 'Bert', 'Thanh', 'Anna']
+    expect(clean('Dear Anna, thanks for the update.', { names })).toBe('Dear Anna, thanks for the update.')
+    expect(clean('Thanks for the update. Best regards.', { names })).toBe('Thanks for the update. Best regards.')
+  })
+})
+
+describe('mid-sentence dictation', () => {
+  it('adds no capital the recognizer didn’t give', () => {
+    expect(clean('bananas and apples', { before: 'I like ' })).toBe('bananas and apples')
+    // At a sentence start it still gets one.
+    expect(clean('bananas and apples', { before: 'Done. ' })).toBe('Bananas and apples')
   })
 })
 

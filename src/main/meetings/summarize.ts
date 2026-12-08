@@ -6,9 +6,10 @@
 import { BRAND_NAME } from '@shared/branding'
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
-import type { MeetingDetail, MeetingNotes, MeetingSummarizer } from '@shared/meetings'
+import { DEFAULT_MEETING_TEMPLATE, UNSETTLED_STATUSES, lineLabel, meetingTimeline, type MeetingDetail, type MeetingNotes, type MeetingSummarizer, type MeetingTemplate } from '@shared/meetings'
 import type { SpeechSource } from '@shared/speech'
 import { EngineUnavailableError, type QuickModel } from '../agent/quick'
+import { mainT } from '../i18n/mainT'
 import { log } from '../log'
 import { writeAtomic } from '../settings'
 import type { MeetingFileStore } from './store'
@@ -16,7 +17,10 @@ import type { MeetingFileStore } from './store'
 // The after-meeting summary (ST-20, MV-12): one QuickModel call on the
 // person's own engine with an Atelier-written prompt. Long transcripts are cut
 // into chunks, summarised one by one and then merged. With no engine ready
-// the meeting waits in a persisted queue and is summarised once one is.
+// the meeting waits in a persisted queue and is summarised once one is. The
+// meeting's template (1:1, stand-up…) only adds what to emphasise to the
+// instructions, and the person's typed notes sit in the transcript at their
+// time, marked as theirs; the notes keep one JSON shape either way.
 
 /** Characters of transcript per call; long meetings are summarised in parts, then merged. */
 export const CHUNK_CHARS = 48_000
@@ -45,9 +49,20 @@ function clock(ms: number): string {
   return `${h > 0 ? `${h}:` : ''}${mm}:${String(sec).padStart(2, '0')}`
 }
 
-/** The transcript as timestamped lines, labelled by audio source (the helper can't tell voices apart). */
-export function transcriptLines(detail: Pick<MeetingDetail, 'segments' | 'labels'>): string[] {
-  return detail.segments.map((s) => `[${clock(s.startMs)}] ${detail.labels[s.source]}: ${s.text}`)
+/** How a typed note is marked in the transcript the model reads. */
+export const NOTE_MARK = '[Note]'
+
+/**
+ * The transcript as timestamped lines, labelled by audio source, or by voice
+ * where the other voices were told apart (MV-20), with the person's typed
+ * notes at their time and a line where the call was rejoined.
+ */
+export function transcriptLines(detail: Pick<MeetingDetail, 'segments' | 'labels' | 'notes' | 'parts' | 'speakers'>, numbered: (n: number) => string = speakerNumbered): string[] {
+  return meetingTimeline(detail.segments, detail.notes ?? [], detail.parts ?? []).map((item) => {
+    if (item.kind === 'segment') return `[${clock(item.segment.startMs)}] ${lineLabel(detail, item.segment, numbered)}: ${item.segment.text}`
+    if (item.kind === 'note') return `[${item.note.atMs === null ? 'after the meeting' : clock(item.note.atMs)}] ${NOTE_MARK} ${item.note.text}`
+    return `[${clock(item.part.offsetMs)}] (the call was rejoined here; the meeting goes on)`
+  })
 }
 
 /** Splits lines into chunks of at most `max` characters, never inside a line (an overlong line is cut). */
@@ -67,27 +82,65 @@ export function chunkLines(lines: readonly string[], max = CHUNK_CHARS): string[
 }
 
 // Atelier's own prompt, in the companion's voice: warm, plain and short.
-export const SUMMARY_SYSTEM = [
+const SUMMARY_INTRO = [
   `You are the person’s companion in the ${BRAND_NAME} browser, writing notes about a meeting or recording they just had.`,
   'Write the way a thoughtful friend would jot them down for them: warm, plain and brief, in the language the transcript is in (when it mixes two, the one most of it is in; quote the other language as it was said).',
   'The transcript is labelled by audio source, not by person: the first label is the person’s own microphone, the second is everyone else on the call.',
-  'Rules:',
+]
+const SUMMARY_RULES = [
   '- Only use what the transcript says. Never invent names, numbers, decisions or tasks.',
   '- participants: only names that are actually spoken in the transcript. If none are, return an empty list.',
   '- labels: suggest a name for "mic" or "system" only when the transcript makes it clear who that is (for example someone introduces themself); otherwise leave it out.',
   '- actionItems: concrete next steps; give an owner only when the transcript names one.',
   '- title: a short, specific title of at most eight words.',
+]
+const SUMMARY_REPLY = [
   'Reply with JSON only, no prose and no code fence, in this shape:',
   '{"title": string, "summary": string, "takeaways": string[], "decisions": string[], "actionItems": [{"text": string, "owner"?: string}], "participants": string[], "labels"?: {"mic"?: string, "system"?: string}}',
-].join('\n')
+]
+const NOTES_RULE = `- Lines marked ${NOTE_MARK} are notes the person typed themselves, not something anyone said. They show what mattered most to them: make sure each one is reflected in the notes, and give them more weight than the rest.`
+const SPEAKERS_RULE = '- Lines from the others may carry a label per voice instead (a numbered speaker, or a name the person gave): the same label is the same voice. Use those labels to say who said or owns something, and keep the second label for lines no voice was found for.'
+
+/** "Speaker 2" in the app's language, for a voice the person hasn't named. */
+export function speakerNumbered(n: number): string {
+  return mainT('meetings.speakers.numbered', { n })
+}
+
+/**
+ * What each template asks the notes to emphasise, in the same fields. General
+ * adds nothing: it is the prompt as it always was.
+ */
+export const TEMPLATE_GUIDANCE: Record<MeetingTemplate, string> = {
+  general: '',
+  'one-on-one':
+    'This was a one-on-one: two people talking, often a manager and someone on their team. In the summary, say how things are going for them and what was on their mind. Put feedback given either way and concerns raised in takeaways, what they agreed in decisions, and each person’s follow-ups in actionItems.',
+  standup:
+    'This was a stand-up. Keep the summary to two or three sentences. In takeaways, give one line per update: what was done, what comes next, and anything blocking it, with blockers first. Name the person only when the transcript does.',
+  sales:
+    'This was a sales or customer call. Focus on the customer: their needs and problems, their questions and objections, budget, timing and who decides. Put those in takeaways, anything agreed (such as pricing or a trial) in decisions, and the agreed next steps in actionItems.',
+  interview:
+    'This was an interview. Focus on the questions asked and the substance of the answers: experience, skills, examples and any concerns raised. Put the main points in takeaways. Stay factual: never rate or judge the candidate. Use decisions only for what the transcript says was decided, such as a next round.',
+  lecture:
+    'This was a lecture or class. Focus on what was taught: the main ideas, definitions, examples and anything flagged as important or for the exam. Put key ideas in takeaways, and assignments, reading and deadlines in actionItems. decisions is usually empty.',
+}
+
+/** The instructions for a meeting's notes: the template adds its emphasis, typed notes add their rule. Pure. */
+export function summarySystem(template: MeetingTemplate = DEFAULT_MEETING_TEMPLATE, o: { notes?: boolean; speakers?: boolean } = {}): string {
+  const guidance = TEMPLATE_GUIDANCE[template] ?? ''
+  return [...SUMMARY_INTRO, ...(guidance ? [guidance] : []), 'Rules:', ...SUMMARY_RULES, ...(o.notes ? [NOTES_RULE] : []), ...(o.speakers ? [SPEAKERS_RULE] : []), ...SUMMARY_REPLY].join('\n')
+}
+
+export const SUMMARY_SYSTEM = summarySystem()
 
 export function chunkPrompt(title: string, chunk: string, part: number, parts: number): string {
   const where = parts > 1 ? `This is part ${part} of ${parts} of the transcript. Summarise only this part.\n\n` : ''
   return `Meeting: ${title}\n\n${where}Transcript:\n${chunk}`
 }
 
-export function mergePrompt(title: string, partials: readonly ModelNotes[]): string {
-  return `Meeting: ${title}\n\nThese are notes on consecutive parts of one long meeting, in order. Merge them into one set of notes for the whole meeting, keeping only what matters and removing repeats.\n\n${JSON.stringify(partials)}`
+/** Merges the notes on each part; the person's own notes go along, so none is lost in the merge. */
+export function mergePrompt(title: string, partials: readonly ModelNotes[], typed: readonly string[] = []): string {
+  const own = typed.length ? `\n\nThe person’s own notes:\n${typed.map((t) => `${NOTE_MARK} ${t}`).join('\n')}` : ''
+  return `Meeting: ${title}\n\nThese are notes on consecutive parts of one long meeting, in order. Merge them into one set of notes for the whole meeting, keeping only what matters and removing repeats.\n\n${JSON.stringify(partials)}${own}`
 }
 
 /**
@@ -120,6 +173,8 @@ export interface SummarizerDeps {
   quick: QuickModel
   /** Where the pending queue is kept: userData/meetings/pending.json. */
   queuePath: string
+  /** MV-20: waits (briefly) for the meeting's voices to be told apart, so the notes can say who said what. */
+  beforeSummary?(id: string): Promise<void>
 }
 
 interface Pending {
@@ -181,6 +236,7 @@ export class FileMeetingSummarizer implements MeetingSummarizer {
 
   async #run(id: string, o: { companionId?: string }): Promise<void> {
     const { store, quick } = this.#deps
+    await this.#deps.beforeSummary?.(id).catch(() => undefined)
     const detail = store.get(id)
     if (!detail) {
       this.forget(id)
@@ -200,25 +256,32 @@ export class FileMeetingSummarizer implements MeetingSummarizer {
     }
     store.setStatus(id, 'summarizing')
     try {
+      const typed = (detail.notes ?? []).map((n) => n.text)
+      const system = summarySystem(detail.template, { notes: typed.length > 0, speakers: (detail.speakers?.count ?? 0) > 0 })
       const lines = transcriptLines(detail)
       const chunks = chunkLines(lines)
       const partials: ModelNotes[] = []
       for (const [i, chunk] of chunks.entries()) {
-        partials.push(await quick.json({ system: SUMMARY_SYSTEM, prompt: chunkPrompt(detail.title, chunk, i + 1, chunks.length), schema: meetingNotesSchema, maxTokens: 2048 }))
+        partials.push(await quick.json({ system, prompt: chunkPrompt(detail.title, chunk, i + 1, chunks.length), schema: meetingNotesSchema, maxTokens: 2048 }))
       }
-      const merged = partials.length === 1 && partials[0] ? partials[0] : await quick.json({ system: SUMMARY_SYSTEM, prompt: mergePrompt(detail.title, partials), schema: meetingNotesSchema, maxTokens: 2048 })
+      const merged = partials.length === 1 && partials[0] ? partials[0] : await quick.json({ system, prompt: mergePrompt(detail.title, partials, typed), schema: meetingNotesSchema, maxTokens: 2048 })
       const grounded = groundNotes(merged, lines.join('\n'), detail.labels)
       if (!store.has(id)) return
+      // Rejoined and ended again while these were written: the end's request joined this run, so write them again from the whole meeting.
+      const now = store.get(id)
+      if (now && !UNSETTLED_STATUSES.includes(now.status) && (now.segments.length !== detail.segments.length || (now.notes?.length ?? 0) !== (detail.notes?.length ?? 0))) return await this.#run(id, o)
       store.setSummary(id, grounded.notes, grounded.labels)
       this.forget(id)
     } catch (err) {
+      // A meeting continued after a rejoin meanwhile is live again: its status is the recording's now.
+      const ours = store.status(id) === 'summarizing'
       if (err instanceof EngineUnavailableError) {
         this.#enqueue({ id, companionId: o.companionId })
-        store.setStatus(id, 'summary-pending')
+        if (ours) store.setStatus(id, 'summary-pending')
         return
       }
       // A summary that failed leaves the transcript as it was; Summarise tries again.
-      store.setStatus(id, before === 'summarized' ? 'summarized' : 'transcribed')
+      if (ours) store.setStatus(id, before === 'summarized' ? 'summarized' : 'transcribed')
       this.forget(id)
       throw err instanceof Error ? err : new Error(String(err))
     }
