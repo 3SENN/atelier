@@ -1,0 +1,621 @@
+/* Copyright (c) 2026 The Atelier Authors. All rights reserved.
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
+ * You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* Local SEO: the business list, the map with its pins and grid cells, a scan's
+   panels and a business's profile and reviews. Rank colours come from the
+   pins' inline style (logic.js heat), so they match OpenSEO's scale. */
+
+.seo-local-crumb {
+  display: inline-block;
+  margin-bottom: var(--space-2);
+  color: var(--text-secondary);
+  text-decoration: none;
+  font-size: 13px;
+}
+.seo-local-crumb:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+.seo-local-controls {
+  align-items: flex-end;
+  flex-wrap: wrap;
+  margin-bottom: var(--space-3);
+}
+.seo-local-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--space-4);
+}
+
+/* ---- the business list ---- */
+.seo-local-bizlist {
+  list-style: none;
+  margin: 0 0 var(--space-5);
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.seo-local-biz {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border: var(--hairline) solid var(--border-card);
+  border-radius: var(--radius-card);
+  background: var(--bg-raised);
+  padding-right: var(--space-2);
+}
+.seo-local-biz:hover {
+  background: var(--bg-hover);
+}
+.seo-local-biz__link {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  color: inherit;
+  text-decoration: none;
+}
+.seo-local-biz__main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.seo-local-biz__main small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The area's name (Town, City) and its points, as OpenSEO's list shows them. */
+.seo-local-biz__area {
+  display: grid;
+  gap: 2px;
+  text-align: right;
+  white-space: nowrap;
+}
+.seo-local-biz__area strong {
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.seo-local-biz__area small {
+  color: var(--text-tertiary);
+}
+@media (max-width: 640px) {
+  .seo-local-biz__area {
+    display: none;
+  }
+}
+.seo-local-rankchip {
+  display: inline-grid;
+  place-items: center;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  font-weight: 700;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A small grid of dots that stands for a grid's size. */
+.seo-local-glyph {
+  display: inline-grid;
+  grid-template-columns: repeat(3, 6px);
+  gap: 3px;
+  flex: none;
+}
+.seo-local-glyph[data-size='5'] {
+  grid-template-columns: repeat(5, 4px);
+  gap: 2px;
+}
+.seo-local-glyph[data-size='7'] {
+  grid-template-columns: repeat(7, 3px);
+  gap: 1.5px;
+}
+.seo-local-glyph i {
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.75;
+}
+
+/* ---- adding a business ---- */
+.seo-local-step {
+  margin: 0;
+  font-size: 15px;
+}
+.seo-local-setup {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(0, 1.6fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+.seo-local-areas {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+.seo-local-area,
+.seo-local-listing {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: var(--hairline) solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.seo-local-area span,
+.seo-local-listing span {
+  display: grid;
+  min-width: 0;
+}
+.seo-local-area small,
+.seo-local-listing small {
+  color: var(--text-secondary);
+}
+.seo-local-area:hover,
+.seo-local-listing:hover {
+  background: var(--bg-hover);
+}
+.seo-local-area[aria-checked='true'],
+.seo-local-listing[aria-checked='true'] {
+  border-color: var(--accent);
+  background: var(--bg-selected);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.seo-local-pick {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(0, 1.4fr);
+  gap: var(--space-3);
+}
+.seo-local-listings {
+  display: grid;
+  gap: var(--space-2);
+  align-content: start;
+  max-height: 360px;
+  overflow: auto;
+}
+.seo-local-listing__n {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--bg-muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+@media (max-width: 760px) {
+  .seo-local-setup,
+  .seo-local-pick {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---- the map ---- */
+.seo-local-map {
+  position: relative;
+  height: 420px;
+  overflow: hidden;
+  border: var(--hairline) solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: #e9eef2;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+.seo-local-map:active {
+  cursor: grabbing;
+}
+.seo-local-map:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.seo-local-map--edit {
+  height: 320px;
+}
+/* Without tiles, a faint grid keeps a sense of distance. */
+.seo-local-map.is-plain {
+  background-color: var(--bg-subtle);
+  background-image: linear-gradient(var(--border-subtle) 1px, transparent 1px), linear-gradient(90deg, var(--border-subtle) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+.seo-local-map__tiles,
+.seo-local-map__cells,
+.seo-local-map__pins {
+  position: absolute;
+  inset: 0;
+}
+.seo-local-map__tiles,
+.seo-local-map__cells {
+  pointer-events: none;
+}
+.seo-local-map__tile {
+  position: absolute;
+  max-width: none;
+}
+.seo-local-map__cell {
+  position: absolute;
+  opacity: 0.22;
+}
+.seo-local-map__controls {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  display: grid;
+  gap: var(--space-1);
+}
+.seo-local-map__controls .ax-btn {
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-md);
+}
+.seo-local-map__attr {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding: 1px 6px;
+  font-size: 11px;
+  background: color-mix(in srgb, var(--bg-raised) 80%, transparent);
+  color: var(--text-secondary);
+}
+.seo-local-map__note {
+  position: absolute;
+  left: var(--space-2);
+  bottom: var(--space-2);
+  max-width: 70%;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-md);
+  font-size: 12px;
+}
+@media (prefers-color-scheme: dark) {
+  .seo-local-map {
+    background: #1e2328;
+  }
+  /* Dark tiles from the light ones, so the map follows dark mode. */
+  .seo-local-map__tile {
+    filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.9);
+  }
+}
+
+/* ---- pins ---- */
+.seo-local-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font: 700 12px/1 var(--font);
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 35%);
+}
+button.seo-local-pin {
+  cursor: pointer;
+}
+.seo-local-pin--big {
+  width: 22px;
+  height: 22px;
+  border-width: 3px;
+  cursor: grab;
+}
+.seo-local-pin--dot {
+  width: 10px;
+  height: 10px;
+  border-width: 1.5px;
+}
+.seo-local-pin[data-on='1'] {
+  z-index: 2;
+  box-shadow: 0 0 0 3px var(--accent), 0 2px 6px rgb(0 0 0 / 40%);
+}
+.seo-local-pin[data-kind='pending'] {
+  background: var(--bg-raised);
+  border: 2px dashed var(--text-tertiary);
+}
+.seo-local-pin[data-kind='failed'] {
+  background: var(--bg-raised);
+  border-color: var(--status-error);
+  color: var(--status-error);
+}
+.seo-local-pin[data-kind='store'] {
+  z-index: 3;
+  background: #111;
+  pointer-events: none;
+}
+.seo-local-pin[data-kind='preview'] {
+  background: var(--accent);
+  opacity: 0.8;
+  pointer-events: none;
+}
+.seo-local-pin[data-kind='center'] {
+  z-index: 4;
+  background: #fff;
+  border-color: var(--accent);
+}
+.seo-local-pin[data-kind='listing'] {
+  background: var(--text-secondary);
+}
+.seo-local-pin[data-kind='listing'][data-on='1'] {
+  background: var(--accent);
+}
+.seo-local-pin__badge {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--bg-raised);
+  font-size: 8px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 30%);
+}
+.seo-local-pin__badge[data-tone='up'] {
+  color: var(--status-success);
+}
+.seo-local-pin__badge[data-tone='down'] {
+  color: var(--status-error);
+}
+
+/* ---- a scan ---- */
+.seo-local-ov {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(260px, 1fr);
+  gap: var(--space-3);
+  align-items: start;
+}
+.seo-local-ov__map {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.seo-local-map--grid {
+  height: 460px;
+}
+@media (max-width: 900px) {
+  .seo-local-ov {
+    grid-template-columns: 1fr;
+  }
+}
+.seo-local-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.seo-local-legend li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.seo-local-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+.seo-local-swatch[data-kind='pending'] {
+  border: 1.5px dashed var(--text-tertiary);
+}
+.seo-local-swatch[data-kind='failed'] {
+  border: 1.5px solid var(--status-error);
+}
+.seo-local-panel {
+  border: var(--hairline) solid var(--border-card);
+  border-radius: var(--radius-card);
+  background: var(--bg-raised);
+  overflow: hidden;
+}
+.seo-local-panel__head {
+  display: grid;
+  gap: 2px;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: var(--hairline) solid var(--border-subtle);
+}
+.seo-local-panel__head h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.seo-local-panel__msg {
+  margin: 0;
+  padding: var(--space-3);
+  color: var(--text-secondary);
+}
+.seo-local-panel__scroll {
+  max-height: 420px;
+  overflow: auto;
+}
+.seo-local-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.seo-local-result {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: baseline;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: var(--hairline) solid var(--border-subtle);
+}
+.seo-local-result.is-own {
+  background: var(--bg-selected);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.seo-local-result__main {
+  display: grid;
+  min-width: 0;
+}
+.seo-local-result__main small {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- profile and reviews ---- */
+.seo-local-checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--space-2);
+}
+.seo-local-checks li {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+.seo-local-checks li.is-ok .ax-icon {
+  color: var(--status-success);
+}
+.seo-local-checks li.is-miss .ax-icon {
+  color: var(--status-warning);
+}
+.seo-local-checks small {
+  color: var(--text-secondary);
+}
+.seo-local-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+}
+.seo-local-facts dt {
+  color: var(--text-secondary);
+}
+.seo-local-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.seo-local-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.seo-local-tag {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-muted);
+  font-size: 12px;
+}
+.seo-local-links {
+  margin: 0;
+  padding-left: 1.2em;
+  display: grid;
+  gap: var(--space-1);
+}
+.seo-local-prose {
+  max-width: 72ch;
+  white-space: pre-line;
+}
+.seo-local-stars {
+  color: #e0a100;
+  letter-spacing: 1px;
+  white-space: nowrap;
+}
+.seo-local-clip {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-width: 60ch;
+}
+.seo-local-quote {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--border-default);
+  background: var(--bg-subtle);
+  max-height: 160px;
+  overflow: auto;
+  white-space: pre-line;
+}
+
+/* ---- head to head: OpenSEO's side by side, the better value marked ---- */
+.seo-local-h2h {
+  width: 100%;
+  border-collapse: collapse;
+  align-self: start;
+}
+.seo-local-h2h th,
+.seo-local-h2h td {
+  padding: var(--space-1) var(--space-2);
+  border-bottom: var(--hairline) solid var(--border-subtle);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.seo-local-h2h tbody th {
+  color: var(--text-secondary);
+  font-weight: normal;
+}
+.seo-local-h2h td.is-better {
+  font-weight: 600;
+  color: var(--accent);
+}
+
+/* A keyword's status note, and the history's cells that open a check on the map. */
+.seo-local-note {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  margin-left: var(--space-2);
+  padding: 0 6px;
+  border-radius: var(--radius-md);
+  background: var(--bg-muted);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.seo-local-note[data-bad],
+.seo-local-hcell[data-bad] {
+  color: var(--status-error);
+}
+.seo-local-note[data-bad] {
+  background: color-mix(in srgb, var(--status-error) 12%, transparent);
+}
+.seo-local-hcell {
+  height: 26px;
+  margin: -4px -8px -4px 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.seo-local-hcell:hover {
+  background: var(--bg-hover);
+}
+.seo-local-hcell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.seo-local-hcell[aria-pressed='true'] {
+  background: var(--bg-selected);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}

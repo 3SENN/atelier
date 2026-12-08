@@ -18,7 +18,7 @@ import { CompanionAvatar } from './CompanionAvatar'
 import { useSkills } from './hooks'
 import { CHAT_MODELS, EFFORTS, composerHeight, composerHint, composerState, effortLabel, fitsOneLine, matchSkills, modelLabel, primaryButton, primaryLabel, skillQuery, toggleStep, voiceUnavailable } from './logic/composer'
 import { chatState, markSent, patchChat, reloadChat, type ChatState } from './store'
-import { draftText, loadDraft, setDraftText, surfaceName, type Driving } from './surfaces'
+import { draftOrigin, draftText, loadDraft, setDraftOrigin, setDraftText, surfaceName, type Driving } from './surfaces'
 // MV-07, DS-59, CH-06, MV-14
 import { t as tStatic, useT } from '../i18n/useT'
 import { draftAttachments, restoreDraftAttachments, takeDraftAttachments, useDraftAttachments } from './attachments/drafts'
@@ -209,7 +209,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const setText = (next: string): void => {
     setTextState(next)
     if (!editingQueued) setDraftText(chatId, next)
+    // A pack's question stops being the pack's once it is sent or cleared.
+    if (!next.trim()) setDraftOrigin(chatId, null)
   }
+  // atelier.companion.draft: which pack typed the question in, shown while it waits for you to send it.
+  const origin = state.summary?.draft && text.trim() ? draftOrigin(chatId) : null
 
   useLayoutEffect(() => {
     const el = field.current
@@ -601,6 +605,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       <PasteDialog open={intake.pasteFallback} onDone={intake.closePasteFallback} />
       <DocumentsBadge on={setup?.documents ?? false} name={name} /* CH-22 */ />
       <QuoteChip enabled={surface === 'panel'} /* OV-20 */ />
+      {origin && <p className="chat-composer__note" role="status">{tCore('packs.draft.from', { name: origin })}</p> /* atelier.companion.draft */}
       <div
         ref={box}
         className={cx('chat-composer__box', editingQueued && 'chat-composer__box--editing', compact && 'chat-composer__box--compact', docked && 'chat-composer__box--docked', ghost && 'chat-composer__box--ghost')}

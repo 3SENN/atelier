@@ -18,13 +18,16 @@ import { pageTweakHost } from '@shared/tweaks'
 import { WORLD_ID_PATTERN, parseWorldRef } from '@shared/worlds'
 import { SERVER_LIMITS, SERVER_REQUEST_ID_PATTERN, SERVER_SOCKET_ID_PATTERN } from '@shared/localServer'
 import {
+  PACK_AUTH_ACCOUNT_PATTERN,
   PACK_AUTH_ID_PATTERN,
   PACK_CONNECTOR_REF_PATTERN,
+  PACK_DRAFT_MAX,
   PACK_ENV_NAME_PATTERN,
   PACK_EVENT_NAME_PATTERN,
   PACK_IPC,
   PACK_ITEM_ID_PATTERN,
   PACK_LIMITS,
+  PACK_RENDER_LIMITS,
   PACK_SERVICE_METHOD_PATTERN,
   PACK_SERVICE_NAME_PATTERN,
   PACK_STATUS_TEXT_MAX,
@@ -49,6 +52,8 @@ export interface PackContext {
   /** 'test': a draft running in test_pack's throwaway sandbox. */
   mode: 'installed' | 'test'
   manifest: PackManifest
+  /** Websites the person allowed under optionalPermissions.anyHost: reached only through atelier.fetch and atelier.render. */
+  hosts?: readonly string[]
 }
 
 export interface BridgeDeps {
@@ -65,6 +70,12 @@ export interface BridgeDeps {
   copy(text: string): void
   open(url: string): void
   /**
+   * atelier.companion.draft: opens the person's companion beside the sender's
+   * tab with `text` in a new chat's composer, marked as the pack's. Never sends.
+   * Throws when the sender isn't the page in front of its window.
+   */
+  draft?(sender: WebContents, ctx: PackContext, text: string): void
+  /**
    * What the installed version of a pack may already use, for a test run of its
    * draft: a test never gets more network or model access than you granted.
    */
@@ -76,7 +87,7 @@ export interface BridgeDeps {
   /** Records a permission a pack just used (an organisation's audit log; a no-op without one). */
   audit?(ctx: PackContext, op: string, detail: string): void
   /** A request's headers with the pack's keys for its host, or null when nothing changes (atelier.fetch, hop by hop). */
-  requestHeaders?(ctx: PackContext, url: string, headers: Record<string, string>): Record<string, string> | null
+  requestHeaders?(ctx: PackContext, url: string, headers: Record<string, string>, account?: string): Record<string, string> | null
   /** The plugin model (docs/apps.md › Services, Events): checked against the manifests by the runtime. */
   plugin: {
     call(sender: WebContents, ctx: PackContext, service: string, method: string, input: unknown): Promise<unknown>
@@ -86,6 +97,12 @@ export interface BridgeDeps {
     status(sender: WebContents, ctx: PackContext, status: PackAppStatus | null): void
     /** atelier.permissions.request: asks the person for some of the pack's optionalPermissions. */
     request(sender: WebContents, ctx: PackContext, asked: PackOptionalPermissions): Promise<{ granted: boolean }>
+    /** atelier.permissions.has: whether all of that is allowed already, without asking. */
+    has?(ctx: PackContext, asked: PackOptionalPermissions): { granted: boolean }
+    /** atelier.render (permissions.render): a page it may reach, loaded in a hidden browser with no sign-ins. */
+    render?(ctx: PackContext, url: string, options: { timeout?: number; device?: 'desktop' | 'mobile' }): Promise<PackRenderResult>
+    /** atelier.jobs.run: runs one of the pack's background jobs soon (all of them without an id). */
+    runJob?(ctx: PackContext, id: string | null): { queued: boolean }
     /** atelier.secrets: whether each key has a value (never the value), and asking the person for one. */
     secrets?: {
       status(ctx: PackContext): Record<string, boolean>
@@ -102,7 +119,7 @@ export interface BridgeDeps {
     auth?: {
       status(ctx: PackContext): Promise<Record<string, PackAuthState>>
       signIn(sender: WebContents, ctx: PackContext, id: string): Promise<PackAuthState>
-      signOut(ctx: PackContext, id: string): PackAuthState
+      signOut(ctx: PackContext, id: string, account?: string): PackAuthState
     }
     /** atelier.ai (docs/apps.md › Atelier as the AI engine): the model on the person's engine, within the pack's budget. */
     ai: {
@@ -136,7 +153,18 @@ export interface BridgeDeps {
     assets(sender: WebContents, ctx: PackContext, slot: string): { pack: string; packName: string; set: string; setName: string } | null
   }
   fetch?: typeof fetch
+  /** Requests to websites granted under anyHost: public addresses only (siteFetch.ts). */
+  siteFetch?: (url: string, init: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<Response>
   now?: () => number
+}
+
+/** What atelier.render answers: where the page ended up, its status and title, and its HTML once scripts ran. */
+export interface PackRenderResult {
+  url: string
+  status: number
+  title: string
+  html: string
+  ms: number
 }
 
 export class BridgeRefusal extends Error {}
@@ -180,6 +208,17 @@ const socketId = z.string().regex(SERVER_SOCKET_ID_PATTERN)
 
 const key = z.string().min(1).max(200)
 const headerName = z.string().regex(/^[A-Za-z0-9-]{1,64}$/)
+/** What atelier.permissions.request and .has take: some of the manifest's optionalPermissions, or websites under anyHost (in network). */
+const permissionAsk = z
+  .object({
+    sites: z.array(z.string().max(260)).max(20).optional(),
+    network: z.array(z.string().max(260)).max(20).optional(),
+    notifications: z.boolean().optional(),
+    model: z.boolean().optional(),
+    clipboard: z.boolean().optional(),
+  })
+  .strict()
+
 const ARGS = {
   'storage.get': z.tuple([key]),
   'storage.set': z.tuple([key, z.unknown()]),
@@ -195,9 +234,15 @@ const ARGS = {
         method: z.enum(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']).optional(),
         headers: z.record(headerName, z.string().max(4096)).optional(),
         body: z.string().max(PACK_LIMITS.fetchBodyBytes).optional(),
+        timeout: z.number().int().min(1_000).max(PACK_LIMITS.fetchTimeoutMaxMs).optional(),
+        redirect: z.enum(['follow', 'manual']).optional(),
+        maxBytes: z.number().int().min(1).max(PACK_LIMITS.fetchBytesMax).optional(),
+        account: z.string().regex(PACK_AUTH_ACCOUNT_PATTERN).optional(),
       })
       .strict(),
   ]),
+  render: z.tuple([z.string().min(1).max(4096), z.object({ timeout: z.number().int().min(1_000).max(PACK_RENDER_LIMITS.maxTimeoutMs).optional(), device: z.enum(['desktop', 'mobile']).optional() }).strict()]),
+  'jobs.run': z.tuple([z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/).nullable()]),
   notify: z.tuple([z.object({ title: z.string().trim().min(1).max(120), body: z.string().max(500).optional() }).strict()]),
   'notify.schedule': z.tuple([z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), at: z.number().finite(), title: z.string().trim().min(1).max(120), body: z.string().max(500).optional() }).strict()]),
   'notify.cancel': z.tuple([z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)]),
@@ -205,6 +250,7 @@ const ARGS = {
   ask: z.tuple([z.string().trim().min(1).max(20_000), z.object({ system: z.string().max(4_000).optional() }).strict()]),
   'clipboard.write': z.tuple([z.string().max(100_000)]),
   open: z.tuple([z.string().min(1).max(4096)]),
+  'companion.draft': z.tuple([z.string().trim().min(1).max(PACK_DRAFT_MAX)]),
   log: z.tuple([z.string().max(10_000)]),
   'services.call': z.tuple([z.string().regex(PACK_SERVICE_NAME_PATTERN), z.string().regex(PACK_SERVICE_METHOD_PATTERN), z.unknown()]),
   'services.provide': z.tuple([z.array(z.string().regex(PACK_SERVICE_NAME_PATTERN)).max(10)]),
@@ -255,22 +301,13 @@ const ARGS = {
   'secrets.request': z.tuple([z.string().regex(PACK_ENV_NAME_PATTERN)]),
   'auth.status': z.tuple([]),
   'auth.signIn': z.tuple([z.string().regex(PACK_AUTH_ID_PATTERN)]),
-  'auth.signOut': z.tuple([z.string().regex(PACK_AUTH_ID_PATTERN)]),
+  'auth.signOut': z.tuple([z.string().regex(PACK_AUTH_ID_PATTERN), z.string().regex(PACK_AUTH_ACCOUNT_PATTERN).optional()]),
   'connectors.status': z.tuple([]),
   'connectors.tools': z.tuple([z.string().regex(PACK_CONNECTOR_REF_PATTERN)]),
   'connectors.call': z.tuple([z.string().regex(PACK_CONNECTOR_REF_PATTERN), z.string().min(1).max(128), z.unknown().optional()]),
   'connectors.connect': z.tuple([z.string().regex(PACK_CONNECTOR_REF_PATTERN)]),
-  'permissions.request': z.tuple([
-    z
-      .object({
-        sites: z.array(z.string().max(260)).max(20).optional(),
-        network: z.array(z.string().max(260)).max(20).optional(),
-        notifications: z.boolean().optional(),
-        model: z.boolean().optional(),
-        clipboard: z.boolean().optional(),
-      })
-      .strict(),
-  ]),
+  'permissions.request': z.tuple([permissionAsk]),
+  'permissions.has': z.tuple([permissionAsk]),
   'server.start': z.tuple([
     z
       .object({
@@ -313,7 +350,7 @@ const ARGS = {
 export type BridgeOp = keyof typeof ARGS
 
 /** Ops that use a permission or reach outside the pack: what an audit log records. */
-const AUDITED = new Set<string>(['fetch', 'open', 'ask', 'ai.ask', 'ai.json', 'ai.decide', 'ai.stream', 'ai.turn', 'cast.speak', 'worlds.speak', 'notify', 'notify.schedule', 'clipboard.write', 'page.info', 'page.text', 'page.query', 'files.open', 'files.save', 'files.folder', 'files.read', 'files.write', 'files.own', 'services.call', 'secrets.request', 'auth.signIn', 'auth.signOut', 'connectors.call', 'permissions.request', 'worlds.share', 'server.start'])
+const AUDITED = new Set<string>(['fetch', 'open', 'companion.draft', 'ask', 'ai.ask', 'ai.json', 'ai.decide', 'ai.stream', 'ai.turn', 'cast.speak', 'worlds.speak', 'notify', 'notify.schedule', 'clipboard.write', 'page.info', 'page.text', 'page.query', 'files.open', 'files.save', 'files.folder', 'files.read', 'files.write', 'files.own', 'services.call', 'secrets.request', 'auth.signIn', 'auth.signOut', 'connectors.call', 'permissions.request', 'worlds.share', 'server.start', 'render', 'jobs.run'])
 const hostOf = (url: unknown): string => {
   try {
     return new URL(String(url)).host
@@ -450,10 +487,25 @@ export function createBridge(deps: BridgeDeps): Bridge {
         return Array.isArray(result) ? result.filter((r) => typeof r === 'string') : []
       }
       case 'fetch': {
-        const [url, init] = args as [string, { method?: string; headers?: Record<string, string>; body?: string }]
+        const [url, init] = args as [string, PackFetchInit]
         const network = networkFor(ctx)
-        if (network.length === 0) return refuse(ctx, op, ctx.mode === 'test' ? 'In test_pack, atelier.fetch reaches only this computer and hosts an installed version of this pack may already use.' : 'This pack has no network permission.')
-        return packFetch({ url, init, network, doFetch, refuse: (why) => refuse(ctx, op, why), headersFor: deps.requestHeaders ? (at, h) => deps.requestHeaders?.(ctx, at, h) ?? null : undefined })
+        const sites = ctx.mode === 'installed' ? (ctx.hosts ?? []) : []
+        if (network.length === 0 && sites.length === 0) return refuse(ctx, op, ctx.mode === 'test' ? 'In test_pack, atelier.fetch reaches only this computer and hosts an installed version of this pack may already use.' : 'This pack has no network permission.')
+        return packFetch({ url, init, network, sites, siteFetch: deps.siteFetch, doFetch, refuse: (why) => refuse(ctx, op, why), headersFor: deps.requestHeaders ? (at, h) => deps.requestHeaders?.(ctx, at, h, init.account) ?? null : undefined, now })
+      }
+      case 'render': {
+        if (!p.render || !deps.plugin.render) return refuse(ctx, op, 'This pack has no render permission.')
+        if (ctx.mode === 'test') return refuse(ctx, op, 'atelier.render doesn’t run in test_pack.')
+        const [url, options] = args as [string, { timeout?: number; device?: 'desktop' | 'mobile' }]
+        // Only pages it may already reach: a host from its list, or a website the person allowed.
+        if (!packFetchAllowed(networkFor(ctx), url) && !siteAllowed(ctx.hosts ?? [], url)) return refuse(ctx, op, `${hostOf(url) || 'That address'} is not a host this pack may reach.`)
+        return deps.plugin.render(ctx, url, options)
+      }
+      case 'jobs.run': {
+        if (!deps.plugin.runJob || (ctx.manifest.contributes.jobs?.length ?? 0) === 0) return refuse(ctx, op, 'This pack has no background jobs.')
+        const [id] = args as [string | null]
+        if (id !== null && !ctx.manifest.contributes.jobs?.some((j) => j.id === id)) return refuse(ctx, op, `There is no job "${id}" in contributes.jobs.`)
+        return deps.plugin.runJob(ctx, id)
       }
       case 'notify': {
         if (!p.notifications) return refuse(ctx, op, 'This pack has no notifications permission.')
@@ -530,6 +582,20 @@ export function createBridge(deps: BridgeDeps): Bridge {
         deps.open(url)
         return null
       }
+      case 'companion.draft': {
+        // The text only waits in a new chat's composer: the person reads it and sends it, and the pack hears nothing back.
+        if (!p.companion) return refuse(ctx, op, 'This pack has no companion permission.')
+        if (deps.isToolHost(sender)) return refuse(ctx, op, 'Only an app’s or panel’s page can hand your companion a question.')
+        if (ctx.mode === 'test') return null
+        if (!deps.draft) return refuse(ctx, op, 'Your companion can’t take a question from here.')
+        if (!rate(opens, `${ctx.packId}:draft`, PACK_LIMITS.opensPerMinute, 60_000)) return refuse(ctx, op, `A pack can hand your companion ${PACK_LIMITS.opensPerMinute} questions a minute.`)
+        try {
+          deps.draft(sender, ctx, args[0] as string)
+        } catch (err) {
+          return refuse(ctx, op, err instanceof Error ? err.message : String(err))
+        }
+        return null
+      }
       case 'log':
         deps.log(ctx, { level: 'info', source: deps.isToolHost(sender) ? 'tool' : 'panel', message: args[0] as string })
         return null
@@ -580,6 +646,8 @@ export function createBridge(deps: BridgeDeps): Bridge {
         return deps.plugin.assets(sender, ctx, args[0] as string)
       case 'permissions.request':
         return deps.plugin.request(sender, ctx, args[0] as PackOptionalPermissions)
+      case 'permissions.has':
+        return deps.plugin.has?.(ctx, args[0] as PackOptionalPermissions) ?? { granted: false }
       case 'world.context':
         if (ctx.mode === 'test' || !deps.plugin.worlds) return null
         return deps.plugin.worlds(sender, ctx, 'world.context', args)
@@ -627,7 +695,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
         if (ctx.mode === 'test') return refuse(ctx, op, 'In test_pack, nobody signs in: atelier.auth.status() says signed out.')
         const id = args[0] as string
         if (!(ctx.manifest.auth ?? []).some((a) => a.id === id)) return refuse(ctx, op, `${id} is not in this pack’s auth.`)
-        return op === 'auth.signIn' ? deps.plugin.auth.signIn(sender, ctx, id) : deps.plugin.auth.signOut(ctx, id)
+        return op === 'auth.signIn' ? deps.plugin.auth.signIn(sender, ctx, id) : deps.plugin.auth.signOut(ctx, id, args[1] as string | undefined)
       }
       case 'server.start':
       case 'server.stop':
@@ -693,23 +761,62 @@ export function checkSender(event: { sender: WebContents; senderFrame: unknown }
   return ctx
 }
 
+/** What atelier.fetch takes besides the address. */
+export interface PackFetchInit {
+  method?: string
+  headers?: Record<string, string>
+  body?: string
+  /** Milliseconds for the whole request, redirects included (PACK_LIMITS.fetchTimeoutMs when left out). */
+  timeout?: number
+  /** 'manual': a redirect comes back as it is, with its location header, instead of being followed. */
+  redirect?: 'follow' | 'manual'
+  /** The most of the answer to read (PACK_LIMITS.fetchBytes when left out, PACK_LIMITS.fetchBytesMax at most). */
+  maxBytes?: number
+  /** Which account of a sign-in with accounts "many" the token is for (an id from atelier.auth.status); the first when left out. */
+  account?: string
+}
+
+/** Whether an address is on a website the person allowed under anyHost: that exact host, http or https, its usual port, no credentials. */
+export function siteAllowed(sites: readonly string[], url: string): boolean {
+  if (sites.length === 0) return false
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return false
+  }
+  if (parsed.username || parsed.password || parsed.port) return false
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
+  return sites.includes(parsed.hostname.toLowerCase())
+}
+
 /** atelier.fetch: allowlisted hosts only, redirects re-checked hop by hop (keys too), no cookies, capped size and time. */
 export async function packFetch(input: {
   url: string
-  init: { method?: string; headers?: Record<string, string>; body?: string }
+  init: PackFetchInit
   network: readonly string[]
+  /** Websites the person allowed (anyHost), reached through `siteFetch` only: public addresses, never with keys. */
+  sites?: readonly string[]
+  siteFetch?: (url: string, init: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<Response>
   doFetch: typeof fetch
   refuse(why: string): never
   /** The headers to send to one address: the pack's keys added for their hosts (docs/apps.md › Keys); null when unchanged. */
   headersFor?(url: string, headers: Record<string, string>): Record<string, string> | null
-}): Promise<{ status: number; statusText: string; headers: Record<string, string>; body: string; url: string }> {
+  now?: () => number
+}): Promise<{ status: number; statusText: string; headers: Record<string, string>; body: string; url: string; ms: number }> {
+  const now = input.now ?? Date.now
+  const started = now()
   let url = input.url
   let method = input.init.method ?? 'GET'
   let body = input.init.body
   const headers: Record<string, string> = {}
   for (const [name, value] of Object.entries(input.init.headers ?? {})) if (!FORBIDDEN_HEADERS.test(name)) headers[name] = value
+  // One deadline for every hop, so redirects can't stretch a request past what was asked.
+  const signal = AbortSignal.timeout(input.init.timeout ?? PACK_LIMITS.fetchTimeoutMs)
   for (let hop = 0; hop < 5; hop++) {
-    if (!packFetchAllowed(input.network, url)) {
+    const listed = packFetchAllowed(input.network, url)
+    const site = !listed && input.siteFetch !== undefined && siteAllowed(input.sites ?? [], url)
+    if (!listed && !site) {
       let host = url
       try {
         host = new URL(url).host
@@ -718,16 +825,19 @@ export async function packFetch(input: {
       }
       return input.refuse(`${host} is not in this pack’s network permission (https only, or http on localhost).`)
     }
-    const res = await input.doFetch(url, {
-      method,
-      headers: input.headersFor?.(url, headers) ?? headers,
-      ...(body !== undefined && method !== 'GET' && method !== 'HEAD' ? { body } : {}),
-      redirect: 'manual',
-      credentials: 'omit',
-      signal: AbortSignal.timeout(PACK_LIMITS.fetchTimeoutMs),
-    })
+    const send = body !== undefined && method !== 'GET' && method !== 'HEAD' ? body : undefined
+    const res = site
+      ? await (input.siteFetch as NonNullable<typeof input.siteFetch>)(url, { method, headers, body: send, signal })
+      : await input.doFetch(url, {
+          method,
+          headers: input.headersFor?.(url, headers) ?? headers,
+          ...(send !== undefined ? { body: send } : {}),
+          redirect: 'manual',
+          credentials: 'omit',
+          signal,
+        })
     const location = res.headers.get('location')
-    if (res.status >= 300 && res.status < 400 && location) {
+    if (res.status >= 300 && res.status < 400 && location && input.init.redirect !== 'manual') {
       url = new URL(location, url).href
       if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
         method = 'GET'
@@ -735,12 +845,12 @@ export async function packFetch(input: {
       }
       continue
     }
-    const text = await readCapped(res, PACK_LIMITS.fetchBytes, input.refuse)
+    const text = await readCapped(res, Math.min(input.init.maxBytes ?? PACK_LIMITS.fetchBytes, PACK_LIMITS.fetchBytesMax), input.refuse)
     const out: Record<string, string> = {}
     res.headers.forEach((value, name) => {
       if (!/^set-cookie/i.test(name)) out[name] = value
     })
-    return { status: res.status, statusText: res.statusText, headers: out, body: text, url }
+    return { status: res.status, statusText: res.statusText, headers: out, body: text, url, ms: now() - started }
   }
   return input.refuse('Too many redirects.')
 }
@@ -756,7 +866,7 @@ async function readCapped(res: Response, max: number, refuse: (why: string) => n
     size += value.byteLength
     if (size > max) {
       await reader.cancel().catch(() => undefined)
-      return refuse(`The response is larger than ${max / 1024 / 1024} MB.`)
+      return refuse(`The response is larger than ${Math.round((max / 1024 / 1024) * 10) / 10} MB.`)
     }
     chunks.push(value)
   }

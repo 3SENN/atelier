@@ -61,7 +61,7 @@ function setup(now = () => Date.UTC(2026, 10, 4, 12, 0, 0)) {
     providerOf: () => null,
     usersOf: () => [],
     assetOptions: () => [],
-    secretState: () => 'none', signInSummary: () => [], connectorSummary: () => [],
+    secretState: () => 'none', signInSummary: () => [], jobStates: () => [], connectorSummary: () => [],
     allowAskingAgain: vi.fn(),
     ownWorlds,
     tools: { reset: vi.fn() },

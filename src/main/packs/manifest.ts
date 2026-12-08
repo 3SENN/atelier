@@ -34,6 +34,7 @@ import {
   PACK_SECRET_HEADER_FORBIDDEN,
   PACK_SECRET_LIMITS,
   PACK_SERVICE_LIMITS,
+  PACK_JOB_LIMITS,
   PACK_SERVICE_METHOD_PATTERN,
   PACK_SERVICE_NAME_PATTERN,
   PACK_AUTH_ID_PATTERN,
@@ -163,6 +164,9 @@ const schema = z
             })
             .strict(),
         ),
+        jobs: z
+          .array(z.object({ id: itemId, name: text(80), module: path, every: z.number().int().min(PACK_JOB_LIMITS.minEvery).max(PACK_JOB_LIMITS.maxEvery) }).strict())
+          .max(PACK_JOB_LIMITS.jobs),
         tools: listOf(
           z
             .object({
@@ -178,7 +182,7 @@ const schema = z
       .strict()
       .default({}),
     optionalPermissions: z
-      .object({ sites: z.array(hostEntry).max(100), network: z.array(hostEntry).max(50), notifications: z.boolean(), model: z.boolean(), clipboard: z.boolean() })
+      .object({ sites: z.array(hostEntry).max(100), network: z.array(hostEntry).max(50), notifications: z.boolean(), model: z.boolean(), clipboard: z.boolean(), anyHost: z.boolean() })
       .partial()
       .strict()
       .optional(),
@@ -190,7 +194,7 @@ const schema = z
             description: text(500),
             methods: z.record(
               z.string().regex(PACK_SERVICE_METHOD_PATTERN, { error: 'method names start with a letter: letters, digits and underscores, up to 32' }),
-              z.object({ description: text(500).optional(), input: z.record(z.string(), z.unknown()) }).strict(),
+              z.object({ description: text(500).optional(), input: z.record(z.string(), z.unknown()), timeout: z.number().int().min(1).max(PACK_SERVICE_LIMITS.maxTimeoutSeconds).optional() }).strict(),
             ),
             module: path.optional(),
             agent: z.boolean().optional(),
@@ -230,9 +234,12 @@ const schema = z
             id: z.string().regex(PACK_AUTH_ID_PATTERN, { error: 'use lowercase letters, digits and dashes, starting with a letter, such as corp' }),
             name: text(60),
             issuer: z.string().max(2048),
-            clientId: z.string().min(1).max(PACK_AUTH_LIMITS.clientIdChars),
+            clientId: z.string().min(1).max(PACK_AUTH_LIMITS.clientIdChars).optional(),
+            client: z.literal('person').optional(),
+            params: z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]{0,39}$/, { error: 'is not a parameter name' }), z.string().max(200)).optional(),
             scopes: z.array(z.string().regex(/^[\x21\x23-\x5b\x5d-\x7e]{1,200}$/, { error: 'is not a scope (no spaces or quotes)' })).max(PACK_AUTH_LIMITS.scopes).optional(),
             hosts: z.array(hostEntry).min(1).max(10),
+            accounts: z.enum(['one', 'many'], { error: 'is "one" or "many"' }).optional(),
           })
           .strict(),
       )
@@ -255,6 +262,8 @@ const schema = z
         worlds: z.boolean(),
         connectors: z.array(z.string().regex(PACK_CONNECTOR_REF_PATTERN, { error: 'use a connector’s directory id or server name, such as atlassian' })).max(PACK_CONNECTOR_LIMITS.connectors),
         server: z.object({ lan: z.boolean().optional() }).strict(),
+        render: z.boolean(),
+        companion: z.boolean(),
       })
       .partial()
       .strict()
@@ -475,10 +484,41 @@ function renamedContributions(raw: unknown, problems: string[]): unknown {
   return out ? { ...(raw as Record<string, unknown>), contributes: out } : raw
 }
 
+/**
+ * A service's methods may live in a JSON file of their own ("methods":
+ * "svc/x.methods.json"), so a pack with many methods keeps its manifest
+ * readable and under its size limit; they are read into the manifest here and
+ * checked like methods written in it.
+ */
+function inlineMethodFiles(raw: unknown, files: PackFiles, problems: string[]): unknown {
+  const provides = (raw as { provides?: unknown } | null)?.provides
+  if (!Array.isArray(provides) || !provides.some((p) => typeof (p as { methods?: unknown } | null)?.methods === 'string')) return raw
+  const out = provides.map((svc: unknown, i: number) => {
+    const at = (svc as { methods?: unknown } | null)?.methods
+    if (typeof at !== 'string') return svc
+    const data = /\.json$/i.test(at) ? files.get(at) : undefined
+    if (!data) {
+      problems.push(`provides.${i}.methods: ${at} is not a .json file in the pack.`)
+      return { ...(svc as object), methods: {} }
+    }
+    if (data.byteLength > 256 * 1024) problems.push(`provides.${i}.methods: ${at} is larger than 256 KB.`)
+    try {
+      return { ...(svc as object), methods: JSON.parse(data.toString('utf8')) as unknown }
+    } catch (err) {
+      problems.push(`provides.${i}.methods: ${at} isn't valid JSON: ${err instanceof Error ? err.message : String(err)}`)
+      return { ...(svc as object), methods: {} }
+    }
+  })
+  return { ...(raw as object), provides: out }
+}
+
+/** Authorization parameters the sign-in sets itself, which a manifest's `params` can't change. */
+const RESERVED_AUTH_PARAMS = new Set(['client_id', 'client_secret', 'redirect_uri', 'response_type', 'response_mode', 'state', 'scope', 'code_challenge', 'code_challenge_method', 'nonce', 'request', 'request_uri', 'resource'])
+
 /** Checks a pack's files and manifest; see docs/packs.md for every rule. */
 export function validatePack(files: PackFiles): PackCheck {
   const { raw: read, problems: readProblems } = readManifest(files)
-  const raw = renamedContributions(read, readProblems)
+  const raw = inlineMethodFiles(renamedContributions(read, readProblems), files, readProblems)
   // The manifest picks the limits, the app folders and which files are a build's
   // output; if it doesn't pass the schema below, the pack is refused anyway.
   const builtRoots = manifestAppRoots(raw, 'bundled')
@@ -708,6 +748,21 @@ export function validatePack(files: PackFiles): PackCheck {
   if (permissions.speak && !(c.apps ?? []).some((a) => a.cast)) problems.push('permissions.speak: only an app with a cast has companions to speak.')
   // atelier.server (docs/packs.md › A web server of its own): only an app's own pages start one.
   if (permissions.server && (c.apps?.length ?? 0) === 0) problems.push('permissions.server: only an app’s pages can run a web server. Add an app, or leave it out.')
+  if (permissions.render && !code) problems.push('permissions.render: only panels, apps, tools and cards can render pages. Leave it off.')
+  // atelier.companion.draft: only a page the person looks at and clicks in hands their companion a question.
+  if (permissions.companion && (c.apps?.length ?? 0) + (c.panels?.length ?? 0) === 0) problems.push('permissions.companion: only an app’s or panel’s pages can hand your companion a question. Add one, or leave it off.')
+
+  // Background jobs (docs/packs.md › Background jobs): a module of its own each, run in the tool host.
+  if ((c.jobs?.length ?? 0) > 0) {
+    if (m.manifestVersion < 2) problems.push('contributes.jobs: jobs need "manifestVersion": 2.')
+    unique(c.jobs ?? [], 'id', 'contributes.jobs')
+    for (const [i, job] of (c.jobs ?? []).entries()) {
+      if (!files.has(job.module)) problems.push(`contributes.jobs.${i}.module: ${job.module} is not in the pack.`)
+      if (!isCode(job.module)) problems.push(`contributes.jobs.${i}.module: must be a .js or .mjs file.`)
+      const app = packAppAt(c.apps, job.module)
+      if (app) problems.push(`contributes.jobs.${i}.module: ${job.module} is inside the app ${app.id}'s folder (${app.root}/). Keep job modules outside it.`)
+    }
+  }
 
   if (!code && !(m.provides ?? []).some((s) => s.module)) {
     if ((m.uses?.length ?? 0) > 0 || (m.events?.emits?.length ?? 0) > 0 || (m.events?.on?.length ?? 0) > 0) problems.push('uses and events: only panels, apps, tools, cards and service modules can use services or events. Add one, or leave them out.')
@@ -721,6 +776,8 @@ export function validatePack(files: PackFiles): PackCheck {
     const optSites = hosts(o.sites ?? [], 'optionalPermissions.sites', problems).filter((h) => !sites.includes(h))
     const optNetwork = hosts(o.network ?? [], 'optionalPermissions.network', problems).filter((h) => !network.includes(h))
     if (optNetwork.includes(ALL_SITES)) problems.push('optionalPermissions.network: "*" is not allowed. List the hosts the pack may ask to talk to.')
+    // A pack that reads the pages you browse never gets to name its own destinations: what it read could leave with it.
+    if (o.anyHost && (sites.length > 0 || optSites.length > 0 || permissions.pageScripts)) problems.push('optionalPermissions.anyHost: a pack that reads or changes pages can’t also ask for any host. Name the hosts in optionalPermissions.network instead.')
     if (!code) problems.push('optionalPermissions: only panels, apps, tools and cards can ask for more. Leave it out.')
     optionalPermissions = {
       ...(optSites.length ? { sites: optSites } : {}),
@@ -728,6 +785,7 @@ export function validatePack(files: PackFiles): PackCheck {
       ...(o.notifications && !permissions.notifications ? { notifications: true } : {}),
       ...(o.model && !permissions.model ? { model: true } : {}),
       ...(o.clipboard && !permissions.clipboard ? { clipboard: true } : {}),
+      ...(o.anyHost ? { anyHost: true } : {}),
     }
   }
 
@@ -767,7 +825,16 @@ export function validatePack(files: PackFiles): PackCheck {
       if (seen.has(a.id)) problems.push(`auth.${i}.id: ${a.id} is used twice.`)
       seen.add(a.id)
       if (!issuerAllowed(a.issuer)) problems.push(`auth.${i}.issuer: use the identity provider's https address (http only on localhost while you develop), without a query or #.`)
-      if (/[\u0000-\u001f\u007f]/.test(a.clientId)) problems.push(`auth.${i}.clientId: has a control character.`)
+      // The app's own public client, or one the person makes at the provider and enters on the pack's page.
+      if ((a.clientId === undefined) === (a.client === undefined)) problems.push(`auth.${i}: give clientId (the app's own public client) or "client": "person" (one the person enters), not both or neither.`)
+      if (a.clientId !== undefined && /[\u0000-\u001f\u007f]/.test(a.clientId)) problems.push(`auth.${i}.clientId: has a control character.`)
+      for (const [name, value] of Object.entries(a.params ?? {})) {
+        if (RESERVED_AUTH_PARAMS.has(name.toLowerCase())) problems.push(`auth.${i}.params.${name}: ${BRAND_NAME} sets this one itself.`)
+        if (/[\u0000-\u001f\u007f]/.test(value)) problems.push(`auth.${i}.params.${name}: has a control character.`)
+      }
+      if (Object.keys(a.params ?? {}).length > 10) problems.push(`auth.${i}.params: at most 10.`)
+      // Accounts are told apart by the ID token's subject, so a sign-in with several asks for one.
+      if (a.accounts === 'many' && !(a.scopes ?? []).includes('openid')) problems.push(`auth.${i}.accounts: "many" needs the "openid" scope, so ${BRAND_NAME} can tell the accounts apart.`)
       const at = hosts(a.hosts, `auth.${i}.hosts`, problems)
       for (const h of at) {
         if (h === ALL_SITES) problems.push(`auth.${i}.hosts: "*" is not allowed. Name the hosts the sign-in is for.`)

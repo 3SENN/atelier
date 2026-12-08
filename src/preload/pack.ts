@@ -284,12 +284,12 @@ if (info) {
      * never sees a token; status says who is signed in.
      */
     auth: {
-      /** { id: { signedIn, user } } for each of the manifest's auth entries; refreshes a token that is due first. */
+      /** { id: { signedIn, user } } for each of the manifest's auth entries (accounts "many" adds accounts: [{ id, user, signedIn }]); refreshes a token that is due first. */
       status: () => call('auth.status'),
-      /** Opens the identity provider in a tab; resolves { signedIn, user } once the person is signed in (rejects when they cancel). */
+      /** Opens the identity provider in a tab; resolves { signedIn, user } once the person is signed in (rejects when they cancel). Accounts "many": adds an account, and says which (account). */
       signIn: (id: string) => call('auth.signIn', id),
-      /** Forgets the sign-in on this computer: requests go without a token from then on. */
-      signOut: (id: string) => call('auth.signOut', id),
+      /** Forgets the sign-in on this computer (with an account, only that account): requests go without its token from then on. */
+      signOut: (id: string, account?: string) => (account === undefined ? call('auth.signOut', id) : call('auth.signOut', id, account)),
     },
     storage: {
       get: (key: string) => call('storage.get', key),
@@ -302,8 +302,16 @@ if (info) {
       text: () => call('page.text'),
       query: (selector: string) => call('page.query', selector),
     },
-    fetch: async (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => {
-      const res = (await call('fetch', url, init ?? {})) as { status: number; statusText: string; headers: Record<string, string>; body: string; url: string }
+    /**
+     * A request through Atelier to a host the pack may reach. `timeout` (ms, up
+     * to two minutes) bounds the whole request; `redirect: 'manual'` hands a
+     * redirect back with its location header instead of following it;
+     * `maxBytes` (up to 16 MB) reads a bigger answer than the usual 5 MB;
+     * `account` (an id from atelier.auth.status) picks whose token a sign-in
+     * with accounts "many" sends. The answer says how long it took (`ms`).
+     */
+    fetch: async (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; timeout?: number; redirect?: 'follow' | 'manual'; maxBytes?: number; account?: string }) => {
+      const res = (await call('fetch', url, init ?? {})) as { status: number; statusText: string; headers: Record<string, string>; body: string; url: string; ms: number }
       return {
         ...res,
         ok: res.status >= 200 && res.status < 300,
@@ -321,6 +329,17 @@ if (info) {
     ask: (prompt: string, options?: { system?: string }) => call('ask', prompt, options ?? {}),
     clipboard: { write: (value: string) => call('clipboard.write', value) },
     open: (url: string) => call('open', url),
+    companion: {
+      /**
+       * Opens the person's companion beside this page with `text` typed into a new
+       * chat, marked as this pack's (permissions.companion). It never sends: they
+       * read it and send it. Only right after a click or key press in the page.
+       */
+      draft: (value: string) =>
+        (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation?.isActive === false
+          ? Promise.reject(new Error('atelier.companion.draft works only right after a click or key press in the page.'))
+          : call('companion.draft', value),
+    },
     log: (...values: unknown[]) => call('log', values.map(text).join(' ')),
     services: {
       call: (service: string, method: string, input?: unknown) => call('services.call', service, method, input ?? {}),
@@ -481,6 +500,18 @@ if (info) {
     permissions: {
       /** Asks for some of the manifest's optionalPermissions; resolves to { granted }. */
       request: (asked: { sites?: string[]; network?: string[]; notifications?: boolean; model?: boolean; clipboard?: boolean }) => call('permissions.request', asked ?? {}),
+      /** Whether all of that is allowed already, without asking: { granted }. */
+      has: (asked: { sites?: string[]; network?: string[]; notifications?: boolean; model?: boolean; clipboard?: boolean }) => call('permissions.has', asked ?? {}),
+    },
+    /**
+     * A page the pack may reach, loaded in a hidden browser with no sign-ins,
+     * cookies or storage of yours (permissions.render): { url, status, title,
+     * html, ms }, the HTML as it stands once the page's scripts ran.
+     */
+    render: (url: string, options?: { timeout?: number; device?: 'desktop' | 'mobile' }) => call('render', url, options ?? {}),
+    jobs: {
+      /** Runs the pack's background job soon (contributes.jobs), or all of them without an id. */
+      run: (id?: string) => call('jobs.run', id ?? null),
     },
     /**
      * A small web server of the app's own, run by Atelier (permissions.server):

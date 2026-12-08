@@ -1,0 +1,158 @@
+/* Copyright (c) 2026 The Atelier Authors. All rights reserved.
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
+ * You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* Site audit: the new-audit form, the running view, issue groups and Lighthouse scores. Theme variables only, so dark mode follows. */
+
+.seo-audit-form {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 640px;
+}
+.seo-audit-form textarea {
+  font-family: var(--font-mono);
+  min-height: 4.5em;
+}
+
+.seo-audit-running {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--hairline) solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+.seo-audit-recent {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.9em;
+  color: var(--text-secondary);
+}
+.seo-audit-recent li {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.seo-audit-recent .ax-num {
+  display: inline-block;
+  min-width: 3ch;
+  color: var(--text-tertiary);
+}
+
+.seo-audit-issue {
+  border-bottom: var(--hairline) solid var(--border-subtle);
+}
+.seo-audit-issue > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  cursor: pointer;
+}
+.seo-audit-issue__title {
+  flex: 1;
+  color: var(--text-primary);
+}
+.seo-audit-issue__body {
+  display: grid;
+  gap: var(--space-2);
+  padding: 0 0 var(--space-3);
+  color: var(--text-secondary);
+}
+
+.seo-audit-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.seo-audit-list .ax-hint {
+  margin: var(--space-1) 0 0;
+}
+
+/* How to fix, with its addresses as links in the text. */
+.seo-audit-fix .seo-ext {
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+}
+.seo-audit-list .seo-audit-fix {
+  margin-top: var(--space-1);
+  color: var(--text-secondary);
+}
+
+/* The overview: issues by severity in one bar, a legend naming all three, and the crawl's settings. */
+.seo-audit-mix {
+  display: grid;
+  gap: var(--space-2);
+}
+.seo-audit-mix .is-critical {
+  --seo-sev: var(--status-error);
+}
+.seo-audit-mix .is-warning {
+  --seo-sev: var(--status-needs-input);
+}
+.seo-audit-mix .is-info {
+  --seo-sev: var(--accent);
+}
+.seo-audit-mix__bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--bg-muted);
+}
+.seo-audit-mix__bar i {
+  min-width: 4px;
+  background: var(--seo-sev);
+}
+.seo-audit-mix__legend,
+.seo-audit-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.9em;
+  color: var(--text-secondary);
+}
+.seo-audit-mix__legend li::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: var(--space-1);
+  border-radius: 50%;
+  background: var(--seo-sev);
+}
+.seo-audit-mix__legend b {
+  color: var(--text-primary);
+}
+.seo-audit-facts {
+  gap: var(--space-1) var(--space-2);
+  overflow-wrap: anywhere;
+}
+.seo-audit-facts span + span::before {
+  content: '·';
+  margin-right: var(--space-2);
+}
+
+.seo-audit-score {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.seo-audit-score.is-good {
+  color: var(--status-success);
+}
+.seo-audit-score.is-fair {
+  color: var(--status-needs-input);
+}
+.seo-audit-score.is-poor {
+  color: var(--status-error);
+}

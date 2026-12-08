@@ -32,6 +32,7 @@ import { open, readFile, stat } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { session as electronSession, type Session, type WebContents, type WebPreferences } from 'electron'
 import { PACK_KIT_DIR, PACK_OPENED_DIR, PACK_OWN_DIR, PACK_PARTITION_PREFIX, PACK_SCHEME, PACK_TOOL_HOST_PATH, PACK_TOOL_HOST_SCRIPT, isLocalHost, packDirectAllowed, parseAssetPath, parsePackUrl, packUrl, type PackApp } from '@shared/packs'
+import { SOURCE_URL } from '@shared/release'
 import { log } from '../log'
 import { permissionPolicy } from '../permissionPolicy'
 import type { SessionInfo } from '../features/types'
@@ -462,6 +463,22 @@ export function packRequestAllowed(packId: string, url: string): boolean {
   return parsePackUrl(url)?.packId === packId || url.startsWith('data:') || url.startsWith('blob:')
 }
 
+/** The project's address, which a fork points at its own (src/shared/release.ts SOURCE_URL). */
+const PACK_REFERER = `${SOURCE_URL}/`
+
+/**
+ * The Referer a pack page's request to one of its hosts carries. Chromium sends a referrer only from http(s)
+ * pages, so a pack page's requests go out with none, and some public services refuse those: OpenStreetMap's
+ * tile servers answer with an "Access blocked" picture, as their policy asks apps to say who they are. Such a
+ * request names the browser's project instead, never the pack or the page, so nothing about the person or
+ * what they do goes with it. A Referer that is already there is kept. Null when nothing changes.
+ */
+export function withPackReferer(url: string, headers: Record<string, string>): Record<string, string> | null {
+  if (!/^https?:\/\//i.test(url) || Object.keys(headers).some((k) => k.toLowerCase() === 'referer')) return null
+  return { ...headers, Referer: PACK_REFERER }
+}
+
+
 export interface PackSandbox {
   session(packId: string, mode?: PackMode): Session
   /** The app an address is a page of (in its folder), or null. */
@@ -547,9 +564,11 @@ export function createPackSandbox(deps: {
       deps.source.connected?.(packId, mode, d.url)
       return true
     }, {
-      // The pack's keys go on requests to their hosts, and nowhere else (docs/apps.md › Keys).
+      // The pack's keys go on requests to their hosts, and nowhere else (docs/apps.md › Keys); a request
+      // leaving a pack page names the browser as its referrer (withPackReferer).
       onBeforeSendHeaders: (d) => {
-        const headers = deps.source.requestHeaders?.(packId, mode, d.url, d.requestHeaders) ?? null
+        const named = withPackReferer(d.url, d.requestHeaders)
+        const headers = deps.source.requestHeaders?.(packId, mode, d.url, named ?? d.requestHeaders) ?? named
         return headers ? { requestHeaders: headers } : null
       },
     })

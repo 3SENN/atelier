@@ -10,10 +10,10 @@
 // its files are (Open with).
 import { useEffect, useState, type ReactElement } from 'react'
 import { Check, Plus } from 'lucide-react'
-import type { FeaturedPackView, PacksState } from '@shared/packs'
+import { featuredNeedsReview, type FeaturedPackView, type PacksState } from '@shared/packs'
 import { call, errorText } from '../api'
 import { t } from '../i18n/useT'
-import { Button, useToast } from '../ui'
+import { Button, confirm, useToast } from '../ui'
 
 export function FeaturedPacks({ state, search }: { state: PacksState; search: string }): ReactElement | null {
   const toast = useToast()
@@ -46,6 +46,12 @@ export function FeaturedPacks({ state, search }: { state: PacksState; search: st
   }
 
   const add = async (f: FeaturedPackView): Promise<void> => {
+    // One that reaches beyond this computer says what it may do before it is added, as any pack's review does.
+    if (!f.added && featuredNeedsReview(f.permissions)) {
+      const lines = f.permissions.map((l) => `• ${t(l.key, l.vars)}`).join('\n')
+      const yes = await confirm({ title: t('packs.featured.reviewTitle', { name: f.name }), message: `${t('packs.featured.reviewBody')}\n\n${lines}`, confirmLabel: t('packs.featured.add') })
+      if (!yes) return
+    }
     setBusy(f.id)
     try {
       await call('packs', 'addFeatured', f.id)

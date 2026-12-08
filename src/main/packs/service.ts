@@ -77,6 +77,7 @@ const FEATURED_TEXT: Record<string, { name: MessageKey; description: MessageKey 
   'image-tools': { name: 'packs.featured.imageTools.name', description: 'packs.featured.imageTools.description' },
   'data-tools': { name: 'packs.featured.dataTools.name', description: 'packs.featured.dataTools.description' },
   'pdf-tools': { name: 'packs.featured.pdfTools.name', description: 'packs.featured.pdfTools.description' },
+  seo: { name: 'packs.featured.seo.name', description: 'packs.featured.seo.description' },
 }
 import { SecretsUnavailable } from './secrets'
 import { INDEX_SIGNINS, indexAuth, type EffectiveAuth } from './signIns'
@@ -259,6 +260,8 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
       waitingFor: runtime.waitingPacks(m.id),
       secrets: (m.secrets ?? []).map((k) => ({ id: k.id, name: k.name, description: k.description ?? null, hosts: k.hosts, state: runtime.secretState(m.id, k.id) })),
       signIns: runtime.signInSummary(m.id),
+      jobs: runtime.jobStates(m.id),
+      grantedHosts: pack.entry.granted?.hosts ?? [],
       connectorsUsed: runtime.connectorSummary(m.id),
       worlds: (c.worlds ?? []).map((path) => {
         const data = pack.files.get(path)
@@ -892,10 +895,10 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
       }
       return summary(store.require(id))
     },
-    signOut(id, authId) {
+    signOut(id, authId, account) {
       const pack = store.require(id)
       need(pack.manifest.auth?.find((a) => a.id === authId), mainT('packs.error.missingItem'))
-      runtime.signOut(id, authId)
+      runtime.signOut(id, authId, account)
       return summary(store.require(id))
     },
     clearSecret(id, secretId) {
@@ -910,6 +913,39 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
       store.require(id)
       store.setGranted(id, null)
       store.setFolder(id, null)
+      return summary(store.require(id))
+    },
+    revokeHost(id, host) {
+      const pack = store.require(id)
+      const granted = pack.entry.granted
+      const hosts = (granted?.hosts ?? []).filter((h) => h !== host)
+      if (granted) {
+        const { hosts: _gone, ...rest } = granted
+        const next = hosts.length ? { ...rest, hosts } : rest
+        store.setGranted(id, Object.keys(next).length > 0 ? next : null)
+        store.log(id, { level: 'info', source: 'atelier', message: `You took back ${host}.` })
+      }
+      return summary(store.require(id))
+    },
+    setAuthClient(id, authId, clientId, clientSecret) {
+      store.require(id)
+      const cid = clientId?.trim() ?? ''
+      const secret = clientSecret?.trim() ?? ''
+      // They go in a request: one line each, no control characters.
+      const bad = (v: string): boolean => v.length > 2_000 || /[\u0000-\u001f\u007f]/.test(v)
+      if ((clientId !== null && !cid) || bad(cid) || bad(secret)) throw new PackFileError(mainT('packs.error.secretBad'))
+      try {
+        runtime.setAuthClient(id, authId, cid ? { clientId: cid, clientSecret: secret || null } : null)
+      } catch (err) {
+        if (err instanceof SecretsUnavailable) throw new PackFileError(mainT('packs.error.secretKeychain'))
+        throw err
+      }
+      return summary(store.require(id))
+    },
+    runJob(id, jobId) {
+      store.require(id)
+      if (!runtime.isRunning(id)) throw new PackFileError(mainT('packs.error.signInGone'))
+      runtime.jobs.runSoon(id, jobId)
       return summary(store.require(id))
     },
     sidebar: () => runtime.sidebar(),
@@ -981,6 +1017,7 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
             enabled: loaded?.entry.enabled ?? false,
             opens: [...new Set((m.contributes?.openWith ?? []).flatMap((o) => o.accept.map(acceptLabel)))],
             apps: (m.contributes?.apps ?? []).map((a) => ({ id: a.id, name: a.name })),
+            permissions: describePackPermissions(m),
           },
         ]
       })

@@ -1,0 +1,120 @@
+/* Copyright (c) 2026 The Atelier Authors. All rights reserved.
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
+ * You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* Rank tracking: tracker tiles, the keyword cell, SERP feature tags, the saved-keyword picks, the history matrix and the movers. Theme tokens only. */
+
+.seo-rank-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.seo-rank-tile:hover {
+  background: var(--bg-hover);
+}
+.seo-rank-tile:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.seo-rank-kw {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.seo-rank-kw a {
+  color: var(--text-tertiary);
+  text-decoration: none;
+}
+.seo-rank-kw a:hover {
+  color: var(--accent);
+}
+
+.seo-rank-tag {
+  margin-right: var(--space-1);
+  font-size: 11px;
+}
+
+.seo-rank-picks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--space-1) var(--space-3);
+  max-height: 240px;
+  overflow: auto;
+  padding: var(--space-2) 0;
+}
+
+/* Places: the top 3 stand out; a competitor ahead of you is marked. */
+.seo-rank-pos.is-top3 {
+  font-weight: 600;
+  color: var(--status-success);
+}
+.seo-rank-ahead {
+  font-weight: 600;
+  color: var(--status-error);
+}
+
+/* The history matrix: each place tinted by its band, so a row that darkens is a keyword climbing. */
+.seo-rank-mx {
+  display: inline-block;
+  min-width: 2.2em;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-md);
+  text-align: center;
+}
+.seo-rank-mx.is-top3 {
+  background: color-mix(in srgb, var(--status-success) 30%, transparent);
+}
+.seo-rank-mx.is-top10 {
+  background: color-mix(in srgb, var(--status-success) 15%, transparent);
+}
+.seo-rank-mx.is-top20 {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+/* Biggest moves. */
+.seo-rank-movers {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.seo-rank-mover {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.seo-rank-mover:hover {
+  background: var(--bg-hover);
+}
+.seo-rank-mover > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.seo-rank-error:empty {
+  display: none;
+}
+.seo-rank-error {
+  color: var(--status-error);
+}

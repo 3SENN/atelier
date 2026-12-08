@@ -1,0 +1,115 @@
+{
+  "format": "atelier-pack",
+  "manifestVersion": 2,
+  "id": "seo",
+  "name": "SEO",
+  "version": "1.0.0",
+  "description": "Keyword research, rank tracking, site audits, backlinks, local SEO, Search Console and Analytics, and how AI answers mention you, on your own DataForSEO account. Everything is kept on this computer, and your companion can do the research for you.",
+  "author": { "name": "{brand}" },
+  "homepage": "https://github.com/3SENN/atelier-seo",
+  "contributes": {
+    "apps": [
+      {
+        "id": "main",
+        "name": "SEO",
+        "root": "app",
+        "entry": "index.html",
+        "build": "kit",
+        "kit": 1,
+        "kind": "tool",
+        "icon": "app/icon.svg",
+        "sidebar": true
+      }
+    ],
+    "jobs": [
+      { "id": "checks", "name": "Scheduled rank, AI and local checks, site crawls and Google refreshes", "module": "svc/jobs.js", "every": 15 }
+    ],
+    "skills": [
+      "skills/keyword-research",
+      "skills/keyword-clustering",
+      "skills/competitor-analysis",
+      "skills/competitive-landscape",
+      "skills/link-prospecting",
+      "skills/seo-audit",
+      "skills/local-seo",
+      "skills/ai-prompt-research",
+      "skills/ai-visibility-audit",
+      "skills/seo-project-setup",
+      "skills/seo-report",
+      "skills/seo-coach"
+    ],
+    "routines": [
+      { "id": "weekly-report", "name": "Weekly SEO report", "prompt": "/seo-report Write this week's SEO report for my main project: rankings that moved, new audit issues, AI visibility and what to do next.", "schedule": { "kind": "daily", "time": "09:00", "days": [1] } }
+    ],
+    "cards": [
+      { "id": "summary", "title": "SEO", "module": "cards/summary.js", "open": "app:main" }
+    ],
+    "commands": [
+      { "id": "open", "title": "Open SEO", "run": "app:main" }
+    ],
+    "menus": [
+      { "id": "research-selection", "title": "Research keywords for this", "context": "selection", "run": "skill:keyword-research" },
+      { "id": "audit-page", "title": "Check this page's SEO", "context": "page", "run": "skill:seo-audit" }
+    ]
+  },
+  "permissions": {
+    "sites": [],
+    "network": [
+      "api.dataforseo.com",
+      "treg.to",
+      "www.googleapis.com",
+      "searchconsole.googleapis.com",
+      "analyticsdata.googleapis.com",
+      "analyticsadmin.googleapis.com",
+      "api.indexnow.org",
+      "tile.openstreetmap.org"
+    ],
+    "notifications": true,
+    "model": true,
+    "clipboard": true,
+    "companion": true,
+    "files": true,
+    "render": true
+  },
+  "optionalPermissions": { "anyHost": true },
+  "secrets": [
+    {
+      "id": "DATAFORSEO_KEY",
+      "name": "DataForSEO API key",
+      "description": "The “Base64” credential on app.dataforseo.com › API Access. You pay DataForSEO for what you use.",
+      "hosts": ["api.dataforseo.com"],
+      "header": "Authorization",
+      "prefix": "Basic "
+    },
+    {
+      "id": "TREG_TOKEN",
+      "name": "treg token (instead of DataForSEO)",
+      "description": "A team token from treg.to, which sells the same DataForSEO calls one at a time from a prepaid balance. Leave empty when you have a DataForSEO key.",
+      "hosts": ["treg.to"],
+      "header": "Authorization",
+      "prefix": "Bearer "
+    }
+  ],
+  "auth": [
+    {
+      "id": "google",
+      "name": "Google account (Search Console and Analytics)",
+      "issuer": "https://accounts.google.com",
+      "client": "person",
+      "scopes": ["openid", "email", "https://www.googleapis.com/auth/webmasters.readonly", "https://www.googleapis.com/auth/analytics.readonly"],
+      "params": { "access_type": "offline", "prompt": "consent" },
+      "hosts": ["www.googleapis.com", "searchconsole.googleapis.com", "analyticsdata.googleapis.com", "analyticsadmin.googleapis.com"],
+      "accounts": "many"
+    }
+  ],
+  "provides": [
+    { "service": "seo-projects", "description": "The person's SEO projects (a site and its market) and each project's shared context: business, goal, competitors, key pages and a research log. Free.", "agent": true, "module": "svc/projects.js", "methods": "svc/projects.methods.json" },
+    { "service": "seo-research", "description": "Keyword research, keyword metrics, SERPs, domain overviews, ranked keywords, SERP competitors, saved keywords and backlinks, from the person's DataForSEO account.", "agent": true, "module": "svc/research.js", "methods": "svc/research.methods.json" },
+    { "service": "seo-rank-tracking", "description": "Rank trackers: where a domain ranks on Google for its keywords, on a schedule, with history.", "agent": true, "module": "svc/rank.js", "methods": "svc/rank.methods.json" },
+    { "service": "seo-audit", "description": "Site audits: crawls the person's site for SEO issues (broken links, titles, redirects, indexability) with Lighthouse scores.", "agent": true, "module": "svc/audit.js", "methods": "svc/audit.methods.json" },
+    { "service": "seo-ai-visibility", "description": "How AI answers (ChatGPT, Gemini, Claude, Perplexity, Google AI Overviews and AI Mode) mention and cite a brand: prompt research, explorer, tracking and brand mentions.", "agent": true, "module": "svc/ai.js", "methods": "svc/ai.methods.json" },
+    { "service": "seo-local", "description": "Local SEO: Google Maps and Local Finder results, rank grids around a business, Google Business Profiles, reviews, posts and Q&A.", "agent": true, "module": "svc/local.js", "methods": "svc/local.methods.json" },
+    { "service": "seo-google", "description": "The person's Google Search Console and Analytics (once they sign in), URL inspection, and IndexNow submissions. Free.", "agent": true, "module": "svc/google.js", "methods": "svc/google.methods.json" },
+    { "service": "seo-reports", "description": "SEO reports saved in a project: the report format, saving, reading and listing reports, and reusable report briefs. Free.", "agent": true, "module": "svc/reports.js", "methods": "svc/reports.methods.json" }
+  ]
+}

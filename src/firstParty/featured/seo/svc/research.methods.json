@@ -1,0 +1,279 @@
+{
+  "research_keywords": {
+    "description": "Keyword ideas around 1-5 seeds (a seed may hold * as a wildcard, e.g. 'best * for dogs'): volume, difficulty (KD), CPC, competition and intent per keyword, without trends. Auto blends phrase matches and category ideas. Costs about $0.07 per seed at 150 results in DataForSEO Labs countries, $0.09 where only Google Ads data exists; clickstream doubles it, a place adds $0.09. A seed asked before reopens free from the app's history.",
+    "timeout": 180,
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id, name or domain. Defaults to the most recently used project." },
+        "seeds": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 80 }, "minItems": 1, "maxItems": 5, "description": "1-5 seed keywords, each researched on its own. Prefer one call with several seeds over several calls." },
+        "locationCode": { "type": "integer", "description": "DataForSEO country code, e.g. 2840 United States, 2528 Netherlands. Defaults to the project's market." },
+        "languageCode": { "type": "string", "description": "Language code, e.g. en or nl. Defaults to the country's main language." },
+        "locationName": { "type": "string", "description": "A city, county or region inside the country, exactly as search_serp_locations names it. Volume, trend, CPC and competition then come from Google Ads for that place; difficulty and intent stay national." },
+        "mode": { "type": "string", "enum": ["auto", "suggestions", "ideas", "related"], "description": "auto (default) blends phrase matches and category ideas; suggestions = phrase matches; ideas = category ideas; related = related searches." },
+        "resultLimit": { "type": "integer", "enum": [150, 300, 500], "description": "Keywords per seed. Default 150." },
+        "includeClickstreamData": { "type": "boolean", "description": "Refine volumes with clickstream data, which splits Google Ads' grouped close variants. Doubles the cost. Default false." },
+        "groupKeywords": { "type": "boolean", "description": "Include close variants that share volume (default false). Do not add their volumes up." },
+        "fresh": { "type": "boolean", "description": "Buy a fresh answer even when the app keeps one. Default false." }
+      },
+      "required": ["seeds"],
+      "additionalProperties": false
+    }
+  },
+  "get_keyword_metrics": {
+    "description": "Metrics for up to 700 given keywords: volume, monthly trend, KD, CPC, competition and intent. Costs about $0.012 plus $0.00012 per keyword in DataForSEO Labs countries ($0.10 for 700), $0.09 per 700 where only Google Ads data exists; a place adds $0.09. A keyword Google knows too little about has a null volume.",
+    "timeout": 120,
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id, name or domain. Defaults to the most recently used project." },
+        "keywords": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 80 }, "minItems": 1, "maxItems": 700 },
+        "locationCode": { "type": "integer", "description": "DataForSEO country code. Defaults to the project's market." },
+        "languageCode": { "type": "string", "description": "Language code. Defaults to the country's main language." },
+        "locationName": { "type": "string", "description": "A city, county or region from search_serp_locations, for local volume, trend, CPC and competition." },
+        "includeMonthlyTrends": { "type": "boolean", "description": "Include the monthly volumes, oldest first. Default true." },
+        "includeClickstreamData": { "type": "boolean", "description": "Refine volumes with clickstream data. Doubles the cost. Default false." },
+        "sortBy": { "type": "string", "enum": ["search_volume", "keyword_difficulty", "cpc", "competition"], "description": "Default search_volume." },
+        "fresh": { "type": "boolean", "description": "Buy a fresh answer even when the app keeps one." }
+      },
+      "required": ["keywords"],
+      "additionalProperties": false
+    }
+  },
+  "get_suggested_keywords": {
+    "description": "Up to 10 short seeds to research, free: Search Console queries ranking 4-6 (close to the top three) or 11-20 (close to page one), then topics from the project's context. Answers searchConsoleConnected too.",
+    "timeout": 60,
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id, name or domain." }
+      },
+      "additionalProperties": false
+    }
+  },
+  "search_serp_locations": {
+    "description": "Finds cities, counties and regions inside a country by name, e.g. 'Portland OR' or 'Catonsville', best match first. Pass a result's name as locationName to keyword and SERP methods. Free. The first search in a country downloads its place list, which can take a minute.",
+    "timeout": 120,
+    "input": {
+      "type": "object",
+      "properties": {
+        "query": { "type": "string", "minLength": 1, "maxLength": 100, "description": "Place name; a state or province may be abbreviated after the first word." },
+        "countryCode": { "type": "string", "pattern": "^[a-zA-Z]{2}$", "description": "Two-letter country code, e.g. us or nl." },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Default 20." }
+      },
+      "required": ["query", "countryCode"],
+      "additionalProperties": false
+    }
+  },
+  "get_serp_results": {
+    "description": "Google's live results for 1-10 keywords: organic results (rank, domain, title, url; yours marked), the page's features, featured snippet, People Also Ask questions, related searches, AI overview text and sources, local pack. About $0.0024 per keyword for the top 10, $0.0009 more per extra 10; search operators cost five times as much. A read is kept 12 hours, so asking again is free; a slow one answers status processing: call again in a minute.",
+    "timeout": 150,
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id, name or domain." },
+        "queries": {
+          "type": "array", "minItems": 1, "maxItems": 10,
+          "items": {
+            "anyOf": [
+              { "type": "string", "minLength": 1, "maxLength": 200 },
+              { "type": "object", "properties": { "keyword": { "type": "string", "minLength": 1, "maxLength": 200 }, "locationCode": { "type": "integer" }, "languageCode": { "type": "string" }, "locationName": { "type": "string" }, "device": { "type": "string", "enum": ["desktop", "mobile"] } }, "required": ["keyword"], "additionalProperties": false }
+            ]
+          },
+          "description": "Keywords, each a string or an object with its own market or device."
+        },
+        "locationCode": { "type": "integer", "description": "Country code for every query. Defaults to the project's market." },
+        "languageCode": { "type": "string", "description": "Any Google language code." },
+        "locationName": { "type": "string", "description": "A city, county or region from search_serp_locations." },
+        "device": { "type": "string", "enum": ["desktop", "mobile"], "description": "Default desktop." },
+        "depth": { "type": "integer", "minimum": 10, "maximum": 100, "multipleOf": 10, "description": "Results to read per keyword, default 10. Only raise it when positions past page one matter." },
+        "finalUrls": { "type": "boolean", "description": "True gives each result's page address instead of a google.com redirect and halves the price, but takes minutes: the first call answers processing." }
+      },
+      "required": ["queries"],
+      "additionalProperties": false
+    }
+  },
+  "get_domain_overview": {
+    "description": "A site's organic traffic (estimated monthly visits from Google), organic keyword count, traffic value and keywords per position band in a market. Totals always cover the host with its subdomains. About $0.012; kept, so asking again is free. DataForSEO Labs countries only.",
+    "timeout": 60,
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id, name or domain." },
+        "domain": { "type": "string", "minLength": 1, "maxLength": 2048, "description": "Domain or URL, e.g. example.com or https://example.com/blog." },
+        "scope": { "type": "string", "enum": ["subdomains", "domain", "subfolder", "exact_url"], "description": "subdomains (default for a host): host and all subdomains; domain: host only; subfolder (default for a path): the path and below; exact_url: one page." },
+        "locationCode": { "type": "integer", "description": "DataForSEO Labs country code. Defaults to the project's market." },
+        "languageCode": { "type": "string" },
+        "fresh": { "type": "boolean", "description": "Buy a fresh answer even when the app keeps one." }
+      },
+      "required": ["domain"],
+      "additionalProperties": false
+    }
+  },
+  "get_ranked_keywords": {
+    "description": "The keywords a domain, folder or page ranks for: position, result type, volume, estimated traffic, KD, CPC and ranking URL. About $0.012 plus $0.00012 per row. DataForSEO Labs countries only.",
+    "timeout": 60,
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id, name or domain." },
+        "domain": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "scope": { "type": "string", "enum": ["subdomains", "domain", "subfolder", "exact_url"] },
+        "locationCode": { "type": "integer" },
+        "languageCode": { "type": "string" },
+        "resultTypes": { "type": "array", "items": { "type": "string", "enum": ["organic", "paid", "featured_snippet", "local_pack", "ai_overview_reference"] }, "minItems": 1, "maxItems": 5, "description": "Default organic and paid." },
+        "minSearchVolume": { "type": "integer", "minimum": 0 },
+        "maxRank": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Only keywords ranking at this position or better." },
+        "excludeBrandTerms": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 80 }, "minItems": 1, "maxItems": 5, "description": "Leave out keywords containing any of these." },
+        "sortBy": { "type": "string", "enum": ["rank", "search_volume", "traffic_estimate", "cpc"], "description": "Default search_volume." },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Default 50." },
+        "offset": { "type": "integer", "minimum": 0, "maximum": 1000 }
+      },
+      "required": ["domain"],
+      "additionalProperties": false
+    }
+  },
+  "get_domain_keyword_suggestions": {
+    "description": "A competitor's or reference site's 100 keywords bringing the most traffic, with position, volume, KD, CPC and URL: keyword opportunities after get_domain_overview. About $0.024. DataForSEO Labs countries only.",
+    "timeout": 60,
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id, name or domain." },
+        "domain": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "scope": { "type": "string", "enum": ["subdomains", "domain", "subfolder", "exact_url"] },
+        "locationCode": { "type": "integer" },
+        "languageCode": { "type": "string" }
+      },
+      "required": ["domain"],
+      "additionalProperties": false
+    }
+  },
+  "find_serp_competitors": {
+    "description": "The sites that rank across a set of keywords: visibility, estimated traffic, average and median position, keyword count. Pass the person's own site in excludeDomains. About $0.012 plus $0.00012 per row. DataForSEO Labs countries only.",
+    "timeout": 60,
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id, name or domain." },
+        "keywords": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 120 }, "minItems": 1, "maxItems": 100 },
+        "locationCode": { "type": "integer" },
+        "languageCode": { "type": "string" },
+        "resultTypes": { "type": "array", "items": { "type": "string", "enum": ["organic", "paid", "featured_snippet", "local_pack"] }, "minItems": 1, "maxItems": 4, "description": "Default organic and local_pack." },
+        "excludeDomains": { "type": "array", "items": { "type": "string", "maxLength": 255 }, "maxItems": 50, "description": "Sites to leave out, each with its subdomains." },
+        "includeSubdomains": { "type": "boolean", "description": "Count subdomains as the same site. Default true." },
+        "sortBy": { "type": "string", "enum": ["visibility", "traffic_estimate", "avg_position", "keyword_count"], "description": "Default visibility." },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Default 50." },
+        "offset": { "type": "integer", "minimum": 0, "maximum": 1000 }
+      },
+      "required": ["keywords"],
+      "additionalProperties": false
+    }
+  },
+  "get_backlinks_overview": {
+    "description": "A domain's, folder's or page's backlink profile: rank, backlinks, referring domains, linking pages, broken links, spam scores, new and lost links, a year of monthly totals, and the top 25 referring domains. About $0.05-0.08; kept, so asking again is free. Needs the Backlinks API on the person's DataForSEO account.",
+    "timeout": 90,
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id, name or domain." },
+        "target": { "type": "string", "minLength": 1, "maxLength": 2048, "description": "Domain or URL, e.g. example.com or https://example.com/blog." },
+        "scope": { "type": "string", "enum": ["subdomains", "domain", "subfolder", "exact_url"], "description": "A bare domain includes subdomains; a path means subfolder." },
+        "hideSpam": { "type": "boolean", "description": "Leave referring domains with spam scores above 40 out of the top list. Default true." },
+        "fresh": { "type": "boolean", "description": "Buy a fresh overview even when the app keeps one." }
+      },
+      "required": ["target"],
+      "additionalProperties": false
+    }
+  },
+  "get_backlinks_profile": {
+    "description": "One page of a target's backlinks (list links: source URL, anchor, target URL, dofollow, ranks, spam score, first seen), referring domains (list domains; not for a folder) or most linked pages (list pages; not for one page). About $0.024 plus $0.000036 per row. Needs the Backlinks API.",
+    "timeout": 60,
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id, name or domain." },
+        "target": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "scope": { "type": "string", "enum": ["subdomains", "domain", "subfolder", "exact_url"] },
+        "list": { "type": "string", "enum": ["links", "domains", "pages"], "description": "Default links." },
+        "page": { "type": "integer", "minimum": 1, "description": "1-based page. Default 1." },
+        "pageSize": { "type": "integer", "enum": [50, 100, 200], "description": "Default 100." },
+        "sortField": { "type": "string", "enum": ["firstSeen", "rank", "domainRank", "spamScore", "backlinks", "referringPages", "referringDomains", "brokenBacklinks", "domain"], "description": "links: firstSeen (default), rank, domainRank, spamScore; domains: backlinks (default), rank, referringPages, spamScore, firstSeen, domain; pages: backlinks (default), referringDomains, rank, brokenBacklinks." },
+        "sortOrder": { "type": "string", "enum": ["asc", "desc"], "description": "Default desc." },
+        "mode": { "type": "string", "enum": ["one_per_domain", "as_is"], "description": "links only: one_per_domain (default) gives each site's strongest link; as_is every link." },
+        "filters": {
+          "type": "object",
+          "properties": {
+            "include": { "type": "string", "description": "Comma-separated words: keep rows whose source URL (links), domain or page contains any." },
+            "exclude": { "type": "string", "description": "Comma-separated words to leave out." },
+            "domainFrom": { "type": "string", "description": "links: only links from this domain." },
+            "linkType": { "type": "string", "enum": ["dofollow", "nofollow"] },
+            "minDomainRank": { "type": "number" }, "maxDomainRank": { "type": "number" },
+            "minLinkAuthority": { "type": "number" }, "maxLinkAuthority": { "type": "number" },
+            "minSpamScore": { "type": "number" }, "maxSpamScore": { "type": "number" },
+            "minBacklinks": { "type": "number" }, "maxBacklinks": { "type": "number" },
+            "minRank": { "type": "number" }, "maxRank": { "type": "number" },
+            "minReferringDomains": { "type": "number" }, "maxReferringDomains": { "type": "number" },
+            "hideLost": { "type": "boolean" }, "hideBroken": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "hideSpam": { "type": "boolean", "description": "Hide rows with spam scores of 40 or more (unknown stays). Default true; it uses one or two of DataForSEO's 8 filter conditions." }
+      },
+      "required": ["target"],
+      "additionalProperties": false
+    }
+  },
+  "save_keywords": {
+    "description": "Saves keywords to the project's saved keywords for a market, with tags and a note; a keyword saved before keeps its record and gains the tags (tagMode replace sets them instead). Pass rows from research_keywords to keep their metrics. Free.",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id, name or domain." },
+        "keywords": {
+          "type": "array", "minItems": 1, "maxItems": 2000,
+          "items": {
+            "anyOf": [
+              { "type": "string", "minLength": 1, "maxLength": 200 },
+              { "type": "object", "properties": { "keyword": { "type": "string", "minLength": 1, "maxLength": 200 }, "searchVolume": { "type": ["number", "null"] }, "keywordDifficulty": { "type": ["number", "null"] }, "cpc": { "type": ["number", "null"] }, "competition": { "type": ["number", "null"] }, "intent": { "type": ["string", "null"] } }, "required": ["keyword"], "additionalProperties": false }
+            ]
+          }
+        },
+        "locationCode": { "type": "integer", "description": "Defaults to the project's market." },
+        "languageCode": { "type": "string" },
+        "tags": { "type": "array", "items": { "type": "string", "maxLength": 40 }, "maxItems": 20 },
+        "tagMode": { "type": "string", "enum": ["append", "replace"], "description": "Default append." },
+        "note": { "type": "string", "maxLength": 2000 }
+      },
+      "required": ["keywords"],
+      "additionalProperties": false
+    }
+  },
+  "list_saved_keywords": {
+    "description": "The project's saved keywords, newest first, with metrics, tags, note and market, plus every tag with its count. Free.",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id, name or domain." },
+        "search": { "type": "string", "description": "Only keywords containing this text." },
+        "tags": { "type": "array", "items": { "type": "string" }, "description": "Only keywords with any of these tags." },
+        "locationCode": { "type": "integer" },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 1000, "description": "Default 200." },
+        "offset": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    }
+  },
+  "remove_saved_keywords": {
+    "description": "Removes saved keywords by their id from list_saved_keywords. Rank tracking isn't affected. Free.",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id, name or domain." },
+        "savedKeywordIds": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 2000 }
+      },
+      "required": ["savedKeywordIds"],
+      "additionalProperties": false
+    }
+  }
+}

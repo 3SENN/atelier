@@ -20,7 +20,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 
 import { readFile } from 'node:fs/promises'
 import { packAppAt, type PackApp } from '@shared/packs'
-import { servePack, type PackFileSource } from '../src/main/packs/sandbox'
+import { SOURCE_URL } from '@shared/release'
+import { servePack, withPackReferer, type PackFileSource } from '../src/main/packs/sandbox'
 
 // Serving a pack's files (docs/apps.md › The sandbox) without doing more than
 // a request needs: a span of a big file reads only that span, files in memory
@@ -133,5 +134,19 @@ describe('serving the kit and the person’s own files', () => {
     expect((await servePack(src, 'cafe', 'atelier-pack://cafe/__atelier/kit/1/three/missing.js')).status).toBe(404)
     expect((await servePack(src, 'cafe', 'atelier-pack://cafe/__atelier/kit/1/three')).status).toBe(404)
     expect((await servePack(src, 'cafe', 'atelier-pack://cafe/__atelier/own/1/missing.png')).status).toBe(404)
+  })
+})
+
+describe('what a pack page’s requests say about where they come from', () => {
+  it('names the browser’s project, never the pack or the page, when a request has no referrer', () => {
+    const out = withPackReferer('https://tile.openstreetmap.org/12/2104/1348.png', { Accept: 'image/*' })
+    expect(out).toEqual({ Accept: 'image/*', Referer: `${SOURCE_URL}/` })
+    expect(out?.Referer).not.toMatch(/pack|seo/i)
+  })
+
+  it('keeps a referrer that is there, and leaves other schemes alone', () => {
+    expect(withPackReferer('https://example.com/', { referer: 'https://example.com/a' })).toBeNull()
+    expect(withPackReferer('atelier-pack://seo/app/index.html', {})).toBeNull()
+    expect(withPackReferer('wss://example.com/socket', {})).toBeNull()
   })
 })

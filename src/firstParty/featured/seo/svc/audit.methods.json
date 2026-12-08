@@ -1,0 +1,129 @@
+{
+  "run_site_audit": {
+    "description": "Start a site audit: crawls the person's site (robots.txt-aware, same site only) and checks every page for SEO issues such as broken links, missing or duplicate titles and descriptions, redirect chains, orphan pages, canonical problems and thin content. Runs in the background and answers at once with auditId: poll get_audit_status, then read get_audit_issues. Crawling is free; runLighthouse costs up to $0.10 (DataForSEO). Atelier may ask the person once to let the app read the site.",
+    "input": { "type": "object", "additionalProperties": false, "properties": {
+      "project": { "type": "string", "description": "Project id, name or domain. Defaults to the one used last." },
+      "url": { "type": "string", "maxLength": 2048, "description": "Start URL. Defaults to the project's domain." },
+      "maxPages": { "type": "integer", "minimum": 10, "maximum": 10000, "description": "Page budget (default 50)." },
+      "maxDepth": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Clicks from the start page to follow. Default no limit." },
+      "crawlRate": { "type": "number", "minimum": 0.2, "maximum": 10, "description": "Pages per second (default 1). A robots.txt Crawl-delay that is slower wins." },
+      "excludePaths": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 200 }, "description": "Paths to leave out, matched from the start of path and query like a robots.txt Disallow: \"/blog/\", \"/*?sort=\", \"/*.pdf$\". No regex. The start URL must not match; the orphan check is skipped." },
+      "includePaths": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 200 }, "description": "Only crawl these paths (same syntax). The start page is always read." },
+      "renderJavaScript": { "type": "boolean", "description": "Load every page in a browser first, for sites whose content or links appear only with JavaScript, bot protection that blocks plain crawlers, or a Shopify store that refuses them. Slower. Default false." },
+      "compareRendered": { "type": "boolean", "description": "Compare a sample of pages with their JavaScript rendered to flag content that needs it (default true)." },
+      "runLighthouse": { "type": "boolean", "description": "Test up to 10 representative pages with Lighthouse on mobile and desktop when the crawl ends: about $0.005 per test, $0.10 at most. Only when the person wants performance or Core Web Vitals." },
+      "notify": { "type": "boolean", "description": "Notify the person when the audit finishes." }
+    } }
+  },
+  "get_audit_status": {
+    "description": "Progress of a site audit: status (running, completed, refused, failed), phase, pages crawled and found, health, issue counts, whether the crawl stopped early and why, Lighthouse progress. A refused audit says what to do about it. Omit auditId for the project's latest. Free.",
+    "input": { "type": "object", "additionalProperties": false, "properties": {
+      "project": { "type": "string" },
+      "auditId": { "type": "string" }
+    } }
+  },
+  "list_site_audits": {
+    "description": "List a project's site audits and page checks, newest first, with status, health, issue counts and links to open them in the app. Free.",
+    "input": { "type": "object", "additionalProperties": false, "properties": {
+      "project": { "type": "string" },
+      "limit": { "type": "integer", "minimum": 1, "maximum": 100 }
+    } }
+  },
+  "get_audit_issues": {
+    "description": "The prioritized issue report of a site audit: a summary per issue type (severity, count, explanation, how_to_fix) and the rows, critical first, each with its page and detail. Filter by severity or issueType (list_audit_issue_types). Omit auditId for the latest audit. Free.",
+    "input": { "type": "object", "additionalProperties": false, "properties": {
+      "project": { "type": "string" },
+      "auditId": { "type": "string" },
+      "severity": { "type": "string", "enum": ["critical", "warning", "info"] },
+      "issueType": { "type": "string", "maxLength": 60 },
+      "page": { "type": "integer", "minimum": 1, "description": "Page of rows, 1-based." },
+      "limit": { "type": "integer", "minimum": 1, "maximum": 1000, "description": "Rows per page (default 200)." }
+    } }
+  },
+  "get_audit_pages": {
+    "description": "The pages a site audit crawled with per-page SEO data: status, fetch outcome, title, description, words, indexability, click depth, sitemap, links in and out, response time, redirect. Filter and sort; omit auditId for the latest audit. Free.",
+    "input": { "type": "object", "additionalProperties": false, "properties": {
+      "project": { "type": "string" },
+      "auditId": { "type": "string" },
+      "fetchClass": { "type": "string", "enum": ["ok", "blocked", "rate_limited", "error"], "description": "blocked: bot protection challenged the crawler; rate_limited: a 429 kept it out." },
+      "statusCode": { "type": "integer" },
+      "urlContains": { "type": "string", "maxLength": 200 },
+      "minWords": { "type": "integer", "minimum": 0 },
+      "maxWords": { "type": "integer", "minimum": 0 },
+      "minResponseMs": { "type": "integer", "minimum": 0 },
+      "maxResponseMs": { "type": "integer", "minimum": 0 },
+      "missingAlt": { "type": "boolean", "description": "true: only pages with images missing alt text." },
+      "indexable": { "type": "boolean" },
+      "sort": { "type": "string", "enum": ["url", "status", "words", "depth", "ms", "inlinks", "images"] },
+      "order": { "type": "string", "enum": ["asc", "desc"] },
+      "page": { "type": "integer", "minimum": 1 },
+      "limit": { "type": "integer", "minimum": 1, "maximum": 1000, "description": "Default 100." }
+    } }
+  },
+  "get_audit_page": {
+    "description": "Everything a site audit found on one URL: its SEO data (Open Graph tags and hreflang language versions too), its issues with how to fix them, the links on it and the pages linking to it. Free.",
+    "input": { "type": "object", "additionalProperties": false, "required": ["url"], "properties": {
+      "project": { "type": "string" },
+      "auditId": { "type": "string" },
+      "url": { "type": "string", "maxLength": 2048 },
+      "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Links listed each way (default 100)." }
+    } }
+  },
+  "get_audit_links": {
+    "description": "Every link a site audit found across the site: source page, target, anchor text, internal or external, nofollow, and status, the target's HTTP status as the crawl read it (null for pages it didn't crawl and for other sites, which it never fetches). Broken links come first. Filter to broken links, internal or external, nofollow, or a URL part; omit auditId for the latest audit. Free.",
+    "input": { "type": "object", "additionalProperties": false, "properties": {
+      "project": { "type": "string" },
+      "auditId": { "type": "string" },
+      "broken": { "type": "boolean", "description": "true: only links to pages that answered 4xx or 5xx." },
+      "internal": { "type": "boolean", "description": "true: links within the site; false: links to other sites." },
+      "nofollow": { "type": "boolean" },
+      "urlContains": { "type": "string", "maxLength": 200, "description": "Matches the source page or the target." },
+      "page": { "type": "integer", "minimum": 1 },
+      "limit": { "type": "integer", "minimum": 1, "maximum": 1000, "description": "Default 200." }
+    } }
+  },
+  "get_audit_lighthouse": {
+    "description": "Lighthouse results of a site audit: performance, accessibility, best practices and SEO scores (0-100) plus LCP, CLS, INP, TTFB per tested page and device; with url, that page's opportunities, largest savings first. run: true queues new tests (that url, or a sample of up to 10 pages) at about $0.005 each per device; results come in a minute or two. Reading is free.",
+    "input": { "type": "object", "additionalProperties": false, "properties": {
+      "project": { "type": "string" },
+      "auditId": { "type": "string" },
+      "url": { "type": "string", "maxLength": 2048 },
+      "run": { "type": "boolean", "description": "Queue new Lighthouse tests (paid). Ask the person first." },
+      "device": { "type": "string", "enum": ["mobile", "desktop"], "description": "With run: one device only (default both)." }
+    } }
+  },
+  "compare_site_audits": {
+    "description": "What changed since the audit before of the same site: new issues and fixed ones (only on pages this audit read again). Omit auditId for the latest audit. Free.",
+    "input": { "type": "object", "additionalProperties": false, "properties": {
+      "project": { "type": "string" },
+      "auditId": { "type": "string" },
+      "limit": { "type": "integer", "minimum": 1, "maximum": 1000 }
+    } }
+  },
+  "check_page": {
+    "description": "Check one page now without a crawl: each redirect hop, its status, title, description, H1, canonical, indexability, words, links, images without alt, Open Graph tags, hreflang, a JavaScript comparison when Atelier can render, and its SEO issues with how to fix them. Saved as a small audit. Free; runLighthouse adds about $0.01.",
+    "timeout": 90,
+    "input": { "type": "object", "additionalProperties": false, "required": ["url"], "properties": {
+      "project": { "type": "string" },
+      "url": { "type": "string", "maxLength": 2048 },
+      "runLighthouse": { "type": "boolean" }
+    } }
+  },
+  "stop_site_audit": {
+    "description": "Stop a running site audit. It keeps the pages it crawled and still runs its checks across them. Free.",
+    "input": { "type": "object", "additionalProperties": false, "properties": {
+      "project": { "type": "string" },
+      "auditId": { "type": "string" }
+    } }
+  },
+  "delete_site_audit": {
+    "description": "Delete a site audit with its pages, issues and Lighthouse results. Ask the person first. Free.",
+    "input": { "type": "object", "additionalProperties": false, "required": ["auditId"], "properties": {
+      "auditId": { "type": "string" }
+    } }
+  },
+  "list_audit_issue_types": {
+    "description": "Every issue type a site audit can report, with its severity and title, for get_audit_issues filters. Free.",
+    "input": { "type": "object", "additionalProperties": false, "properties": {} }
+  }
+}

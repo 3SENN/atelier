@@ -1,0 +1,193 @@
+/* Copyright (c) 2026 The Atelier Authors. All rights reserved.
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
+ * You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* The Reports page around a report: its bar, the summary, the list's start
+   state and the template editor. A report inside the app takes the app's
+   colours (doc.css reads the --r-* variables set here). */
+
+.seo-reports-view .seo-reports-doc,
+.seo-reports-fragment {
+  --r-bg: var(--bg-raised);
+  --r-fg: var(--text-primary);
+  --r-fg2: var(--text-secondary);
+  --r-fg3: var(--text-tertiary);
+  --r-rule: var(--border-subtle);
+  --r-rule2: var(--border-default);
+  --r-sunk: var(--bg-subtle);
+  --r-accent: var(--accent);
+  --r-size: 16px;
+  --r-font: var(--font);
+}
+.seo-reports-view .seo-reports-doc {
+  border: var(--hairline) solid var(--border-card);
+  border-radius: var(--radius-card);
+}
+.seo-reports-fragment {
+  padding: var(--space-2) 0 0;
+  background: none;
+  --r-size: 14px;
+}
+.seo-reports-view {
+  display: grid;
+  gap: var(--space-3);
+}
+/* Full screen (OpenSEO's): the report over the whole app, its bar kept in view. */
+.seo-reports-view.is-full {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  overflow: auto;
+  align-content: start;
+  background: var(--bg-page);
+  padding: 0 max(var(--space-5), calc((100vw - 980px) / 2)) var(--space-6);
+}
+.seo-reports-view.is-full .seo-reports-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-page);
+  padding: var(--space-3) 0;
+}
+.seo-reports-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.seo-reports-back {
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+.seo-reports-back:hover {
+  color: var(--text-primary);
+}
+.seo-reports-back::before {
+  content: '← ';
+}
+.seo-reports-info {
+  color: var(--text-secondary);
+}
+.seo-reports-summary {
+  border: var(--hairline) solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+}
+.seo-reports-summary summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+.seo-reports-start {
+  display: grid;
+  gap: var(--space-3);
+}
+.seo-reports-prompts {
+  list-style: none;
+  margin: 0 auto;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+  width: min(640px, 100%);
+}
+.seo-reports-prompts li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  justify-content: space-between;
+  padding: var(--space-3);
+  background: var(--bg-raised);
+  border: var(--hairline) solid var(--border-card);
+  border-radius: var(--radius-card);
+}
+.seo-reports-templates {
+  display: grid;
+  grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+.seo-reports-tlist {
+  display: grid;
+  gap: var(--space-1);
+}
+.seo-reports-titem {
+  appearance: none;
+  text-align: left;
+  display: grid;
+  gap: 2px;
+  border: var(--hairline) solid transparent;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  padding: var(--space-2);
+  border-radius: var(--radius-row);
+  cursor: pointer;
+}
+.seo-reports-titem span {
+  color: var(--text-secondary);
+}
+.seo-reports-titem:hover {
+  background: var(--bg-hover);
+}
+.seo-reports-titem[aria-current='true'] {
+  background: var(--bg-selected);
+}
+.seo-reports-teditor {
+  background: var(--bg-raised);
+  border: var(--hairline) solid var(--border-card);
+  border-radius: var(--radius-card);
+  padding: var(--space-4);
+}
+.seo-reports-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.seo-reports-problem {
+  color: var(--status-error);
+  min-height: 1em;
+  margin: 0;
+}
+@media (max-width: 760px) {
+  .seo-reports-templates {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Printing a report prints the report, not the app around it. */
+@media print {
+  .seo-shell:has(.seo-reports-view) {
+    display: block;
+    height: auto;
+  }
+  .seo-shell:has(.seo-reports-view) .seo-nav,
+  .seo-shell:has(.seo-reports-view) .seo-banner,
+  .seo-reports-bar,
+  .seo-reports-summary {
+    display: none !important;
+  }
+  .seo-shell:has(.seo-reports-view) .seo-main,
+  .seo-shell:has(.seo-reports-view) .seo-content {
+    overflow: visible;
+  }
+  .seo-page:has(.seo-reports-view) {
+    padding: 0;
+    max-width: none;
+  }
+  .seo-reports-view.is-full {
+    position: static;
+    padding: 0;
+  }
+  .seo-reports-view .seo-reports-doc {
+    border: 0;
+    --r-bg: #fff;
+    --r-fg: #111;
+    --r-fg2: #454545;
+    --r-fg3: #8f8f8f;
+    --r-rule: #ebebeb;
+    --r-rule2: #dcdcdc;
+    --r-sunk: #fafafa;
+    --r-size: 11pt;
+  }
+}

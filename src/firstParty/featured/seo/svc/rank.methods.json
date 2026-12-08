@@ -1,0 +1,127 @@
+{
+  "get_rank_tracker": {
+    "description": "Read a rank tracker's latest Google positions per device, pinned keywords first, with the previous position for the comparison period, best, ranking URL, SERP features, tags, competitors' positions, volume, KD and CPC, plus counts (top 3, top 10, average, moves, visibility, and per competitor) and the latest run's status. A null position means not found in the results read. Without trackerId, lists the project's trackers. Free.",
+    "input": { "type": "object", "additionalProperties": false, "properties": {
+      "project": {"type": "string"},
+      "trackerId": {"type": "string", "description": "Tracker id, or its domain."},
+      "compare": {"type": "string", "enum": ["1d", "7d", "30d", "90d"], "description": "Compare with this long ago. Defaults to the schedule's: daily 1d, monthly 30d, else 7d."},
+      "offset": {"type": "integer", "minimum": 0},
+      "limit": {"type": "integer", "minimum": 1, "maximum": 1000},
+      "includeArchived": {"type": "boolean", "description": "With no trackerId: list archived trackers too."},
+      "tag": {"type": "string", "maxLength": 40, "description": "Only keywords with this tag."}
+    } }
+  },
+  "create_rank_tracker": {
+    "description": "Create a rank tracker. Domain and market default to the project's; devices to mobile, depth to 40, schedule to manual (so creating one never spends). For a city, pass locationName: the exact DataForSEO place name from search_serp_locations, like 'Austin,Texas,United States'. The same domain and market again restores an archived tracker with its history. Free. Call get_rank_tracker first to avoid twins.",
+    "input": { "type": "object", "additionalProperties": false, "properties": {
+      "project": {"type": "string"},
+      "domain": {"type": "string"},
+      "locationCode": {"type": "integer", "description": "DataForSEO country code, e.g. 2840 (United States), 2528 (Netherlands)."},
+      "languageCode": {"type": "string"},
+      "locationName": {"type": "string", "maxLength": 200},
+      "devices": {"type": "string", "enum": ["desktop", "mobile", "both"]},
+      "serpDepth": {"type": "integer", "minimum": 10, "maximum": 100, "multipleOf": 10},
+      "scheduleInterval": {"type": "string", "enum": ["manual", "daily", "weekly", "monthly"]},
+      "scheduleTime": {"type": "object", "additionalProperties": false, "required": ["hour"], "description": "When scheduled checks run, in the person's timeZone. Weekly needs a weekday (0 Sunday); monthly runs on the last day. Only when the person asks for a time.", "properties": {"hour": {"type": "integer", "minimum": 0, "maximum": 23}, "minute": {"type": "integer", "minimum": 0, "maximum": 59}, "weekday": {"type": "integer", "minimum": 0, "maximum": 6}, "timeZone": {"type": "string"}}},
+      "notify": {"type": "boolean", "description": "Notify the person when a keyword moves notifyThreshold places or more."},
+      "notifyThreshold": {"type": "integer", "minimum": 1, "maximum": 50},
+      "copyKeywordsFrom": {"type": "string", "description": "Another tracker's id: track its keywords (with pins and tags) in this market too."},
+      "competitors": {"type": "array", "items": {"type": "string", "maxLength": 253}, "maxItems": 10, "description": "Competitor domains whose positions each check reads from the same results, at no extra cost."}
+    } }
+  },
+  "update_rank_tracker": {
+    "description": "Change a tracker's devices, depth, schedule, schedule time, notifications or competitors (the full list), or archive it (archived true: it stops checking and keeps its history) or restore it. Its domain and market can't change: create another tracker (copyKeywordsFrom) for another place. Deleting is left to the person, in the app. Free.",
+    "input": { "type": "object", "additionalProperties": false, "required": ["trackerId"], "properties": {
+      "project": {"type": "string"},
+      "trackerId": {"type": "string"},
+      "devices": {"type": "string", "enum": ["desktop", "mobile", "both"]},
+      "serpDepth": {"type": "integer", "minimum": 10, "maximum": 100, "multipleOf": 10},
+      "scheduleInterval": {"type": "string", "enum": ["manual", "daily", "weekly", "monthly"]},
+      "scheduleTime": {"type": ["object", "null"], "additionalProperties": false, "properties": {"hour": {"type": "integer", "minimum": 0, "maximum": 23}, "minute": {"type": "integer", "minimum": 0, "maximum": 59}, "weekday": {"type": "integer", "minimum": 0, "maximum": 6}, "timeZone": {"type": "string"}}},
+      "notify": {"type": "boolean"},
+      "notifyThreshold": {"type": "integer", "minimum": 1, "maximum": 50},
+      "competitors": {"type": "array", "items": {"type": "string", "maxLength": 253}, "maxItems": 10},
+      "archived": {"type": "boolean"}
+    } }
+  },
+  "estimate_rank_tracker_cost": {
+    "description": "What one check of a tracker costs at most (two reads of every keyword and device; most cost a little over half), per month on its schedule, and the metrics lookup for keywords you plan to add (additionalKeywords: search operators like site: cost 5×). Show it to the person before run_rank_tracker or adding keywords to a scheduled tracker. Free.",
+    "input": { "type": "object", "additionalProperties": false, "required": ["trackerId"], "properties": {
+      "project": {"type": "string"},
+      "trackerId": {"type": "string"},
+      "additionalKeywords": {"type": "array", "items": {"type": "string"}, "maxItems": 5000},
+      "additionalKeywordCount": {"type": "integer", "minimum": 0, "maximum": 5000}
+    } }
+  },
+  "add_rank_tracking_keywords": {
+    "description": "Add keywords to a tracker (lowercased unless matchCase; ones it has are skipped; 5,000 at most). Volume, KD and CPC come from the project's saved keywords, else DataForSEO (about $0.012 + $0.00012 a keyword, Google Ads for a city; costUsd says). A scheduled tracker needs maxScheduledCheckUsd: the per-check estimate the person approved. Starts no check.",
+    "timeout": 120,
+    "input": { "type": "object", "additionalProperties": false, "required": ["trackerId", "keywords"], "properties": {
+      "project": {"type": "string"},
+      "trackerId": {"type": "string"},
+      "keywords": {"type": "array", "items": {"type": "string", "maxLength": 200}, "minItems": 1, "maxItems": 5000},
+      "matchCase": {"type": "boolean"},
+      "tags": {"type": "array", "items": {"type": "string", "maxLength": 40}, "maxItems": 20, "description": "Tags for the new keywords (saved keywords bring their own)."},
+      "maxScheduledCheckUsd": {"type": "number", "minimum": 0}
+    } }
+  },
+  "remove_rank_tracking_keywords": {
+    "description": "Remove keywords from a tracker, with their history. Ids come from get_rank_tracker. Free.",
+    "input": { "type": "object", "additionalProperties": false, "required": ["trackerId", "trackingKeywordIds"], "properties": {
+      "project": {"type": "string"},
+      "trackerId": {"type": "string"},
+      "trackingKeywordIds": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 5000}
+    } }
+  },
+  "tag_rank_tracking_keywords": {
+    "description": "Add and remove tags on a tracker's keywords, to group them (pages, topics, campaigns); get_rank_tracker filters by tag. Free.",
+    "input": { "type": "object", "additionalProperties": false, "required": ["trackerId", "trackingKeywordIds"], "properties": {
+      "project": {"type": "string"},
+      "trackerId": {"type": "string"},
+      "trackingKeywordIds": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 5000},
+      "addTags": {"type": "array", "items": {"type": "string", "maxLength": 40}, "maxItems": 20},
+      "removeTags": {"type": "array", "items": {"type": "string", "maxLength": 40}, "maxItems": 20}
+    } }
+  },
+  "pin_rank_tracking_keywords": {
+    "description": "Pin keywords to the top of a tracker (pinned false unpins). Free.",
+    "input": { "type": "object", "additionalProperties": false, "required": ["trackerId", "trackingKeywordIds"], "properties": {
+      "project": {"type": "string"},
+      "trackerId": {"type": "string"},
+      "trackingKeywordIds": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 5000},
+      "pinned": {"type": "boolean"}
+    } }
+  },
+  "run_rank_tracker": {
+    "description": "Start a rank check now (all keywords, or trackingKeywordIds). Spends DataForSEO credits: call estimate_rank_tracker_cost, show the person, and pass what they approved as maxCostUsd; a higher estimate is refused. One check per tracker: a running one is reported, not doubled. Usually takes about an hour, up to 2: poll get_rank_tracker.",
+    "timeout": 60,
+    "input": { "type": "object", "additionalProperties": false, "required": ["trackerId", "maxCostUsd"], "properties": {
+      "project": {"type": "string"},
+      "trackerId": {"type": "string"},
+      "maxCostUsd": {"type": "number", "minimum": 0},
+      "trackingKeywordIds": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 5000}
+    } }
+  },
+  "get_rank_history": {
+    "description": "A tracker's positions over its latest checks for one device, oldest first, per keyword (up to 120 checks). position null: not found in the results read; a check that got no result for a keyword has no point. Free.",
+    "input": { "type": "object", "additionalProperties": false, "required": ["trackerId"], "properties": {
+      "project": {"type": "string"},
+      "trackerId": {"type": "string"},
+      "device": {"type": "string", "enum": ["desktop", "mobile"]},
+      "runs": {"type": "integer", "minimum": 1, "maximum": 120, "description": "How many of the latest points per keyword. Default 12."},
+      "trackingKeywordId": {"type": "string"},
+      "offset": {"type": "integer", "minimum": 0},
+      "limit": {"type": "integer", "minimum": 1, "maximum": 500}
+    } }
+  },
+  "get_rank_movers": {
+    "description": "Rankings that moved: the biggest gains and drops (new and lost included) and the counts, for a tracker or the project's main one, compared with 1, 7, 30 or 90 days ago. For reports. Free.",
+    "input": { "type": "object", "additionalProperties": false, "properties": {
+      "project": {"type": "string"},
+      "trackerId": {"type": "string"},
+      "device": {"type": "string", "enum": ["desktop", "mobile"]},
+      "compare": {"type": "string", "enum": ["1d", "7d", "30d", "90d"]},
+      "limit": {"type": "integer", "minimum": 1, "maximum": 50}
+    } }
+  }
+}

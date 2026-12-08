@@ -101,7 +101,7 @@ describe('the service', () => {
     const store = new PackStore(dir)
     const vault = { encrypt: (b: Buffer) => b, decrypt: (b: Buffer) => b }
     const author = new AuthorKey(join(dir, 'packs'), vault)
-    const runtime = { problems: () => [], waiting: () => [], providerOf: () => null, usersOf: () => [], waitingPacks: () => [], allowAskingAgain: () => undefined, assetOptions: () => [], secretState: () => 'none', signInSummary: () => [], connectorSummary: () => [], tools: { reset: vi.fn() }, sandbox: { clear: vi.fn(async () => undefined) }, endTestRun: vi.fn() }
+    const runtime = { problems: () => [], waiting: () => [], providerOf: () => null, usersOf: () => [], waitingPacks: () => [], allowAskingAgain: () => undefined, assetOptions: () => [], secretState: () => 'none', signInSummary: () => [], jobStates: () => [], connectorSummary: () => [], tools: { reset: vi.fn() }, sandbox: { clear: vi.fn(async () => undefined) }, endTestRun: vi.fn() }
     const fetched: string[] = []
     const fetcher = vi.fn(async (url: string) => {
       fetched.push(url)
@@ -172,7 +172,7 @@ describe('a private index (the organisation’s, behind its sign-in)', () => {
     const vault = { encrypt: (b: Buffer) => b, decrypt: (b: Buffer) => b }
     const author = new AuthorKey(join(dir, 'packs'), vault)
     const signIns = { state: () => ({ signedIn: opts.signedIn, user: opts.signedIn ? 'ana@contoso.test' : null }), fresh: async () => ({ signedIn: opts.signedIn, user: null }), token: () => (opts.signedIn ? 'index-token' : null), signOut: vi.fn() }
-    const runtime = { problems: () => [], waiting: () => [], providerOf: () => null, usersOf: () => [], waitingPacks: () => [], allowAskingAgain: () => undefined, assetOptions: () => [], secretState: () => 'none', signInSummary: () => [], connectorSummary: () => [], signIns, tools: { reset: vi.fn() }, sandbox: { clear: vi.fn(async () => undefined) }, endTestRun: vi.fn() }
+    const runtime = { problems: () => [], waiting: () => [], providerOf: () => null, usersOf: () => [], waitingPacks: () => [], allowAskingAgain: () => undefined, assetOptions: () => [], secretState: () => 'none', signInSummary: () => [], jobStates: () => [], connectorSummary: () => [], signIns, tools: { reset: vi.fn() }, sandbox: { clear: vi.fn(async () => undefined) }, endTestRun: vi.fn() }
     const seen: Array<{ url: string; auth: string | null }> = []
     const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
       seen.push({ url, auth: new Headers(init?.headers).get('authorization') })

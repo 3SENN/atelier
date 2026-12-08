@@ -1,0 +1,218 @@
+{
+  "get_local_serp_results": {
+    "description": "The Google Maps or Local Finder results for one keyword searched from a coordinate (near, with zoom 12 ≈ a city) or a locationName such as \"Utrecht,Utrecht,Netherlands\". Rows carry rank (unpaid listings only), cid, placeId, rating, reviews, category, address and coordinates. Costs about $0.002 (Local Finder $0.002 per 10 results); cached a day. To map one business's rank across an area, use get_local_rank_grid.",
+    "timeout": 45,
+    "input": { "type": "object", "additionalProperties": false, "required": ["keyword"], "properties": {
+      "project": { "type": "string", "description": "Project id, name or domain. Defaults to the one used last." },
+      "keyword": { "type": "string", "minLength": 1, "maxLength": 120 },
+      "near": { "type": "object", "additionalProperties": false, "required": ["latitude", "longitude"], "properties": {
+        "latitude": { "type": "number", "minimum": -85, "maximum": 85 },
+        "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+        "zoom": { "type": "integer", "minimum": 4, "maximum": 18, "description": "Map zoom; 12 by default." }
+      } },
+      "locationName": { "type": "string", "maxLength": 200, "description": "Used when near is left out." },
+      "searchType": { "type": "string", "enum": ["maps", "local_finder"] },
+      "device": { "type": "string", "enum": ["mobile", "desktop"], "description": "Mobile by default, as get_local_rank_grid." },
+      "depth": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Results to fetch; 20 by default." },
+      "languageCode": { "type": "string", "maxLength": 10 }
+    } }
+  },
+  "search_local_businesses": {
+    "description": "Search Google business listings near a coordinate, filtered by name text (query), categories (slugs from list_business_categories), minimum rating or reviews, and claimed status (isClaimed false finds unclaimed listings). Use it for businesses you can't name yet: competitors, every location of a chain, prospects. Costs about $0.012 + $0.0004 per row; cached a day. When you know the business, get_business_profile is cheaper.",
+    "timeout": 45,
+    "input": { "type": "object", "additionalProperties": false, "required": ["near"], "properties": {
+      "project": { "type": "string" },
+      "query": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Text the business name contains. For a type of business, use categories." },
+      "near": { "type": "object", "additionalProperties": false, "required": ["latitude", "longitude"], "properties": {
+        "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+        "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+        "radiusKm": { "type": "number", "minimum": 1, "maximum": 199, "description": "5 by default." }
+      } },
+      "categories": { "type": "array", "items": { "type": "string", "maxLength": 120 }, "minItems": 1, "maxItems": 10 },
+      "minRating": { "type": "number", "minimum": 1, "maximum": 5 },
+      "minReviews": { "type": "integer", "minimum": 0 },
+      "isClaimed": { "type": "boolean" },
+      "sortBy": { "type": "string", "enum": ["relevance", "rating", "reviews"] },
+      "limit": { "type": "integer", "minimum": 1, "maximum": 50 },
+      "offset": { "type": "integer", "minimum": 0, "maximum": 1000 }
+    } }
+  },
+  "list_business_categories": {
+    "description": "Google Business category slugs (such as pizza_restaurant), most used first, for search_local_businesses; query matches part of a slug. Free.",
+    "input": { "type": "object", "additionalProperties": false, "properties": {
+      "query": { "type": "string", "minLength": 1, "maxLength": 80 },
+      "limit": { "type": "integer", "minimum": 1, "maximum": 200 }
+    } }
+  },
+  "get_business_profile": {
+    "description": "One Google Business Profile by exactly one of businessName, cid or placeId (near or locationCode narrows a name): categories, rating and its spread, address, phone, website, claimed status, hours, photos, attributes, review topics, and what a complete profile still lacks. The cheapest way to check that a profile exists. Saved in the app. Costs about $0.0054; cached a day (fresh: true refetches).",
+    "timeout": 45,
+    "input": { "type": "object", "additionalProperties": false, "properties": {
+      "project": { "type": "string" },
+      "businessName": { "type": "string", "minLength": 1, "maxLength": 200 },
+      "cid": { "type": "string", "minLength": 1, "maxLength": 64, "description": "From a get_local_serp_results row; the most precise." },
+      "placeId": { "type": "string", "minLength": 1, "maxLength": 256 },
+      "near": { "type": "object", "additionalProperties": false, "required": ["latitude", "longitude"], "properties": {
+        "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+        "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+        "radiusKm": { "type": "number", "minimum": 0.2, "maximum": 199, "description": "10 by default." }
+      } },
+      "locationCode": { "type": "integer", "description": "DataForSEO location code when near is left out; the project's market by default." },
+      "languageCode": { "type": "string", "maxLength": 10 },
+      "fresh": { "type": "boolean" }
+    } }
+  },
+  "get_business_reviews": {
+    "description": "Google reviews of a business (exactly one of businessName, cid, placeId), each with rating, author, text and the owner's reply, plus reply rate, median days to reply and unanswered 1-3 star reviews. Saved in the app. Usually done within the call; status processing returns a taskId to pass back in 30-60 s at no extra cost. Costs about $0.001 + $0.0015 per 10 reviews ($0.01 per 20 with includeOtherSources).",
+    "timeout": 45,
+    "input": { "type": "object", "additionalProperties": false, "properties": {
+      "project": { "type": "string" },
+      "businessName": { "type": "string", "minLength": 1, "maxLength": 200 },
+      "cid": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "placeId": { "type": "string", "minLength": 1, "maxLength": 256 },
+      "near": { "type": "object", "additionalProperties": false, "required": ["latitude", "longitude"], "properties": {
+        "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+        "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+        "radiusKm": { "type": "number", "minimum": 0.2, "maximum": 199 }
+      } },
+      "locationCode": { "type": "integer" },
+      "languageCode": { "type": "string", "maxLength": 10 },
+      "depth": { "type": "integer", "minimum": 10, "maximum": 200, "description": "Reviews to collect; 20 by default." },
+      "sortBy": { "type": "string", "enum": ["newest", "highest_rating", "lowest_rating", "relevant"], "description": "Ignored with includeOtherSources." },
+      "includeOtherSources": { "type": "boolean", "description": "Also the reviews Google shows from other sites (Tripadvisor, Yelp …). Costs more." },
+      "taskId": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Resume a call that answered processing. Free." }
+    } }
+  },
+  "get_business_updates": {
+    "description": "Posts (updates, offers, events) on a Google Business Profile, newest first, with days since the last post (exactly one of businessName, cid, placeId). Usually done within the call; status processing returns a taskId to pass back in 30-60 s at no extra cost. Costs about $0.003 + $0.0015 per 10 posts.",
+    "timeout": 45,
+    "input": { "type": "object", "additionalProperties": false, "properties": {
+      "project": { "type": "string" },
+      "businessName": { "type": "string", "minLength": 1, "maxLength": 200 },
+      "cid": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "placeId": { "type": "string", "minLength": 1, "maxLength": 256 },
+      "near": { "type": "object", "additionalProperties": false, "required": ["latitude", "longitude"], "properties": {
+        "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+        "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+        "radiusKm": { "type": "number", "minimum": 0.2, "maximum": 199 }
+      } },
+      "locationCode": { "type": "integer" },
+      "languageCode": { "type": "string", "maxLength": 10 },
+      "depth": { "type": "integer", "minimum": 10, "maximum": 100, "description": "Posts to collect; 10 by default." },
+      "taskId": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Resume a call that answered processing. Free." }
+    } }
+  },
+  "get_google_business_questions": {
+    "description": "Questions and answers on a Google Business Profile (exactly one of businessName, cid, placeId). Google stopped taking new questions in late 2025, so most profiles have none: run it only when Q&A evidence is needed. Costs about $0.0054 per 20 rows, the same when there are none; cached a day.",
+    "timeout": 45,
+    "input": { "type": "object", "additionalProperties": false, "properties": {
+      "project": { "type": "string" },
+      "businessName": { "type": "string", "minLength": 1, "maxLength": 200 },
+      "cid": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "placeId": { "type": "string", "minLength": 1, "maxLength": 256 },
+      "near": { "type": "object", "additionalProperties": false, "required": ["latitude", "longitude"], "properties": {
+        "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+        "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+        "radiusKm": { "type": "number", "minimum": 0.2, "maximum": 199 }
+      } },
+      "locationCode": { "type": "integer" },
+      "languageCode": { "type": "string", "maxLength": 10 },
+      "depth": { "type": "integer", "minimum": 1, "maximum": 100 }
+    } }
+  },
+  "get_local_rank_grid": {
+    "description": "Where a business ranks on Google Maps across an area: one Maps search per point of a square grid (3x3 = 9 searches, 5x5 = 25, 7x7 = 49) around center, matching target by cid, placeId or name. Gives each point's rank, result count and #1 business, a text grid (north up), a summary and who ranks most. Costs $0.0012 per point. On status processing, repeat the same call in a minute: within an hour it collects the same searches free. Shows in the app.",
+    "timeout": 60,
+    "input": { "type": "object", "additionalProperties": false, "required": ["keyword", "target", "center"], "properties": {
+      "project": { "type": "string" },
+      "keyword": { "type": "string", "minLength": 1, "maxLength": 120 },
+      "target": { "type": "object", "additionalProperties": false, "description": "The business to find in each result list; cid is the most reliable, name is used only without cid and placeId.", "properties": {
+        "cid": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "placeId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 }
+      } },
+      "center": { "type": "object", "additionalProperties": false, "required": ["latitude", "longitude"], "description": "Usually the storefront.", "properties": {
+        "latitude": { "type": "number", "minimum": -85, "maximum": 85 },
+        "longitude": { "type": "number", "minimum": -180, "maximum": 180 }
+      } },
+      "gridSize": { "type": "integer", "enum": [3, 5, 7], "description": "3 by default." },
+      "spacingKm": { "type": "number", "minimum": 0.25, "maximum": 10, "description": "Between neighbouring points; 2 by default." },
+      "device": { "type": "string", "enum": ["mobile", "desktop"] },
+      "zoom": { "type": "integer", "minimum": 4, "maximum": 18, "description": "Leave out: derived from spacingKm so ranks stay comparable." },
+      "languageCode": { "type": "string", "maxLength": 10 }
+    } }
+  },
+  "list_local_businesses": {
+    "description": "The businesses saved in the app for a project: tracked ones (keywords and grid) first, then profiles looked up, with rating, profile completeness and the latest check's average position and top-3 share. Free.",
+    "input": { "type": "object", "additionalProperties": false, "properties": {
+      "project": { "type": "string" },
+      "trackedOnly": { "type": "boolean" }
+    } }
+  },
+  "get_local_business": {
+    "description": "One saved business: its tracking settings, the latest grid per keyword as text (north up), check history, profile gaps, review stats and AI review themes. Collects results that are ready (free). Pass keyword or scanId for every point of one grid and who ranks there. Free.",
+    "input": { "type": "object", "additionalProperties": false, "required": ["business"], "properties": {
+      "project": { "type": "string" },
+      "business": { "type": "string", "description": "Its businessId, cid, place ID or name." },
+      "keyword": { "type": "string", "maxLength": 120 },
+      "scanId": { "type": "string", "maxLength": 128 },
+      "historyLimit": { "type": "integer", "minimum": 1, "maximum": 100 }
+    } }
+  },
+  "track_local_business": {
+    "description": "Track a business in the app: its Maps listing (cid or placeId, title, latitude and longitude from a get_local_serp_results or get_business_profile row), up to 20 keywords customers search (not the brand), and an area (neighborhood, town, city, metro) or gridSize and spacingKm around center (the storefront by default). Adds keywords to one already tracked. Free: nothing runs until run_local_check.",
+    "input": { "type": "object", "additionalProperties": false, "required": ["title", "latitude", "longitude", "keywords"], "properties": {
+      "project": { "type": "string" },
+      "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+      "cid": { "type": "string", "maxLength": 64 },
+      "placeId": { "type": "string", "maxLength": 256 },
+      "address": { "type": "string", "maxLength": 300 },
+      "category": { "type": "string", "maxLength": 120 },
+      "latitude": { "type": "number", "minimum": -85, "maximum": 85 },
+      "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+      "keywords": { "type": "array", "items": { "type": "string", "maxLength": 120 }, "minItems": 1, "maxItems": 20 },
+      "area": { "type": "string", "enum": ["neighborhood", "town", "city", "metro"], "description": "3x3 1 km, 3x3 2 km, 5x5 2 km or 5x5 5 km apart." },
+      "gridSize": { "type": "integer", "enum": [3, 5, 7] },
+      "spacingKm": { "type": "number", "minimum": 0.25, "maximum": 10 },
+      "center": { "type": "object", "additionalProperties": false, "required": ["latitude", "longitude"], "properties": {
+        "latitude": { "type": "number", "minimum": -85, "maximum": 85 },
+        "longitude": { "type": "number", "minimum": -180, "maximum": 180 }
+      } },
+      "languageCode": { "type": "string", "maxLength": 10 }
+    } }
+  },
+  "update_local_business": {
+    "description": "Change a tracked business: replace keywords, or addKeywords and removeKeywords, and its area, gridSize, spacingKm or center. Refused while a check runs. Free.",
+    "input": { "type": "object", "additionalProperties": false, "required": ["business"], "properties": {
+      "project": { "type": "string" },
+      "business": { "type": "string", "description": "Its businessId, cid, place ID or name." },
+      "keywords": { "type": "array", "items": { "type": "string", "maxLength": 120 }, "maxItems": 20 },
+      "addKeywords": { "type": "array", "items": { "type": "string", "maxLength": 120 }, "maxItems": 20 },
+      "removeKeywords": { "type": "array", "items": { "type": "string", "maxLength": 120 }, "maxItems": 20 },
+      "area": { "type": "string", "enum": ["neighborhood", "town", "city", "metro"] },
+      "gridSize": { "type": "integer", "enum": [3, 5, 7] },
+      "spacingKm": { "type": "number", "minimum": 0.25, "maximum": 10 },
+      "center": { "type": "object", "additionalProperties": false, "required": ["latitude", "longitude"], "properties": {
+        "latitude": { "type": "number", "minimum": -85, "maximum": 85 },
+        "longitude": { "type": "number", "minimum": -180, "maximum": 180 }
+      } }
+    } }
+  },
+  "delete_local_business": {
+    "description": "Delete a saved business from the app with its reviews and rank checks. Refused while a check runs. Free.",
+    "input": { "type": "object", "additionalProperties": false, "required": ["business"], "properties": {
+      "project": { "type": "string" },
+      "business": { "type": "string", "description": "Its businessId, cid, place ID or name." }
+    } }
+  },
+  "run_local_check": {
+    "description": "Check a tracked business's Maps rankings now: every keyword (or the keywords given) at every point of its grid. Spends keywords x points x $0.0012: show the person estimatePerCheck from get_local_business and pass what they approve as maxCostUsd; a higher cost is refused. A running check is reported, not doubled. Results come in over a few minutes; read them with get_local_business.",
+    "timeout": 60,
+    "input": { "type": "object", "additionalProperties": false, "required": ["business", "maxCostUsd"], "properties": {
+      "project": { "type": "string" },
+      "business": { "type": "string", "description": "Its businessId, cid, place ID or name." },
+      "keywords": { "type": "array", "items": { "type": "string", "maxLength": 120 }, "minItems": 1, "maxItems": 20, "description": "Only these tracked keywords." },
+      "maxCostUsd": { "type": "number", "minimum": 0 }
+    } }
+  }
+}

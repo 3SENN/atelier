@@ -1,0 +1,139 @@
+/* Copyright (c) 2026 The Atelier Authors. All rights reserved.
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
+ * You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* Projects, project settings, the setup flow and the context page. */
+.seo-projects-form {
+  max-width: 640px;
+}
+.seo-projects-problem {
+  color: var(--status-error);
+  margin: 0;
+}
+.seo-projects-problem:empty {
+  display: none;
+}
+/* Have a list of websites? (OpenSEO's several projects at once) */
+.seo-projects-bulk {
+  display: grid;
+  gap: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
+  padding-top: var(--space-3);
+}
+.seo-projects-bulk summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+.seo-projects-back {
+  display: inline-block;
+  margin-bottom: var(--space-2);
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+.seo-projects-back:hover {
+  color: var(--text-primary);
+}
+.seo-projects-steps {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-left: var(--space-5);
+}
+.seo-projects-steps li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.seo-projects-steps .is-done {
+  color: var(--status-success);
+}
+.seo-projects-steps .is-todo {
+  color: var(--text-tertiary);
+}
+.seo-projects-picks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.seo-projects-picks > li {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  padding: var(--space-2) var(--space-3);
+  border: var(--hairline) solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+}
+.seo-projects-picks ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+}
+/* Projects › Archived: a row per project with Restore and Delete. */
+.seo-projects-picks > .seo-projects-archived {
+  align-items: center;
+}
+/* Project settings: the note a rename shows when AI visibility follows the name. */
+.seo-projects-note {
+  margin: 0;
+}
+.seo-projects-note:empty {
+  display: none;
+}
+.seo-projects-keywords {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+}
+.seo-context-section {
+  display: grid;
+  gap: var(--space-1);
+}
+.seo-context-section .ax-textarea {
+  min-height: 120px;
+}
+.seo-context-meta {
+  display: flex;
+  gap: var(--space-2);
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.seo-context-meta .is-over {
+  color: var(--status-error);
+}
+.seo-context-dock {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: var(--hairline) solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-md);
+}
+.seo-context-log {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.seo-context-log li {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+.seo-context-log time {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  min-width: 84px;
+}
+.seo-context-log p {
+  flex: 1;
+  margin: 0;
+}

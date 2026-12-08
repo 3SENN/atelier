@@ -1,0 +1,229 @@
+/* Copyright (c) 2026 The Atelier Authors. All rights reserved.
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
+ * You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* Search Console and Analytics: what the shell's classes don't cover. Theme variables only, so dark mode follows. */
+
+.seo-google-connect__head {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  margin-bottom: var(--space-3);
+}
+.seo-google-connect__icon {
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+.seo-google-guide {
+  margin-top: var(--space-4);
+  border-top: var(--hairline) solid var(--border-subtle);
+  padding-top: var(--space-3);
+}
+.seo-google-guide summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.seo-google-guide__steps {
+  margin: var(--space-3) 0;
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-3);
+}
+.seo-google-guide__step p {
+  margin: var(--space-1) 0;
+  color: var(--text-secondary);
+}
+.seo-google-account {
+  display: inline-grid;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+}
+.seo-google-account > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+.seo-google-account__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+.seo-google-account__list > li,
+.seo-google-picker__account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.seo-google-picker__group + .seo-google-picker__group {
+  margin-top: var(--space-4);
+}
+.seo-google-picker__list {
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.seo-google-picker__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: var(--hairline) solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+}
+.seo-google-picker__text {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.seo-google-scope {
+  display: grid;
+  gap: var(--space-1);
+  margin-bottom: var(--space-4);
+}
+.seo-google-scope__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.seo-google-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-left: var(--space-3);
+  border: var(--hairline) solid var(--accent);
+  border-radius: var(--radius-pill);
+  background: var(--bg-selected);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.seo-google-textfilter {
+  display: flex;
+  gap: var(--space-2);
+}
+.seo-google-textfilter .ax-input {
+  flex: 1;
+}
+.seo-google-delta.is-up {
+  color: var(--status-success);
+}
+.seo-google-delta.is-down {
+  color: var(--status-error);
+}
+.seo-google-subhead {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0 0 var(--space-2);
+  color: var(--text-secondary);
+}
+.seo-google-moved__list {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-1);
+}
+.seo-google-moved__list li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.seo-google-link {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.seo-google-link:hover {
+  text-decoration: underline;
+}
+.seo-google-detail__key {
+  margin: var(--space-1) 0 var(--space-2);
+  overflow-wrap: anywhere;
+}
+.seo-google-kvs {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+.seo-google-kvs dt {
+  color: var(--text-secondary);
+}
+.seo-google-kvs dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.seo-google-urls {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+.seo-google-key code {
+  display: block;
+  font-size: 15px;
+  padding: var(--space-2) var(--space-3);
+  margin: var(--space-1) 0 var(--space-2);
+  background: var(--bg-muted);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+.seo-google-hosts {
+  list-style: none;
+  padding: 0;
+  margin: var(--space-3) 0 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.seo-google-by {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Search Console's tiles switch their chart on and off, as in OpenSEO. */
+.seo-stat > span {
+  display: block;
+}
+button.seo-stat {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+button.seo-stat[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--bg-selected);
+}
+button.seo-stat[aria-pressed='false'] .seo-chart__dot {
+  visibility: hidden;
+}
+.seo-chart__line[stroke='var(--text-tertiary)'] {
+  stroke-dasharray: 5 4;
+}
+.seo-google-move {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.seo-google-body[aria-busy='true'] {
+  opacity: 0.55;
+  transition: opacity 0.2s;
+}
+/* The dashboard's Search Console card is narrow: two tiles a row. */
+.seo-dashboard-card .seo-stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}

@@ -779,7 +779,9 @@ packs*).
   `atelier.permissions.request({ network: ['api.example.com'] })` shows the same
   plain-words lines, and the answer is remembered and revocable in the app's
   details. An app installs with a short card and grows when the person wants
-  what it offers.
+  what it offers. An app that works on whatever site the person names (an
+  audit, a feed reader) sets `optionalPermissions.anyHost` and asks for those
+  websites by name as they come up.
 - **Developer mode.** Packs › *Load a folder…* (wherever the organisation
   allows sideloading): the pack runs straight from a folder on disk, reloads
   when a file changes and needs no signature. Nothing loaded this way is
@@ -842,7 +844,14 @@ field tool, onboarding and training. What a business needs on top:
   most 4; and a host never gets both a sign-in and a secret in
   `Authorization`. The review says "Signs you in to login.example.com and sends
   that sign-in to api.example.com"; an update that changes the issuer or the
-  hosts asks again. A test run never signs in.
+  hosts asks again. A test run never signs in. With `"accounts": "many"` (and
+  the `openid` scope) the person may sign in with several accounts, kept
+  apart: `status()` lists them as `accounts: [{ id, user, signedIn }]`,
+  `signIn` adds one, `signOut('corp', account)` forgets one, and
+  `atelier.fetch(url, { account })` picks whose token a request carries (none:
+  the first account's; an id the pack doesn't have: no token). The review says
+  so, and the pack's page lists each account with its own Sign out; see
+  [packs.md](packs.md) › More than one account.
 - `connectors`: the person's MCP connectors, used by the app, so a tool
   builds on what is already connected. The manifest names them in
   `permissions.connectors` by directory id (`atlassian`, `github`) or a
@@ -902,9 +911,11 @@ field tool, onboarding and training. What a business needs on top:
   - `PackPermissionCeiling`: how far no pack may go: `network` and `sites` (the
     hosts allowed), `model`, `files`, `notifications`, `clipboard`,
     `pageScripts`, `secrets`, `localConnectors`, `connectors` (the ones packs
-    may use), `server` (`false`: no app runs a web server) and `serverLan`
-    (`false`: web servers on this computer only, never on the Wi-Fi); optional
-    permissions count;
+    may use), `server` (`false`: no app runs a web server), `serverLan`
+    (`false`: web servers on this computer only, never on the Wi-Fi), `anyHost`
+    (websites the person names), `render` (pages in a hidden browser), `jobs`
+    (background jobs) and `companion` (questions handed to the companion);
+    optional permissions count;
   - `PackSideloading`: `false` lets packs in only from indexes; the Packs page
     then offers no file, link or folder install and says why;
   - `AppConfig`: per pack, the values of its `env` (tenant address, feature
@@ -988,6 +999,12 @@ Unchanged from packs:
 - no Node;
 - no navigation away and no pop-ups;
 - no cookies, and partitions are never browsing sessions;
+- no referrer of the page: Chromium sends none from the pack's own scheme, so a
+  request to one of the pack's hosts names the project instead
+  (`Referer: <the project's repository>/`, `withPackReferer` in
+  `src/main/packs/sandbox.ts`), never the pack or the page. Some public
+  services need one: OpenStreetMap's tile servers answer requests without it
+  with an "Access blocked" picture;
 - the agent never acts inside an app;
 - every bridge call is checked in main.
 
@@ -1148,11 +1165,15 @@ messages from main on the same bridge.
 | `atelier.rooms.create()`, `join(code)`, `room.send/on/leave` | planned |
 | `atelier.pad.pair()`, `pad.on(event)`, `pad.vibrate(ms)` | planned |
 | `atelier.open(url)` | the host in `network` |
+| `atelier.companion.draft(text)` | `permissions.companion`: right after a click, opens the person's companion beside the app with the text in a new chat's composer, marked as from the pack; never sends, never reads a chat; up to 4,000 characters, 5 a minute; see [packs.md](packs.md) › Questions for your companion |
 | `fetch`, `WebSocket`, `EventSource`, images to your own hosts | the host in `network` (normal CORS; the origin is `atelier-pack://<pack id>`) |
-| `atelier.fetch(url, init)` | the host in `network` (from main: no CORS, no cookies) |
+| `atelier.fetch(url, init)` | the host in `network`, or a website the person allowed under `anyHost` (from main: no CORS, no cookies; `maxBytes` up to 16 MB, `timeout` up to 120 s, `redirect: 'manual'`, the answer's `ms`; `account` picks one account of a sign-in with `accounts: "many"`) |
+| `atelier.permissions.request(asked)`, `has(asked)` | `optionalPermissions` (`network` may name websites the person types when the manifest sets `anyHost`; see [packs.md](packs.md) › Websites you name) |
+| `atelier.render(url, { timeout, device })` | `permissions.render`: the page's HTML once its scripts ran, in a hidden browser without the person's sign-ins; see [packs.md](packs.md) › Rendering pages |
+| `atelier.jobs.run(id?)` | a job in `contributes.jobs`; see [packs.md](packs.md) › Background jobs |
 | `atelier.env.NAME` | – (the manifest's `env`; a linked folder's `.env` while you develop) |
 | `atelier.secrets.status()`, `request(id)` | the key in `secrets` (whether it has a value, never the value) |
-| `atelier.auth.status()`, `signIn(id)`, `signOut(id)` | the sign-in in `auth` (who is signed in, never a token) |
+| `atelier.auth.status()`, `signIn(id)`, `signOut(id, account?)` | the sign-in in `auth` (who is signed in, never a token; `accounts: "many"` lists each account) |
 | `atelier.connectors.status()`, `tools(ref)`, `call(ref, tool, input)`, `connect(ref)` | the connector in `permissions.connectors` (each tool as the person set it) |
 | `atelier.log(...values)` | – |
 | `atelier.test.ready(state)` | – (read by playtests; ignored otherwise) |

@@ -1,0 +1,111 @@
+{
+  "get_report_format": {
+    "description": "The current SEO report format: the page's shape (verdict, plan, moves, data), the writing rules, the title rules, the report Markdown syntax and a starter report to copy. Call it once before writing a report for save_report; it replaces any older format in a skill file. Free.",
+    "input": { "type": "object", "properties": {}, "additionalProperties": false }
+  },
+  "save_report": {
+    "description": "Saves a finished report, written in the format get_report_format returns, to a project, where the person reads, prints and exports it. Check the project's reports first (get_project_context lists recent ones, list_reports all) and pass reportId to replace one instead of making a near-duplicate; a title already used in the project is refused. Answers { reportId, url, created }. Free.",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id, name or domain. Omit for the project used last." },
+        "title": { "type": "string", "maxLength": 120, "description": "Report type, then its subject, e.g. \"Keyword research: self-hosted apps\" or just \"SEO audit\". No date unless list_reports shows the title is taken by an earlier report this one does not replace: then add the month, e.g. \"SEO audit, December 2026\". Never a generic \"SEO report\"." },
+        "summary": { "type": "string", "maxLength": 2500, "description": "Markdown: the verdict, the top action and its benefit, then the key numbers. This is what list_reports returns and what you read instead of the report." },
+        "markdown": { "type": "string", "description": "The whole report in report Markdown (get_report_format): no HTML, no # title. Aim under 40 KB; the limit is 300 KB. A block left open is refused as stopped early." },
+        "reportId": { "type": "string", "description": "Omit to make a new report. Pass an id from list_reports to replace that report; the old text is gone." },
+        "skill": { "type": "string", "maxLength": 60, "description": "The skill you are running, e.g. seo-audit. The report list shows it." },
+        "templateId": { "type": "string", "description": "The report template you followed, from list_report_templates. Only when you followed it." },
+        "byline": { "type": "string", "maxLength": 200, "description": "Who it is prepared for and by, when a template names it. Omit for the app's own byline." },
+        "footer": { "type": "string", "maxLength": 300, "description": "A sign-off line under the report, when a template names one." }
+      },
+      "required": ["title", "summary", "markdown"],
+      "additionalProperties": false
+    }
+  },
+  "get_report": {
+    "description": "Reads one saved report: title, skill, who saved it, size, the full summary and its link in the app. The cheap way to see what a report says before revising it; pass includeMarkdown only to edit a passage. Free.",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id, name or domain. Omit for the project used last." },
+        "reportId": { "type": "string", "description": "Report id from list_reports or save_report." },
+        "includeMarkdown": { "type": "boolean", "description": "Include the report's Markdown. Leave it off unless you will change the report." }
+      },
+      "required": ["reportId"],
+      "additionalProperties": false
+    }
+  },
+  "list_reports": {
+    "description": "A project's saved reports, newest change first: id, title, skill, template, who saved it, when, size and a summary preview. Call it before save_report and reuse the id of a report you are redoing, so the project keeps one good report per job. Free.",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id, name or domain. Omit for the project used last." },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Reports per page. Default 20." },
+        "offset": { "type": "integer", "minimum": 0, "description": "Rows to skip. Omit for the first page." }
+      },
+      "additionalProperties": false
+    }
+  },
+  "delete_report": {
+    "description": "Deletes one saved report for good. Audits, templates and the project context are kept. Free. Only when the person asks.",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id, name or domain. Omit for the project used last." },
+        "reportId": { "type": "string", "description": "Report id from list_reports." }
+      },
+      "required": ["reportId"],
+      "additionalProperties": false
+    }
+  },
+  "list_report_templates": {
+    "description": "A project's report templates: reusable briefs (audience, sections in order, tone, sign-off) that replace a skill's default sections. Use one only when the person names it or asks for the kind of report it describes, and pass its id to save_report as templateId. Free.",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id, name or domain. Omit for the project used last." }
+      },
+      "additionalProperties": false
+    }
+  },
+  "save_report_template": {
+    "description": "Saves a reusable report brief as a template in a project, only when the person asks for one or agrees. Call list_report_templates first and pass templateId to edit one instead of making a near-duplicate; a name already used is refused. Ten per project. Free.",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id, name or domain. Omit for the project used last." },
+        "templateId": { "type": "string", "description": "Omit to make a new template; pass an id to replace that one." },
+        "name": { "type": "string", "maxLength": 80, "description": "What the person will ask for by name, e.g. \"Client-ready audit summary\"." },
+        "description": { "type": "string", "maxLength": 200, "description": "One line saying when to use it: name the occasion, not the format." },
+        "instructions": { "type": "string", "maxLength": 3000, "description": "Markdown: the audience, the sections in order, the tone, the sign-off, and optionally a line \"Accent: #1C4ED8\". Replaces the skill's sections and tone, never the report format." }
+      },
+      "required": ["name", "description", "instructions"],
+      "additionalProperties": false
+    }
+  },
+  "delete_report_template": {
+    "description": "Deletes one report template from a project. Reports written with it are kept. Free.",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id, name or domain. Omit for the project used last." },
+        "templateId": { "type": "string", "description": "Template id from list_report_templates." }
+      },
+      "required": ["templateId"],
+      "additionalProperties": false
+    }
+  },
+  "export_report": {
+    "description": "Makes a saved report into one self-contained HTML file (no scripts, nothing loaded from elsewhere) that opens in any browser and prints well, and hands it back as a file. Use it only when the person wants a file to send or keep. Free.",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": { "type": "string", "description": "Project id, name or domain. Omit for the project used last." },
+        "reportId": { "type": "string", "description": "Report id from list_reports or save_report." }
+      },
+      "required": ["reportId"],
+      "additionalProperties": false
+    }
+  }
+}

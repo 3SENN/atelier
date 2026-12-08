@@ -93,6 +93,18 @@ export function loadDraft(key: string): Promise<string> {
   return drafts.hydrate(key)
 }
 
+// A pack's question waiting in a new chat (atelier.companion.draft): the pack's name, which the composer shows until the text is sent or cleared.
+const draftOrigins = new Map<string, string>()
+
+export function draftOrigin(key: string): string | null {
+  return draftOrigins.get(key) ?? null
+}
+
+export function setDraftOrigin(key: string, from: string | null): void {
+  if (from) draftOrigins.set(key, from)
+  else draftOrigins.delete(key)
+}
+
 // DS-65: expanding the panel hands the chat over. The tab the panel sat beside
 // becomes the chat page, with its own web page shown as the side pane (one
 // tab, not split view), and the panel closes. The draft, the scroll position

@@ -1,0 +1,10 @@
+[
+  ["key", "Add your DataForSEO key", "Keyword, ranking and backlink data come from your own DataForSEO account."],
+  ["context", "Tell it about your business", "Draft the overview, competitors and topics from your website.", "project-settings/setup"],
+  ["keywords", "Get keyword ideas", "Start from one keyword and see what people search for.", "keywords"],
+  ["rank", "Track your rankings", "See where you rank for the keywords that matter, every week.", "rank"],
+  ["audit", "Audit your site", "Find broken links, missing tags and indexing problems.", "audit"],
+  ["google", "Connect Google", "Real clicks and impressions from Search Console, free.", "search-console"],
+  ["companion", "Ask your companion", "It can do all of this for you and write it up as a report.", "#/companion"],
+  ["projects", "Working on several websites?", "Add another project, or a list of them at once.", "#/projects?new=1"]
+]

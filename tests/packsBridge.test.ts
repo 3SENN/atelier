@@ -216,7 +216,7 @@ describe('installing, trust and updates', () => {
     const author = new AuthorKey(join(dir, 'packs'), vault)
     const other = new AuthorKey(tmp(), vault)
     const trusted = new TrustedKeys(join(dir, 'packs'))
-    const runtime = { problems: () => [], waiting: () => [], providerOf: () => null, usersOf: () => [], waitingPacks: () => [], allowAskingAgain: () => undefined, assetOptions: () => [], signInSummary: () => [], connectorSummary: () => [], tools: { reset: vi.fn() }, sandbox: { clear: vi.fn(async () => undefined) }, endTestRun: vi.fn(), openPanel: vi.fn() }
+    const runtime = { problems: () => [], waiting: () => [], providerOf: () => null, usersOf: () => [], waitingPacks: () => [], allowAskingAgain: () => undefined, assetOptions: () => [], signInSummary: () => [], jobStates: () => [], connectorSummary: () => [], tools: { reset: vi.fn() }, sandbox: { clear: vi.fn(async () => undefined) }, endTestRun: vi.fn(), openPanel: vi.fn() }
     const service = createPacksService({
       store,
       runtime: runtime as never,

@@ -1,0 +1,29 @@
+{
+  "intro": "Your companion can do the research for you, in any chat: it uses this app’s data and saves what it finds here.",
+  "howTo": ["Ask in your own words, such as “audit my site” or “which keywords should I write about?”. Or start a skill by its name with a slash, as in the examples below. Your companion reads each project’s Context first, so tell it about your business once on that page or with /seo-project-setup.", "Finished work is saved as a report on the project’s Reports page, where you can read, print and export it."],
+  "costs": "Lookups are paid from your own DataForSEO account, and Atelier adds nothing. Your companion asks before a run that costs much, checks the research log so it doesn’t buy the same thing twice, and you can see every cent under Settings › Spending. Its own thinking uses your Atelier model.",
+  "skills": [
+    ["seo-coach", "A friendly coach: where your site stands and the one thing to do next.", "/seo-coach What should I work on this week?"],
+    ["seo-project-setup", "An interview about your business, goals, competitors and key pages, saved to the project’s context.", "/seo-project-setup Set up my project for acme.com"],
+    ["keyword-research", "Search ideas from a few seed topics, with volume, difficulty and intent, and which to target.", "/keyword-research Find keywords for invoicing software for freelancers"],
+    ["keyword-clustering", "Groups keywords by intent and maps each group to a page you have or should make.", "/keyword-clustering Cluster my saved keywords into pages"],
+    ["competitor-analysis", "One competitor’s keywords, content themes, links and the gaps you can take.", "/competitor-analysis What does example.com rank for that I don’t?"],
+    ["competitive-landscape", "Who wins in your market, and which content and links work for them.", "/competitive-landscape Who are my real competitors in search?"],
+    ["link-prospecting", "Sites likely to link to you, how to reach them, and outreach drafts.", "/link-prospecting Find link prospects for my pricing guide"],
+    ["seo-audit", "Crawls your site and explains the problems and improvements worth making.", "/seo-audit Audit my site and tell me what to fix first"],
+    ["local-seo", "Your Google Business Profile against local competitors, and a map of where you show up.", "/local-seo How visible is my bakery on Google Maps?"],
+    ["ai-prompt-research", "The questions people ask AI assistants about your market, and which to track.", "/ai-prompt-research What do people ask ChatGPT about project management tools?"],
+    ["ai-visibility-audit", "Why AI answers name competitors instead of you, and what to change.", "/ai-visibility-audit Why doesn’t ChatGPT recommend us?"],
+    ["seo-report", "Writes what a skill found as a report in the app. The other skills use it for you.", "/seo-report Write this week’s SEO report"]
+  ],
+  "services": [
+    ["seo-projects", "Your projects and what each one knows: business, goal, competitors, key pages and a research log. Free."],
+    ["seo-research", "Keyword ideas and metrics, search results, domain overviews and backlinks. Paid per lookup."],
+    ["seo-rank-tracking", "Where your site ranks for its keywords, checked on a schedule. Paid per check."],
+    ["seo-audit", "Crawls your site for SEO problems; the crawl is free, page speed scores are paid."],
+    ["seo-ai-visibility", "How ChatGPT, Gemini, Claude, Perplexity and Google’s AI answers mention you. Paid per answer."],
+    ["seo-local", "Google Maps results, rank grids, business profiles and reviews. Paid per lookup."],
+    ["seo-google", "Your Search Console and Analytics, once you sign in with Google. Free."],
+    ["seo-reports", "Saving, reading and exporting reports, and your report templates. Free."]
+  ]
+}

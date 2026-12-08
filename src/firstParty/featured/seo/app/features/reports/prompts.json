@@ -1,0 +1,15 @@
+{
+  "prompts": [
+    ["/seo-audit Audit {site} and save what to fix first as a report", "SEO audit"],
+    ["/competitor-analysis Compare {site} with its biggest competitor and save a report", "Competitor analysis"],
+    ["/keyword-research Find keywords {site} could rank for and save a report", "Keyword research"]
+  ],
+  "ask": {
+    "coach": "/seo-coach Where does {site} stand, and what should I do next?",
+    "setup": "/seo-project-setup Interview me about {site} and fill in what its context is missing.",
+    "report": "/seo-coach Read my report “{title}” for {site} and tell me what to do first.",
+    "projects": "Set up a separate SEO project for each website below. List my projects first and reuse matches, so there are no duplicates. Set the country and language for each site, and ask me about anything missing.",
+    "list": "- Project name, website, country, language"
+  },
+  "example": "Audience: the client's marketing lead, not technical.\nSections, in order: Where we are / What we did this month / What moved / What to expect next.\nTone: plain and confident. Explain every SEO term. No exclamation marks.\nSign off as: Acme SEO\nAccent: #1C4ED8"
+}

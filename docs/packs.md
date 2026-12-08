@@ -106,7 +106,8 @@ Rules, all checked by `validatePack` (`src/main/packs/manifest.ts`):
 - `sites` may be `["*"]`: every web site (never sign-in pages), shown as its
   own line. A tweak always names its sites.
 - Only panels, apps, tools and cards may use `network`, `model`,
-  `notifications` and `clipboard`; `pageScripts` needs a tweak with `js`.
+  `notifications` and `clipboard`; `pageScripts` needs a tweak with `js`;
+  `companion` needs an app or a panel.
 - `secrets` (manifest version 2): keys the person enters, which Atelier adds to
   requests to their hosts and the pack's code never reads; `env`: public values
   its pages read as `atelier.env`. The rules are in [apps.md](apps.md) › Your own
@@ -165,11 +166,15 @@ lines the install card shows, each with a level:
 
 - *info*: adds skills, themes, companions, routine templates, commands.
 - *notice*: changes how listed sites look; shows notifications; copies to the clipboard;
-  asks you for a key and says where it goes (`secrets`); runs a small web server
-  on this computer (`server`).
+  suggests questions for your companion, which you read and send yourself
+  (`companion`); asks you for a key and says where it goes (`secrets`); runs a small web server
+  on this computer (`server`); opens pages in a hidden browser without your
+  sign-ins (`render`); works in the background while Atelier is open, and how
+  often (`contributes.jobs`).
 - *warning*: reads pages on listed sites; runs scripts on listed sites; uses your
   model account (`model`); adds a connector; adds agent tools; runs a web server
-  that phones and computers on your Wi-Fi can open (`server.lan`).
+  that phones and computers on your Wi-Fi can open (`server.lan`); may ask to
+  reach websites you name (`optionalPermissions.anyHost`).
 - *danger*: can read listed sites **and** send data to listed network hosts; a
   connector that runs a program on this Mac.
 
@@ -219,11 +224,15 @@ Each pack gets `persist:atelier-pack-<id>`, served only from its own files at
 | `atelier.page.info()` | the page's host in `sites` (url and title, else null) |
 | `atelier.page.text()` | the page's host in `sites` (visible text, 100 KB cap) |
 | `atelier.page.query(selector)` | the page's host in `sites` (text of up to 50 matches) |
-| `atelier.fetch(url, init)` | the host in `network` (main fetches, no cookies, 5 MB, 20 s; a key in `secrets` for that host goes on, hop by hop) |
+| `atelier.fetch(url, init)` | the host in `network`, or a website you allowed under `anyHost` (main fetches, no cookies, 5 MB or `maxBytes` up to 16 MB, 20 s or `timeout` up to 120 s for the whole request; redirects followed up to 5 hops, or handed back with `redirect: 'manual'`; the answer has `ms`; a key in `secrets` for that host goes on, hop by hop, never to a website you named) |
+| `atelier.permissions.request(asked)`, `has(asked)` | `optionalPermissions` (`request` asks you once, a refusal holds for the session; `has` only checks) |
+| `atelier.render(url, { timeout, device })` | `render`, and the host in `network` or a website you allowed (see [Rendering pages](#rendering-pages)) |
+| `atelier.jobs.run(id?)` | a job in `contributes.jobs` (runs it within seconds) |
 | `atelier.notify({ title, body })` | `notifications` |
 | `atelier.ask(prompt, { system })` | `model` (a one-shot call on your chosen engine) |
 | `atelier.clipboard.write(text)` | `clipboard` |
 | `atelier.open(url)` | the host in `network` (an address can carry what a pack read; 5 a minute) |
+| `atelier.companion.draft(text)` | `companion` (an app's or panel's page, right after a click; see [Questions for your companion](#questions-for-your-companion)) |
 | `atelier.log(...values)` | – (the pack's log) |
 | `atelier.tools.serve(handler)` | – (the tool host only) |
 | `atelier.server.start/stop/status/onRequest/onConnection/onStop/broadcast/sockets` | `server` (an app's own pages; see [A web server of its own](#a-web-server-of-its-own)) |
@@ -233,6 +242,27 @@ own tab for a tool (else the front window's tab). Pages in private windows are
 never read. A read is refused while the page is still loading, and the script
 reports the address it actually ran on, which is checked again, so a page that
 moved on (a redirect, a click) is never read.
+
+### Questions for your companion
+
+A pack whose work the companion does in chat (the SEO pack's coach, a report to
+talk through) can hand you a question to ask. `atelier.companion.draft(text)`
+opens your companion beside the page with a new chat, the text in its composer
+and a line under it: "From {pack}. Read it, then send it if you want to." It
+never sends; your send button does. It needs `"companion": true` in
+`permissions`. The review card shows it as a notice line, an update that adds
+it asks again, and turning the pack off takes it back. The rules:
+
+- Only an app's or panel's page may call it, right after a click or key press
+  in that page, while the page is on screen in a window that isn't private.
+  Tools, services, jobs and tests are refused.
+- The text is 1 to 4,000 characters; 5 a minute per pack. Each call is in the
+  pack's audit log.
+- It makes a new, empty chat, so nothing you were typing is touched, and it
+  returns nothing: the pack never learns the chat, reads it, or hears whether
+  you sent it.
+- A pack that wants an answer itself uses `atelier.ask` (`model`), which shows
+  its own line.
 
 ### Tools
 
@@ -244,6 +274,151 @@ times out after 60 s; the host closes after 5 idle minutes (30 seconds, and
 at once when it starts, while the memory or energy saver holds back), and at
 most four hosts are open at once. Results are untrusted content to the model,
 capped like every client tool.
+
+### Websites you name
+
+Some packs work on whatever site you point them at: an SEO audit of your own
+site, a feed reader, a link checker. Listing every host up front is impossible,
+and `"*"` in `network` is refused. Such a pack sets
+`"optionalPermissions": { "anyHost": true }` instead, and asks while it runs:
+
+```js
+const { granted } = await atelier.permissions.request({ network: ['shop.example.nl', 'www.shop.example.nl'] })
+```
+
+- The prompt names each host. A host must be an exact public name: no
+  wildcard, address, port, single label or local name (`localhost`, `.local`,
+  `.lan`, `.internal`, `home.arpa` and the like), at most 10 a question and 300
+  in all.
+- A granted website is reached only through `atelier.fetch` and
+  `atelier.render`, never straight from the page: it isn't in the CSP or the
+  session's allowed hosts. No key, sign-in token or cookie ever goes to it.
+- Each request resolves the name as its connection opens and refuses an
+  answer that points at this computer, a private or shared network,
+  link-local, multicast or another reserved range (IPv4 and IPv6, mapped forms
+  too), so a name can't be turned on your router or a cloud metadata address,
+  not even by changing its answer between requests.
+- A pack that reads or changes pages (`sites`, `pageScripts`) can't ask for
+  `anyHost`: it could send what it read anywhere you named.
+- The review card warns that it may ask; the pack's page lists every website
+  you allowed with Take back, and Take back under Allowed later takes back all
+  of them. A new version keeps them only while it still asks for `anyHost`.
+- `atelier.permissions.has({ network: [...] })` says whether they are allowed
+  already, without asking.
+
+### Rendering pages
+
+`atelier.render(url, { timeout, device })` (permission `render`) loads a page
+in a hidden window, lets its scripts run, and answers
+`{ url, status, title, html, ms }`: the address it ended on, the HTTP status,
+the title and the HTML as it then stands (3 MB at most). It is for tools that
+must see a page the way a browser does, such as an audit checking what
+JavaScript adds.
+
+- Only pages the pack may already reach: a host in `network` or a website you
+  allowed.
+- The window lives in a throwaway in-memory session of the pack's own: none
+  of your cookies, sign-ins, storage or permissions, and what one page leaves
+  behind is cleared before the next. Pop-ups, downloads, dialogs and sound are
+  off.
+- None of its requests may reach this computer or your network: each host is
+  resolved and refused when it points at a private address.
+- `device: 'mobile'` loads it as a phone would. 30 s by default, 60 s at most;
+  two pages load at a time, and ten more may wait.
+
+### Background jobs
+
+`contributes.jobs` lists work a pack does on its own while Atelier is open, up
+to four jobs:
+
+```json
+"jobs": [{ "id": "checks", "name": "Scheduled rank checks", "module": "svc/jobs.js", "every": 15 }]
+```
+
+- The module (outside any app folder) exports `async function run(ctx)` and
+  runs in the pack's tool host as `job:<id>`, with the pack's own permissions.
+- It runs about every `every` minutes (15 at least, a week at most; twice as
+  long while the energy saver holds back), the first time a minute after
+  Atelier starts, so a run missed while it was closed happens once, soon.
+  Nothing runs while Atelier is closed or the pack is off.
+- It answers a short line, or `{ summary, again }`. `again: true` means work
+  is left (a crawl, results still coming in): it runs again within seconds.
+  `again` may instead be the seconds to wait first (`again: 120` while results
+  come in), at most the job's `every`. Either way it runs again 120 times in a
+  row at most, then waits for its next turn. Keep each run short
+  and keep its state in storage, since a run shares the pack's tool host and
+  stops after 60 s.
+- `atelier.jobs.run(id?)` runs it within seconds, after the app queued work.
+- The review card says it works in the background and how often; the pack's
+  page shows when each job last ran, what it said or why it failed, and Run now.
+
+### Services with many methods
+
+A service's `methods` may name a JSON file in the pack instead
+(`"methods": "svc/research.methods.json"`), holding the same object; it is read
+into the manifest when the pack is checked, so the manifest stays readable and
+under 64 KB. A method may set `"timeout"` in seconds (300 at most) when it
+truly needs longer than 30 s; prefer starting the work and a method that
+reports on it, since a pack's tool host runs one call at a time.
+
+### Sign-ins with your own client
+
+Some providers give each app a client, but not one Atelier could ship for
+every pack: Google's desktop clients come with a secret, and sensitive scopes
+need the app verified. Such a sign-in sets `"client": "person"` instead of
+`clientId`:
+
+```json
+"auth": [{ "id": "google", "name": "Google account", "issuer": "https://accounts.google.com", "client": "person",
+  "scopes": ["openid", "email", "https://www.googleapis.com/auth/webmasters.readonly"],
+  "params": { "access_type": "offline", "prompt": "consent" }, "hosts": ["www.googleapis.com"] }]
+```
+
+- The pack's page asks for the client ID and secret the person made at the
+  provider; they go to the system keychain, the secret only ever to the
+  provider's token endpoint. Sign in stays off until a client is there, and a
+  new client signs the old sign-in out.
+- `params` adds authorization parameters the provider needs (10 at most).
+  The ones the sign-in sets itself (`client_id`, `redirect_uri`, `state`,
+  `scope`, `code_challenge`, `response_type` and the like) can't be changed.
+
+### More than one account
+
+An agency reads a Search Console per client, often under a Google account per
+client. A sign-in that sets `"accounts": "many"` lets the person sign in with
+as many accounts as they like (25 at most), each kept apart:
+
+```json
+"auth": [{ "id": "google", "name": "Google account", "issuer": "https://accounts.google.com", "client": "person",
+  "scopes": ["openid", "email", "https://www.googleapis.com/auth/webmasters.readonly"], "accounts": "many",
+  "params": { "access_type": "offline", "prompt": "consent" }, "hosts": ["www.googleapis.com"] }]
+```
+
+- It needs the `openid` scope: Atelier tells accounts apart by the ID token's
+  subject. Each account gets an id Atelier makes from it (16 hex characters,
+  a hash with the pack's id, so another pack sees another id for the same
+  person); it holds no token and no email.
+- `atelier.auth.status()` gives `{ google: { signedIn, user, accounts: [{ id,
+  user, signedIn }] } }`, the first account signed in first. `signedIn` is
+  true while any account works; an account whose sign-in the provider ended
+  stays listed with `signedIn: false`, so the app can say which one to sign in
+  again.
+- `atelier.auth.signIn('google')` adds an account (the provider asks which:
+  Atelier adds OpenID Connect's `prompt=select_account`) and resolves with its
+  `account`; signing in with an account already there keeps its id.
+  `atelier.auth.signOut('google', account)` forgets that account only;
+  without an account, every one.
+- A request names the account whose token it carries:
+  `atelier.fetch(url, { account })`. One without an account, and an app page's
+  own `fetch()`, carry the first account's. An account the pack doesn't have
+  sends no token, never another account's; one account's token is taken off
+  a request to any other host like any token.
+- A sign-in kept from before a pack set `"many"` becomes its first account, so
+  nobody signs in again. The pack's page lists each account with its own Sign
+  out, Sign in again for one that ended, and Add another account.
+- The review says "Signs you in to accounts.google.com, with more than one
+  account if you like"; an update that starts asking for more than one asks
+  again.
 
 ## A web server of its own
 
@@ -480,8 +655,11 @@ the kit build, listed in `FEATURED_PACKS` (`src/shared/packs.ts`).
 - **Nothing until added.** Browse shows them under Featured, above the
   community indexes and offline too. Until someone adds one, Atelier reads only
   its manifest: no files in memory, no partition, nothing running.
-- **One click.** Add switches it on with no review: it comes inside the app,
-  signed with it. It then loads like an installed pack (its app's files are
+- **One click.** Add switches it on: it comes inside the app, signed with it.
+  One whose review card warns of something (it goes online, uses the model,
+  may ask for websites you name) shows those lines first and is added only
+  when you agree; from the command bar, such a pack opens on Browse instead of
+  being added there. It then loads like an installed pack (its app's files are
   read from its folder when served) and appears under Your packs with the
   browser's badge. Remove takes it out of Your packs and back to Featured,
   with its storage and files; its folder stays in the app.
@@ -490,12 +668,19 @@ the kit build, listed in `FEATURED_PACKS` (`src/shared/packs.ts`).
   and pictures in a page.
 - **Readable.** They're `kit` apps of plain modules on the kit's `ui.css`, so
   Remix copies one and a companion can learn from it.
+- **Made here, or in a repository of their own.** `seo` is made in
+  [github.com/3SENN/atelier-seo](https://github.com/3SENN/atelier-seo), which
+  checks it against these rules, runs its tests and copies it here with
+  `npm run atelier` (its tests too, as `tests/featuredSeo<Area>.test.ts`).
+  Change it there; `npm run atelier -- --from` takes back a change made here
+  first.
 
 | Pack | What it does | Opens |
 |---|---|---|
 | `image-tools` | Converts (PNG, JPEG, WebP), compresses, resizes, rotates and strips metadata from pictures, one or many, and saves them one by one or as a ZIP. | Images |
 | `data-tools` | Opens CSV, TSV, JSON and JSON Lines as a sortable, filterable table (a tree for other JSON), with column statistics, and converts between them. | `.csv`, `.tsv`, `.json`, `.jsonl` |
 | `pdf-tools` | Puts PDFs and pictures together as pages: turn, move, remove, merge; saves the whole, the selected pages, a split (per page or range) or pages as pictures, without the document's details. | PDFs, PNG and JPEG |
+| `seo` | SEO on the person's own DataForSEO account (adapted from OpenSEO, MIT): keyword research, SERPs, domains, backlinks, rank tracking on a schedule, a site audit with its own crawler and Lighthouse, local SEO, Search Console, Analytics and IndexNow, and how AI answers mention a brand. Everything is kept in the app's storage on this computer; the companion does the research through its services and skills. | – |
 
 Each also offers a service to the companion (`agent: true`, PK-22): `image-tools` (`convert`, `info`), `data-tools` (`convert`, `describe`, `query`) and `pdf-tools` (`merge`, `extract`, `split`, `rotate`, `imagesToPdf`, `info`, `removeInfo`), so "make these smaller" or "merge these PDFs" in a chat runs the same code, on this computer, with the results in the Library.
 

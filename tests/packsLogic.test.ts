@@ -35,6 +35,8 @@ const summary = (over: Partial<PackSummary> = {}): PackSummary => ({
   assetSlots: [],
   secrets: [],
   signIns: [],
+  jobs: [],
+  grantedHosts: [],
   connectorsUsed: [],
   withdrawn: null,
   managed: false,

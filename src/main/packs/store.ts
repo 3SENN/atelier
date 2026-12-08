@@ -31,6 +31,7 @@ import {
   manifestAssetRoots,
   packAppAt,
   withinOptional,
+  PACK_HOST_GRANT_LIMITS,
   type PackIndexSource,
   type PackScheduledNotification,
   type PackOptionalPermissions,
@@ -108,7 +109,7 @@ const entrySchema = z.object({
   keyId: z.string().nullable(),
   update: z.any().nullable().default(null),
   granted: z
-    .object({ sites: z.array(z.string().max(260)).max(100), network: z.array(z.string().max(260)).max(50), notifications: z.boolean(), model: z.boolean(), clipboard: z.boolean() })
+    .object({ sites: z.array(z.string().max(260)).max(100), network: z.array(z.string().max(260)).max(50), notifications: z.boolean(), model: z.boolean(), clipboard: z.boolean(), hosts: z.array(z.string().max(260)).max(PACK_HOST_GRANT_LIMITS.total) })
     .partial()
     .nullable()
     .default(null),
@@ -1257,6 +1258,8 @@ function keepGranted(granted: PackOptionalPermissions, optional: PackOptionalPer
   if (sites.length) out.sites = sites
   if (network.length) out.network = network
   for (const k of ['notifications', 'model', 'clipboard'] as const) if (granted[k] && withinOptional(optional, { [k]: true })) out[k] = true
+  // Websites the person named stay while the new version may still ask for them.
+  if (granted.hosts?.length && optional?.anyHost) out.hosts = granted.hosts
   return Object.keys(out).length > 0 ? out : null
 }
 

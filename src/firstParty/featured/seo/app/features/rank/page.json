@@ -1,0 +1,31 @@
+{
+  "skips": {
+    "no_keywords": "Scheduled checks are skipped: no keywords.",
+    "no_key": "Checks are skipped: add your DataForSEO key.",
+    "no_balance": "Checks stopped: your DataForSEO balance is empty.",
+    "place": "Checks are skipped: Google rankings aren’t available for this tracker’s location."
+  },
+  "serpTags": { "featured_snippet": "FS", "people_also_ask": "PAA", "ai_overview": "AI", "local_pack": "Local", "knowledge_graph": "KP", "video": "Video", "images": "Img", "shopping": "Shop", "top_stories": "News" },
+  "moves": {
+    "up": "Up {n} from {prev} since {p} ago",
+    "down": "Down {n} from {prev} since {p} ago",
+    "new": "Not ranking {p} ago, ranking now",
+    "lost": "Was {prev} {p} ago, out of the results now",
+    "same": "No change since {p} ago"
+  },
+  "tips": {
+    "keyword": "The search term tracked on Google",
+    "pos": "Where your site ranks on the latest check",
+    "change": "Places gained since {p} ago",
+    "best": "The best position so far",
+    "url": "The page on your site that ranks for this keyword",
+    "sv": "Estimated monthly searches on Google",
+    "kd": "Keyword difficulty, 0–100",
+    "cpc": "Average cost per click in Google Ads (USD)",
+    "features": "Special results on the page, such as an AI overview or People also ask",
+    "seen": "Keywords checked for this site",
+    "avg": "Over the keywords where it ranks",
+    "vis": "Clicks you’d get of the most possible, by volume",
+    "ahead": "Keywords where this site ranks above yours"
+  }
+}

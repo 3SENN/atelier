@@ -67,6 +67,12 @@ const PARTS = {
       serverLan: z.boolean(),
       // The connectors packs may use, by directory id or server name ([] for none).
       connectors: z.array(z.string().max(64)).max(100),
+      // Websites the person names while a pack runs (optionalPermissions.anyHost), hidden page rendering
+      // (atelier.render), background jobs (contributes.jobs) and questions handed to the companion.
+      anyHost: z.boolean(),
+      render: z.boolean(),
+      jobs: z.boolean(),
+      companion: z.boolean(),
     })
     .partial()
     .strict(),
@@ -222,6 +228,10 @@ export function ceilingProblems(ceiling: PackPolicy['ceiling'], m: Pick<PackMani
   if (ceiling.server === false && m.permissions.server) out.push(mainT('packs.policy.over.server'))
   else if (ceiling.serverLan === false && m.permissions.server?.lan) out.push(mainT('packs.policy.over.serverLan'))
   if (ceiling.connectors) for (const ref of m.permissions.connectors ?? []) if (!ceiling.connectors.includes(ref)) out.push(mainT('packs.policy.over.connectors', { name: ref }))
+  if (ceiling.anyHost === false && m.optionalPermissions?.anyHost) out.push(mainT('packs.policy.over.anyHost'))
+  if (ceiling.render === false && m.permissions.render) out.push(mainT('packs.policy.over.render'))
+  if (ceiling.jobs === false && (m.contributes.jobs?.length ?? 0) > 0) out.push(mainT('packs.policy.over.jobs'))
+  if (ceiling.companion === false && m.permissions.companion) out.push(mainT('packs.policy.over.companion'))
   return out
 }
 

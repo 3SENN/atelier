@@ -44,12 +44,18 @@ import {
   describeOptional,
   isLocalHost,
   mergePermissions,
-  packDirectAllowed,
   PACK_CONNECTOR_LIMITS,
   setPackConnectorNames,
   setPackNames,
   normalizePackHost,
   permissionsMissing,
+  publicHostProblem,
+  featuredNeedsReview,
+  describePackPermissions,
+  PACK_HOST_GRANT_LIMITS,
+  PACK_JOB_LIMITS,
+  PACK_SERVICE_LIMITS,
+  type PackJobState,
   safeRelativePath,
   PACK_SCHEDULE_LIMITS,
   withinOptional,
@@ -65,6 +71,7 @@ import {
   type PackMenuItem,
   type PackItem,
   type PackSidebarEntry,
+  type PackSummary,
 } from '@shared/packs'
 import type { Skill } from '@shared/skills'
 import { packAccentChoice, setPackAccents } from '@shared/theme'
@@ -91,7 +98,10 @@ import { LocalServers, type ServerIndicator } from './localServers'
 import { compileReleased, type PackFiles } from './manifest'
 import { createPackSandbox, toolHostHtml, toolHostScript, type PackMode, type PackSandbox } from './sandbox'
 import { DevEnv, packEnv, withSecretHeaders } from './secrets'
-import { INDEX_SIGNINS, PackSignIns, effectiveAuth, type EffectiveAuth } from './signIns'
+import { INDEX_SIGNINS, PackSignIns, effectiveAuth, withSignInHeaders, type EffectiveAuth, type PersonClient } from './signIns'
+import { PackJobs } from './jobs'
+import { PackRenderer } from './render'
+import { siteFetch } from './siteFetch'
 import { DIRECTORY_ID as DIRECTORY_REF } from '@shared/connectors'
 import { DIRECTORY } from '../connectors/directory'
 import type { FetchFn } from '../connectors/oauth'
@@ -343,6 +353,8 @@ export class PacksRuntime {
             ...(manifest?.contributes.cards ?? []).map((c) => ({ name: `card:${c.id}`, module: c.module })),
             // Service modules under svc:<service>; a call names svc:<service>#<method>.
             ...(manifest?.provides ?? []).flatMap((svc) => (svc.module ? [{ name: `svc:${svc.service}`, module: svc.module }] : [])),
+            // Background jobs under job:<id> (docs/packs.md › Background jobs).
+            ...(manifest?.contributes.jobs ?? []).map((j) => ({ name: `job:${j.id}`, module: j.module })),
           ]
           return entries.length > 0 ? { html: toolHostHtml(), script: toolHostScript(entries) } : null
         },
@@ -383,6 +395,18 @@ export class PacksRuntime {
     })
     this.signIns = new PackSignIns(deps.store.signInFile, deps.fetchFn ?? ((url, init) => fetch(url, init)))
     this.tools = new PackToolHost({ sandbox: this.sandbox, log: (ctx, line) => this.#store.log(ctx.packId, { ...line, source: ctx.mode === 'test' ? `test ${line.source}` : line.source }), lighter: () => deps.lighter?.() ?? false })
+    this.jobs = new PackJobs({
+      packs: () => this.#running().flatMap((p) => ((p.manifest.contributes.jobs?.length ?? 0) > 0 ? [{ packId: p.manifest.id, jobs: p.manifest.contributes.jobs ?? [] }] : [])),
+      run: (packId, jobId) => {
+        const pack = this.#store.get(packId)
+        if (!pack || !this.isRunning(packId)) return Promise.resolve({ ok: false, error: 'The pack isn’t on.' })
+        return this.tools.call({ packId, mode: 'installed', manifest: pack.manifest }, `job:${jobId}`, {}, { chatId: null, companionId: null, target: null, timeoutMs: PACK_JOB_LIMITS.runMs })
+      },
+      log: (packId, level, message) => this.#store.log(packId, { level, source: 'job', message }),
+      changed: () => this.#store.noteShown(),
+      lighter: () => deps.lighter?.() ?? false,
+    })
+    this.jobs.start()
     this.bridge = createBridge({
       contextOf: (sender) => this.#contextOf(sender),
       targetFor: (sender, ctx) => this.#targetFor(sender, ctx),
@@ -414,7 +438,8 @@ export class PacksRuntime {
       audit: (ctx, op, detail) => {
         if (ctx.mode === 'installed' && this.#store.policy.audit) this.#store.log(ctx.packId, { level: 'info', source: 'audit', message: detail ? `${op} ${detail}` : op })
       },
-      requestHeaders: (ctx, url, headers) => this.requestHeaders(ctx.packId, ctx.mode, url, headers),
+      requestHeaders: (ctx, url, headers, account) => this.requestHeaders(ctx.packId, ctx.mode, url, headers, account),
+      siteFetch,
       installedGrants: (packId) => {
         const installed = this.#store.get(packId)
         return installed && installed.problems.length === 0 && !installed.firstParty ? { network: installed.manifest.permissions.network, model: installed.manifest.permissions.model } : null
@@ -422,6 +447,13 @@ export class PacksRuntime {
       open: (url) => {
         const win = this.#app.windows.focused() ?? this.#app.windows.all()[0]
         win?.tabs.create(url, { activate: true })
+      },
+      // atelier.companion.draft: only a page on screen (the tab in front, or a split pane), never in a private window; a new chat each time, so nothing typed elsewhere is touched.
+      draft: (sender, ctx, text) => {
+        const win = this.#app.windows.fromWebContents(sender.id)
+        if (!win || win.kind === 'private' || !win.tabs.visibleIds().some((id) => win.tabs.find(id)?.view.webContents === sender)) throw new Error('Only the page you’re looking at can hand your companion a question.')
+        const chatId = this.#app.agent.create({}).id
+        win.send({ type: 'chat-open', chatId, where: 'beside', draft: { text, from: ctx.manifest.name } })
       },
       plugin: {
         call: (_sender, ctx, service, method, input) => this.#callFromPack(ctx, service, method, input),
@@ -449,6 +481,9 @@ export class PacksRuntime {
         },
         status: (sender, ctx, status) => this.#setStatus(sender, ctx, status),
         request: (sender, ctx, asked) => this.#requestPermissions(sender, ctx, asked),
+        has: (ctx, asked) => this.#hasPermissions(ctx, asked),
+        render: (ctx, url, options) => this.renderer.render(ctx.packId, url, options),
+        runJob: (ctx, id) => (ctx.mode === 'installed' ? this.jobs.runSoon(ctx.packId, id) : { queued: false }),
         secrets: {
           status: (ctx) => Object.fromEntries((ctx.manifest.secrets ?? []).map((s) => [s.id, this.#secretValue(ctx.packId, ctx.mode, s.id) !== null])),
           request: (sender, ctx, id) => this.#requestSecret(sender, ctx, id),
@@ -469,11 +504,11 @@ export class PacksRuntime {
         auth: {
           status: async (ctx) => {
             const out: Record<string, PackAuthState> = {}
-            for (const a of this.authOf(ctx.packId, ctx.mode)) out[a.id] = ctx.mode === 'test' ? { signedIn: false, user: null } : await this.signIns.fresh(ctx.packId, a)
+            for (const a of this.authOf(ctx.packId, ctx.mode)) out[a.id] = ctx.mode === 'test' ? { signedIn: false, user: null, ...(a.accounts === 'many' ? { accounts: [] } : {}) } : await this.signIns.fresh(ctx.packId, a)
             return out
           },
           signIn: (sender, ctx, id) => this.signIn(ctx.packId, id, sender),
-          signOut: (ctx, id) => this.signOut(ctx.packId, id),
+          signOut: (ctx, id, account) => this.signOut(ctx.packId, id, account),
         },
         assets: (_sender, ctx, slot) => this.assetChoice(ctx.packId, slot, ctx.mode),
         files: (sender, ctx, op, args) => this.#files(sender, ctx, op, args),
@@ -1196,8 +1231,10 @@ Say it in ${languageName(language)}.`
       if (!check(payload.value)) throw new Error(`The input doesn't fit ${service}.${method}: ${this.#ajv.errorsText(check.errors)}`)
       const page = this.router.pageFor(providerId, service)
       let outcome: ToolOutcome
-      if (page) outcome = await this.router.callPage(page, { service, method, input: payload.value, from })
-      else if (svc.module) outcome = await this.tools.call({ packId: providerId, mode: 'installed', manifest: provider.manifest }, `svc:${service}#${method}`, payload.value, { chatId: null, companionId: null, target: null, timeoutMs: 30_000 })
+      // A method may ask for longer than the usual 30 seconds (its `timeout`, in seconds).
+      const timeoutMs = spec.timeout ? spec.timeout * 1000 : PACK_SERVICE_LIMITS.callTimeoutMs
+      if (page) outcome = await this.router.callPage(page, { service, method, input: payload.value, from }, timeoutMs)
+      else if (svc.module) outcome = await this.tools.call({ packId: providerId, mode: 'installed', manifest: provider.manifest }, `svc:${service}#${method}`, payload.value, { chatId: null, companionId: null, target: null, timeoutMs })
       else throw new Error(`${provider.manifest.name} serves ${service} only while it is open. Open it and try again.`)
       if (!outcome.ok) throw new Error(outcome.error)
       const answer = jsonPayload(await this.#filesOut(outcome.value, providerId, files))
@@ -1326,7 +1363,9 @@ Say it in ${languageName(language)}.`
     const granted = at.mode === 'installed' ? this.#store.get(at.packId)?.entry.granted : null
     const local = at.mode === 'installed' && this.#store.devFolder(at.packId) ? { network: ['localhost', '127.0.0.1'] } : null
     const extra = granted || local ? { ...(granted ?? {}), network: [...new Set([...(granted?.network ?? []), ...(local?.network ?? [])])] } : null
-    return { packId: at.packId, mode: at.mode, manifest: extra ? { ...manifest, permissions: mergePermissions(manifest.permissions, extra) } : manifest }
+    // Websites allowed under anyHost stay apart from the network list: atelier.fetch and atelier.render reach them, the page itself doesn't.
+    const hosts = manifest.optionalPermissions?.anyHost ? (granted?.hosts ?? []) : []
+    return { packId: at.packId, mode: at.mode, manifest: extra ? { ...manifest, permissions: mergePermissions(manifest.permissions, extra) } : manifest, hosts }
   }
 
   // ---- your own servers, keys and settings (docs/apps.md › Your own servers) ----
@@ -1373,30 +1412,22 @@ Say it in ${languageName(language)}.`
     return folder && this.devEnv.values(folder)[id] ? 'env' : 'none'
   }
 
-  /** A request's headers with the pack's keys and sign-in tokens for its host (and none for any other); null when nothing changes. */
-  requestHeaders(packId: string, mode: PackMode, url: string, headers: Record<string, string>): Record<string, string> | null {
+  /**
+   * A request's headers with the pack's keys and sign-in tokens for its host
+   * (and none for any other); null when nothing changes. `account` (atelier.fetch)
+   * picks one account of a sign-in with accounts "many": only this pack's, and
+   * one it doesn't have sends no token rather than another account's.
+   */
+  requestHeaders(packId: string, mode: PackMode, url: string, headers: Record<string, string>, account?: string): Record<string, string> | null {
     if (mode === 'test' || !/^(https?|wss?):/i.test(url)) return null
     const manifest = this.#manifestFor(packId, mode)
     if (!manifest?.secrets?.length && !manifest?.auth?.length) return null
     let out = manifest.secrets?.length ? withSecretHeaders(manifest.secrets, (id) => this.#secretValue(packId, mode, id), url, headers) : null
     if (out) this.#auditConnection(packId, mode, url, 'key')
     // A sign-in's access token goes in Authorization to its hosts, and is taken off a request anywhere else.
-    for (const a of this.authOf(packId, mode)) {
-      const token = this.signIns.token(packId, a)
-      if (!token) continue
-      const at = out ?? headers
-      const named = Object.keys(at).filter((k) => k.toLowerCase() === 'authorization')
-      if (packDirectAllowed(a.hosts, url)) {
-        out = { ...at }
-        for (const k of named) delete out[k]
-        out.Authorization = `Bearer ${token}`
-        this.#auditConnection(packId, mode, url, 'signIn')
-      } else if (named.some((k) => at[k]?.includes(token))) {
-        out = { ...at }
-        for (const k of named) if (out[k]?.includes(token)) delete out[k]
-      }
-    }
-    return out
+    const signed = manifest.auth?.length ? withSignInHeaders(this.signIns, packId, this.authOf(packId, mode), url, out ?? headers, account) : null
+    if (signed?.sent) this.#auditConnection(packId, mode, url, 'signIn')
+    return signed?.headers ?? out
   }
 
   // ---- connectors in apps (docs/apps.md › Apps for organisations) ----
@@ -1464,11 +1495,31 @@ Say it in ${languageName(language)}.`
   /** A pack's sign-ins as they apply here: the manifest's, with the organisation's issuer, client and scopes. */
   authOf(packId: string, mode: PackMode): EffectiveAuth[] {
     const manifest = this.#manifestFor(packId, mode)
-    return effectiveAuth(manifest?.auth, mode === 'installed' ? this.#store.policy.appConfig[packId]?.auth : undefined)
+    return effectiveAuth(manifest?.auth, mode === 'installed' ? this.#store.policy.appConfig[packId]?.auth : undefined, (authId) => (mode === 'installed' ? this.signIns.client(packId, authId) : null))
+  }
+
+  /** Keeps (or forgets) the client the person made for a sign-in that asks for theirs (auth.client "person"). */
+  setAuthClient(packId: string, authId: string, client: PersonClient | null): void {
+    const auth = this.#store.get(packId)?.manifest.auth?.find((a) => a.id === authId)
+    if (!auth || auth.client !== 'person') throw new Error(mainT('packs.error.missingItem'))
+    this.signIns.setClient(packId, authId, client)
+    this.#store.log(packId, { level: 'info', source: 'atelier', message: client ? `You entered your own client for ${auth.name}.` : `You removed your client for ${auth.name}.` })
+    this.#store.noteShown()
+  }
+
+  // ---- background jobs and rendering pages ----
+
+  readonly jobs: PackJobs
+  readonly renderer = new PackRenderer()
+
+  /** What each of a pack's background jobs last did, for its page. */
+  jobStates(packId: string): PackJobState[] {
+    const jobs = this.#store.get(packId)?.manifest.contributes.jobs ?? []
+    return jobs.length > 0 ? this.jobs.states(packId, jobs) : []
   }
 
   /** Each sign-in for the pack's page: where it goes and who is signed in. */
-  signInSummary(packId: string): Array<{ id: string; name: string; issuer: string; hosts: string[]; signedIn: boolean; user: string | null; managed: boolean }> {
+  signInSummary(packId: string): PackSummary['signIns'] {
     return this.authOf(packId, 'installed').map((a) => {
       let issuer = a.issuer
       try {
@@ -1476,7 +1527,8 @@ Say it in ${languageName(language)}.`
       } catch {
         // Shown as written.
       }
-      return { id: a.id, name: a.name, issuer, hosts: a.hosts, managed: a.managed, ...this.signIns.state(packId, a) }
+      const client: 'pack' | 'person' = a.client === 'person' && !a.managed ? 'person' : 'pack'
+      return { id: a.id, name: a.name, issuer, hosts: a.hosts, managed: a.managed, client, clientSet: Boolean(a.clientId), many: a.accounts === 'many', ...this.signIns.state(packId, a) }
     })
   }
 
@@ -1536,11 +1588,14 @@ Say it in ${languageName(language)}.`
     return state
   }
 
-  signOut(packId: string, authId: string): PackAuthState {
-    this.signIns.signOut(packId, authId)
-    this.#store.log(packId, { level: 'info', source: this.#store.policy.audit ? 'audit' : 'bridge', message: `signed out (${authId})` })
+  /** Signs out of a sign-in: every account, or with `account` only that one (accounts "many"); the state after. */
+  signOut(packId: string, authId: string, account?: string): PackAuthState {
+    const auth = this.authOf(packId, 'installed').find((a) => a.id === authId)
+    const one = auth?.accounts === 'many' ? account : undefined
+    this.signIns.signOut(packId, authId, one)
+    this.#store.log(packId, { level: 'info', source: this.#store.policy.audit ? 'audit' : 'bridge', message: one ? `signed out one account (${authId})` : `signed out (${authId})` })
     this.#store.noteShown()
-    return { signedIn: false, user: null }
+    return auth && one ? this.signIns.state(packId, auth) : { signedIn: false, user: null, ...(auth?.accounts === 'many' ? { accounts: [] } : {}) }
   }
 
   /** When each pack last noted each host, so an audit log says where it connected without a line per request. */
@@ -1647,20 +1702,62 @@ Say it in ${languageName(language)}.`
     return this.waiting(packId).flatMap((r) => (r.kind === 'pack' ? [r.id] : []))
   }
 
+  /**
+   * What a pack asks for, split: websites under optionalPermissions.anyHost
+   * (hosts in `network` that its lists don't name, not granted yet) apart from
+   * the rest, which must be in its optionalPermissions as before. Throws when
+   * a website can't be granted (an address, a local name, a wildcard).
+   */
+  #splitAsk(ctx: PackContext, raw: PackOptionalPermissions): { missing: PackOptionalPermissions | null; websites: string[] } {
+    const norm = (list: string[] | undefined): string[] => (list ?? []).map((h) => normalizePackHost(h) ?? h)
+    const asked: PackOptionalPermissions = { ...raw, ...(raw.sites ? { sites: norm(raw.sites) } : {}), ...(raw.network ? { network: norm(raw.network) } : {}) }
+    const optional = this.#store.get(ctx.packId)?.manifest.optionalPermissions ?? ctx.manifest.optionalPermissions
+    const websites: string[] = []
+    if (optional?.anyHost && asked.network) {
+      const listed = new Set(optional.network ?? [])
+      const rest: string[] = []
+      for (const h of asked.network) {
+        if (listed.has(h) || packCoversHost(ctx.manifest.permissions.network, h)) rest.push(h)
+        else {
+          const problem = publicHostProblem(h)
+          if (problem) throw new Error(`${h} ${problem}.`)
+          if (!(ctx.hosts ?? []).includes(h) && !websites.includes(h)) websites.push(h)
+        }
+      }
+      asked.network = rest
+    }
+    if (websites.length > PACK_HOST_GRANT_LIMITS.perRequest) throw new Error(`Ask for at most ${PACK_HOST_GRANT_LIMITS.perRequest} websites at a time.`)
+    return { missing: permissionsMissing(ctx.manifest.permissions, asked), websites }
+  }
+
+  /** atelier.permissions.has: whether all of it is allowed now, without asking. */
+  #hasPermissions(ctx: PackContext, raw: PackOptionalPermissions): { granted: boolean } {
+    if (ctx.mode === 'test') return { granted: false }
+    try {
+      const { missing, websites } = this.#splitAsk(ctx, raw)
+      return { granted: missing === null && websites.length === 0 }
+    } catch {
+      return { granted: false }
+    }
+  }
+
   /** atelier.permissions.request: some of the manifest's optionalPermissions, asked for once a feature needs them. */
   async #requestPermissions(sender: WebContents, ctx: PackContext, raw: PackOptionalPermissions): Promise<{ granted: boolean }> {
     if (ctx.mode === 'test') return { granted: false }
     const pack = this.#store.get(ctx.packId)
     if (!pack) return { granted: false }
-    const norm = (list: string[] | undefined): string[] => (list ?? []).map((h) => normalizePackHost(h) ?? h)
-    const asked: PackOptionalPermissions = { ...raw, ...(raw.sites ? { sites: norm(raw.sites) } : {}), ...(raw.network ? { network: norm(raw.network) } : {}) }
-    const missing = permissionsMissing(ctx.manifest.permissions, asked)
-    if (!missing) return { granted: true }
-    if (!withinOptional(pack.manifest.optionalPermissions, missing)) throw new Error('That isn’t in this pack’s optionalPermissions.')
+    const { missing: listedMissing, websites } = this.#splitAsk(ctx, raw)
+    if (!listedMissing && websites.length === 0) return { granted: true }
+    if (listedMissing && !withinOptional(pack.manifest.optionalPermissions, listedMissing)) throw new Error('That isn’t in this pack’s optionalPermissions.')
+    const missing: PackOptionalPermissions = { ...(listedMissing ?? {}), ...(websites.length ? { hosts: websites } : {}) }
+    if ((pack.entry.granted?.hosts?.length ?? 0) + websites.length > PACK_HOST_GRANT_LIMITS.total) throw new Error(`A pack can reach at most ${PACK_HOST_GRANT_LIMITS.total} websites you named. Take some back on its page first.`)
     // A refusal holds for the rest of the session, so a pack can't ask in a loop.
     const key = `${ctx.packId}\u0000${JSON.stringify(missing)}`
     if (this.#denied.has(key)) return { granted: false }
-    const lines = describeOptional(pack.manifest, missing).map((l) => mainT(l.key, l.vars))
+    const lines = [
+      ...(websites.length ? [mainT('packs.ask.hosts', { sites: websites.join(', '), count: websites.length })] : []),
+      ...describeOptional(pack.manifest, listedMissing).map((l) => mainT(l.key, l.vars)),
+    ]
     const yes = await this.permissionPrompt({ packName: pack.manifest.name, lines, contents: sender })
     if (!yes) {
       this.#denied.set(key, Date.now())
@@ -1675,6 +1772,7 @@ Say it in ${languageName(language)}.`
       ...(before.notifications || missing.notifications ? { notifications: true } : {}),
       ...(before.model || missing.model ? { model: true } : {}),
       ...(before.clipboard || missing.clipboard ? { clipboard: true } : {}),
+      ...(union(before.hosts, missing.hosts) ? { hosts: union(before.hosts, missing.hosts) } : {}),
     }
     this.#store.setGranted(ctx.packId, next)
     this.#store.log(ctx.packId, { level: 'info', source: 'bridge', message: `permissions.request: allowed ${lines.join('; ')}` })
@@ -2176,6 +2274,12 @@ Say it in ${languageName(language)}.`
     }
     // PK-20: a featured pack's app from the command bar before it was added: opening it is asking for it.
     if (commandId.startsWith('featured:')) {
+      // One that reaches beyond this computer is added where its review shows what it may do.
+      const manifest = this.#store.featured().find((f) => f.id === packId)?.manifest
+      if (manifest && featuredNeedsReview(describePackPermissions(manifest))) {
+        win.tabs.openInternal(packsPageUrl({ tab: 'browse', find: packId }), { newTab: true })
+        return
+      }
       this.#store.addFeatured(packId)
       this.openApp(packId, commandId.slice('featured:'.length), win)
       return
@@ -2358,6 +2462,8 @@ Say it in ${languageName(language)}.`
     setPackAccents([])
     this.#skillsKey = this.#tweaksKey = this.#accentsKey = null
     this.tools.dispose()
+    this.jobs.dispose()
+    this.renderer.dispose()
     this.bridge.dispose()
   }
 }

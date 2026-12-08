@@ -67,8 +67,12 @@ export const PACK_LIMITS = {
   /** Under PackAuditLog: what each pack's log keeps (a few MB at most). */
   auditLogLines: 20_000,
   fetchBytes: 5 * 1024 * 1024,
+  /** The most an atelier.fetch may read when it asks for more with `maxBytes` (a big list, once). */
+  fetchBytesMax: 16 * 1024 * 1024,
   fetchBodyBytes: 1024 * 1024,
   fetchTimeoutMs: 20_000,
+  /** The longest atelier.fetch a pack may ask for with `timeout`. */
+  fetchTimeoutMaxMs: 120_000,
   toolTimeoutMs: 60_000,
   toolIdleMs: 5 * 60_000,
   pageTextChars: 100_000,
@@ -144,6 +148,7 @@ export const FEATURED_PACKS: readonly FeaturedPackInfo[] = [
   { id: 'image-tools', color: '#3f8f7a', category: 'tools' },
   { id: 'data-tools', color: '#4a6fd1', category: 'tools' },
   { id: 'pdf-tools', color: '#c0583e', category: 'tools' },
+  { id: 'seo', color: '#7a5bd0', category: 'productivity' },
 ]
 
 /** A featured pack as Browse shows it. */
@@ -160,6 +165,13 @@ export interface FeaturedPackView {
   opens: string[]
   /** Its apps, to open from the card once added. */
   apps: Array<{ id: string; name: string }>
+  /** What it may do, as its review card says it. One that reaches beyond this computer is shown before Add. */
+  permissions: PackPermissionLine[]
+}
+
+/** Whether adding a featured pack shows what it may do first: one that warns of something (the network, a model, websites you name). */
+export function featuredNeedsReview(lines: readonly PackPermissionLine[]): boolean {
+  return lines.some((l) => LEVEL_RANK[l.level] >= LEVEL_RANK.warning)
 }
 
 /** The bridge's IPC channels (src/preload/pack.ts ↔ src/main/packs/bridge.ts). */
@@ -549,7 +561,57 @@ export interface PackContributions {
   worlds?: string[]
   /** File types its apps open (Open with, PK-19; manifest version 2). */
   openWith?: PackOpenWith[]
+  /** Background work Atelier runs on a timer while it is open (manifest version 2). */
+  jobs?: PackJob[]
 }
+
+/**
+ * A pack's background job (docs/packs.md › Background jobs): a module the tool
+ * host runs about every `every` minutes while Atelier is open, and soon after
+ * the pack asks (atelier.jobs.run). Its `run(ctx)` answers a short summary, or
+ * `{ summary, again }`, where `again` asks for another run shortly because
+ * work is left; nothing runs while Atelier is closed, and a run missed then
+ * happens once soon after it starts again.
+ */
+export interface PackJob {
+  id: string
+  name: string
+  module: string
+  /** Minutes between runs, at least PACK_JOB_LIMITS.minEvery. */
+  every: number
+}
+
+export const PACK_JOB_LIMITS = {
+  jobs: 4,
+  minEvery: 15,
+  maxEvery: 7 * 24 * 60,
+  /** One run's time in the tool host. */
+  runMs: 60_000,
+  /** How soon a run that answered `again`, or one asked for, follows. */
+  soonMs: 5_000,
+  /** Runs in a row that may answer `again` before the job waits for its next turn. */
+  againMax: 120,
+  /** The first runs after Atelier starts wait this long, so start-up stays quick. */
+  startDelayMs: 60_000,
+} as const
+
+/** What one job last did, as the pack's page shows it. */
+export interface PackJobState {
+  id: string
+  name: string
+  every: number
+  running: boolean
+  lastRunAt: number | null
+  lastSummary: string | null
+  lastError: string | null
+}
+
+/**
+ * atelier.render (permissions.render): a web page loaded in a hidden browser
+ * with no sign-ins, cookies or storage of the person's, and its HTML as it
+ * stands once scripts ran. Only for addresses the pack may already reach.
+ */
+export const PACK_RENDER_LIMITS = { concurrent: 2, queue: 10, timeoutMs: 30_000, maxTimeoutMs: 60_000, settleMs: 1_500, htmlBytes: 3 * 1024 * 1024 } as const
 
 export interface PackPermissions {
   /** Hosts the pack's code may read and its tweaks change; `*.example.com` also covers example.com. */
@@ -580,7 +642,18 @@ export interface PackPermissions {
    * with `lan` for phones and computers on the same Wi-Fi too.
    */
   server?: PackServerPermission
+  /** atelier.render: loads pages it may reach in a hidden browser with no sign-ins and reads them as they render. */
+  render?: boolean
+  /**
+   * atelier.companion.draft: an app's or panel's page, after a click, opens the
+   * person's companion beside it with a question in a new chat's composer,
+   * marked as the pack's. Never sends it and never reads a chat.
+   */
+  companion?: boolean
 }
+
+/** atelier.companion.draft: the longest question, and how many a minute (as many as atelier.open opens tabs). */
+export const PACK_DRAFT_MAX = 4_000
 
 /** permissions.server: present means an app may serve this computer; `lan` adds the same Wi-Fi. */
 export interface PackServerPermission {
@@ -606,6 +679,38 @@ export interface PackOptionalPermissions {
   notifications?: boolean
   model?: boolean
   clipboard?: boolean
+  /**
+   * In a manifest: the pack may ask for websites the person names while it
+   * runs (a site to audit, a feed to read), one exact public host at a time.
+   * Such a host is reached only through atelier.fetch and atelier.render, never
+   * straight from the page, with no keys, sign-ins or cookies, and never when it
+   * points at this computer or the local network.
+   */
+  anyHost?: boolean
+  /** In what the person granted: the hosts they allowed under anyHost. */
+  hosts?: string[]
+}
+
+/** Websites granted under anyHost: a few per question, a few hundred in all. */
+export const PACK_HOST_GRANT_LIMITS = { perRequest: 10, total: 300 } as const
+
+/** Names that are never public websites: this computer, the local network, reserved test names. */
+const PRIVATE_SUFFIXES = /(^|\.)(localhost|local|lan|home|internal|intranet|corp|private|home\.arpa|test|example|invalid|onion|arpa)$/i
+
+/**
+ * Why a host can't be granted under anyHost, or null when it can: an exact,
+ * lowercase public DNS name (a.example.com), never a wildcard, an IP address,
+ * a single label, a port or a name for this computer or the local network.
+ */
+export function publicHostProblem(host: string): string | null {
+  if (typeof host !== 'string' || host.length === 0 || host.length > 253) return 'is not a host name'
+  if (host.includes('*')) return 'is a wildcard; name one site'
+  if (host.includes(':') || /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || /^\[/.test(host)) return 'is an address, not a site name'
+  if (host !== host.toLowerCase()) return 'must be lowercase'
+  if (!/^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(host)) return 'is not a host name'
+  if (/^\d+$/.test(host.split('.').pop() ?? '')) return 'is not a host name'
+  if (PRIVATE_SUFFIXES.test(host)) return 'is a name for this computer or a local network'
+  return null
 }
 
 // ---- your own servers, keys and settings (docs/apps.md › Your own servers) ----
@@ -654,19 +759,48 @@ export interface PackAuth {
   /** The identity provider; its metadata is under /.well-known/. https, or http on this computer while you develop. */
   issuer: string
   /** The app's client there: a public client (no secret) whose redirect is http://127.0.0.1/callback on any port. */
-  clientId: string
+  clientId?: string
+  /**
+   * Instead of clientId: the person makes a client of their own at the
+   * provider (Google, for one, gives desktop apps a client ID and a secret) and
+   * enters it on the pack's page; Atelier keeps it in the system keychain and
+   * sends the secret only to the provider's token endpoint.
+   */
+  client?: 'person'
+  /** Extra authorization parameters the provider needs (Google: access_type offline); never ones the sign-in sets itself. */
+  params?: Record<string, string>
   scopes?: string[]
   /** Where the access token goes: hosts from permissions.network or optionalPermissions.network. */
   hosts: string[]
+  /**
+   * "many": the person may sign in with more than one account (an agency with
+   * a Google account per client). Each is kept apart; a request names the one
+   * whose token it carries (atelier.fetch's account), or gets the first one's.
+   * Leave it out for one account.
+   */
+  accounts?: 'one' | 'many'
 }
 
 export const PACK_AUTH_ID_PATTERN = /^[a-z][a-z0-9-]{0,31}$/
-export const PACK_AUTH_LIMITS = { auth: 4, scopes: 20, scopeChars: 200, clientIdChars: 200 } as const
+/** An account of a sign-in with accounts "many": a name Atelier makes for it, never a token or an email. */
+export const PACK_AUTH_ACCOUNT_PATTERN = /^[a-f0-9]{16}$/
+export const PACK_AUTH_LIMITS = { auth: 4, scopes: 20, scopeChars: 200, clientIdChars: 200, accounts: 25 } as const
+
+/** One account of a sign-in with accounts "many": its id (for atelier.fetch's account), who it is, and whether its sign-in still works. */
+export interface PackAuthAccount {
+  id: string
+  user: string | null
+  signedIn: boolean
+}
 
 /** A sign-in as the app and the pack's page see it: who is signed in (the ID token's name or email), never a token. */
 export interface PackAuthState {
   signedIn: boolean
   user: string | null
+  /** With accounts "many": every account, the first one (the one a request without an account uses) first. */
+  accounts?: PackAuthAccount[]
+  /** auth.signIn on a sign-in with accounts "many": the account just signed in. */
+  account?: string
 }
 
 /** A pack's permissions with what the person granted later added in. */
@@ -693,6 +827,8 @@ export function permissionsMissing(have: PackPermissions, asked: PackOptionalPer
   if (asked.notifications && !have.notifications) out.notifications = true
   if (asked.model && !have.model) out.model = true
   if (asked.clipboard && !have.clipboard) out.clipboard = true
+  // In a manifest's optional list, anyHost stays something it may ask for.
+  if (asked.anyHost) out.anyHost = true
   return Object.keys(out).length > 0 ? out : null
 }
 
@@ -708,7 +844,11 @@ export const PERMISSION_LINE_KINDS: readonly PackGrantKind[] = ['exfil', 'read',
 /** The lines a set of optional or granted permissions reads as, on a pack that has code. */
 export function describeOptional(m: Pick<PackManifest, 'contributes'>, p: PackOptionalPermissions | null | undefined): PackPermissionLine[] {
   if (!p) return []
-  return describePackPermissions({ contributes: m.contributes, permissions: mergePermissions(NO_PACK_PERMISSIONS, p) }).filter((l) => PERMISSION_LINE_KINDS.includes(l.kind))
+  const lines = describePackPermissions({ contributes: m.contributes, permissions: mergePermissions(NO_PACK_PERMISSIONS, p) }).filter((l) => PERMISSION_LINE_KINDS.includes(l.kind))
+  if (p.anyHost) lines.unshift({ kind: 'anyHost', level: 'warning', key: 'packs.perm.anyHost', vars: {} })
+  // Websites the person named (anyHost): reached only through Atelier, without their sign-ins.
+  if (p.hosts?.length) lines.unshift({ kind: 'anyHost', level: 'warning', key: 'packs.perm.hostsGranted', vars: { sites: listOf(p.hosts), count: p.hosts.length } })
+  return lines
 }
 
 // ---- the plugin model (docs/apps.md › Everything is a plugin) ----
@@ -724,12 +864,14 @@ export const ATELIER_SERVICE_NAMES: readonly string[] = ['ai', 'atelier', 'asset
 export const ATELIER_SERVICES_AVAILABLE: readonly string[] = []
 /** Events Atelier itself sends to packs that list them in `events.on`. */
 export const ATELIER_EVENTS: readonly string[] = ['atelier.theme']
-export const PACK_SERVICE_LIMITS = { services: 10, methods: 30, uses: 20, emits: 20, listens: 30, requires: 20, payloadBytes: 1024 * 1024, eventBytes: 64 * 1024, callTimeoutMs: 30_000, eventsPerSecond: 50 } as const
+export const PACK_SERVICE_LIMITS = { services: 10, methods: 30, uses: 20, emits: 20, listens: 30, requires: 20, payloadBytes: 1024 * 1024, eventBytes: 64 * 1024, callTimeoutMs: 30_000, maxTimeoutSeconds: 300, eventsPerSecond: 50 } as const
 
 export interface PackServiceMethod {
   description?: string
   /** A JSON Schema object for the input; Atelier checks every call against it. */
   input: Record<string, unknown>
+  /** Seconds a call may take, up to PACK_SERVICE_LIMITS.maxTimeoutSeconds (default: callTimeoutMs). */
+  timeout?: number
 }
 
 /** A service a pack provides to other packs (and, with `agent`, to companions through use_app). */
@@ -793,14 +935,16 @@ export const PACK_API: readonly PackApiEntry[] = [
   { call: 'atelier.page.info()', op: 'page.info', needs: 'the page’s host in permissions.sites', status: 'available' },
   { call: 'atelier.page.text()', op: 'page.text', needs: 'the page’s host in permissions.sites', status: 'available' },
   { call: 'atelier.page.query(selector)', op: 'page.query', needs: 'the page’s host in permissions.sites', status: 'available' },
-  { call: 'atelier.fetch(url, init)', op: 'fetch', needs: 'the host in permissions.network (from main: no CORS, no cookies, text bodies up to the fetch limit)', status: 'available' },
+  { call: 'atelier.fetch(url, { method, headers, body, timeout, redirect, maxBytes, account })', op: 'fetch', needs: 'the host in permissions.network, or a website the person allowed under optionalPermissions.anyHost (from main: no CORS, no cookies, text bodies up to 5 MB, or maxBytes up to 16 MB; timeout up to 120 s, redirect "manual" hands a redirect back; the answer has ms; account: whose token a sign-in with accounts "many" sends)', status: 'available' },
+  { call: 'atelier.render(url, { timeout, device })', op: 'render', needs: 'permissions.render, and a host it may reach: { url, status, title, html, ms }, the page after its scripts ran, in a hidden browser without the person’s sign-ins', status: 'available' },
+  { call: 'atelier.jobs.run(id?)', op: 'jobs.run', needs: 'a job in contributes.jobs (runs it within seconds)', status: 'available' },
   { call: 'fetch(), WebSocket, EventSource, <img>, <audio> to your own hosts', op: null, needs: 'an app’s own pages and the host in permissions.network; normal CORS (the page’s origin is atelier-pack://<pack id>); no WebRTC', status: 'available' },
   { call: 'atelier.env.NAME', op: null, needs: '– (public values from the manifest’s env; a linked folder’s .env overrides them while you develop)', status: 'available' },
   { call: 'atelier.secrets.status() → { NAME: true | false }', op: 'secrets.status', needs: 'secrets in the manifest (whether each has a value, never the value)', status: 'available' },
   { call: 'atelier.secrets.request(NAME) → { set }', op: 'secrets.request', needs: 'the secret in the manifest; opens the pack’s page so the person can enter it', status: 'available' },
-  { call: 'atelier.auth.status() → { id: { signedIn, user } }', op: 'auth.status', needs: 'auth in the manifest (who is signed in, never a token)', status: 'available' },
-  { call: 'atelier.auth.signIn(id) → { signedIn, user }', op: 'auth.signIn', needs: `the sign-in in the manifest; opens the identity provider in a tab, then ${BRAND_NAME} sends the token to its hosts`, status: 'available' },
-  { call: 'atelier.auth.signOut(id)', op: 'auth.signOut', needs: 'the sign-in in the manifest', status: 'available' },
+  { call: 'atelier.auth.status() → { id: { signedIn, user, accounts? } }', op: 'auth.status', needs: 'auth in the manifest (who is signed in, never a token; with accounts "many", accounts lists each as { id, user, signedIn })', status: 'available' },
+  { call: 'atelier.auth.signIn(id) → { signedIn, user, account? }', op: 'auth.signIn', needs: `the sign-in in the manifest; opens the identity provider in a tab, then ${BRAND_NAME} sends the token to its hosts (accounts "many": adds an account, or signs one in again)`, status: 'available' },
+  { call: 'atelier.auth.signOut(id, account?)', op: 'auth.signOut', needs: 'the sign-in in the manifest (with an account: only that one)', status: 'available' },
   { call: 'atelier.notify({ title, body })', op: 'notify', needs: 'permissions.notifications', status: 'available' },
   { call: 'atelier.notifications.schedule({ id, at, title, body }) / cancel(id) / list()', op: 'notify.schedule', needs: `permissions.notifications (fires while ${BRAND_NAME} runs, even with the app closed; up to 50, 30 days ahead)`, status: 'available' },
   { call: 'atelier.notifications.cancel(id)', op: 'notify.cancel', needs: 'permissions.notifications', status: 'available' },
@@ -808,6 +952,7 @@ export const PACK_API: readonly PackApiEntry[] = [
   { call: 'atelier.ask(prompt, { system })', op: 'ask', needs: 'permissions.model', status: 'available' },
   { call: 'atelier.clipboard.write(text)', op: 'clipboard.write', needs: 'permissions.clipboard', status: 'available' },
   { call: 'atelier.open(url)', op: 'open', needs: 'the host in permissions.network', status: 'available' },
+  { call: 'atelier.companion.draft(text)', op: 'companion.draft', needs: 'permissions.companion (an app’s or panel’s page, right after a click: opens the person’s companion beside it with the text in a new chat’s composer, marked as from the pack; it never sends and never reads a chat; up to 4,000 characters, 5 a minute)', status: 'available' },
   { call: 'atelier.log(...values)', op: 'log', needs: '–', status: 'available' },
   { call: 'atelier.tools.serve(handler)', op: null, needs: '– (the tool host only)', status: 'available' },
   { call: 'atelier.test.ready(state)', op: 'test.ready', needs: '– (what test_pack’s playtest reads; call it whenever the state changes, every frame is fine)', status: 'available' },
@@ -816,7 +961,8 @@ export const PACK_API: readonly PackApiEntry[] = [
   { call: 'atelier.events.on(name, fn)', op: 'events.on', needs: 'the name in events.on', status: 'available' },
   { call: 'atelier.events.emit(name, data)', op: 'events.emit', needs: 'the name in events.emits', status: 'available' },
   { call: 'atelier.status.set({ text, badge, progress }) / atelier.status.clear()', op: 'status.set', needs: '– (an app’s own pages)', status: 'available' },
-  { call: 'atelier.permissions.request({ sites, network, notifications, model, clipboard })', op: 'permissions.request', needs: 'the permission in optionalPermissions', status: 'available' },
+  { call: 'atelier.permissions.request({ sites, network, notifications, model, clipboard })', op: 'permissions.request', needs: 'the permission in optionalPermissions (with anyHost, network may name websites the person types)', status: 'available' },
+  { call: 'atelier.permissions.has({ sites, network, notifications, model, clipboard })', op: 'permissions.has', needs: 'optionalPermissions; answers { granted } without asking', status: 'available' },
   { call: 'atelier.assets.active(slot) / atelier.assets.url(slot, path)', op: 'assets.active', needs: 'the slot in the app’s assets (an app’s own pages)', status: 'available' },
   { call: 'atelier.ai.ask(prompt, { system, tier: "fast" | "smart", maxTokens })', op: 'ai.ask', needs: 'permissions.model (60 model calls an hour, 500 a day per pack)', status: 'available' },
   { call: 'atelier.ai.json(prompt, { schema, system, tier })', op: 'ai.json', needs: 'permissions.model', status: 'available' },
@@ -1196,6 +1342,14 @@ export type PackGrantKind =
   | 'localConnector'
   /** An update changes what a skill or tool tells the assistant (service.ts adds it; no manifest grant). */
   | 'prompts'
+  /** It may ask to reach websites the person names (optionalPermissions.anyHost); in what was granted, the sites they allowed. */
+  | 'anyHost'
+  /** atelier.render: pages it may reach, loaded in a hidden browser with no sign-ins. */
+  | 'render'
+  /** Background jobs Atelier runs on a timer while it is open. */
+  | 'jobs'
+  /** atelier.companion.draft: questions it puts in your companion's composer for you to send. */
+  | 'companionDraft'
 
 /** One line on the install card. */
 export interface PackPermissionLine {
@@ -1245,9 +1399,13 @@ const KEYS: Record<PackGrantKind, MessageKey> = {
   exfil: 'packs.perm.exfil',
   localConnector: 'packs.perm.localConnector',
   prompts: 'packs.perm.promptsChanged',
+  anyHost: 'packs.perm.anyHost',
+  render: 'packs.perm.render',
+  jobs: 'packs.perm.jobs',
+  companionDraft: 'packs.perm.companionDraft',
 }
 
-const ORDER: PackGrantKind[] = ['exfil', 'localConnector', 'scripts', 'read', 'network', 'server', 'secrets', 'signIn', 'tools', 'model', 'usesConnectors', 'connector', 'prompts', 'agentService', 'speak', 'uses', 'eval', 'bundled', 'styles', 'notifications', 'clipboard', 'files', 'worldAccess', 'cast', 'apps', 'openWith', 'worlds', 'assets', 'skills', 'routines', 'companions', 'themes', 'panels', 'cards', 'commands', 'provides', 'requires', 'listens', 'optional']
+const ORDER: PackGrantKind[] = ['exfil', 'localConnector', 'scripts', 'read', 'network', 'anyHost', 'server', 'secrets', 'signIn', 'tools', 'model', 'usesConnectors', 'connector', 'prompts', 'agentService', 'speak', 'uses', 'eval', 'bundled', 'styles', 'notifications', 'clipboard', 'companionDraft', 'files', 'render', 'jobs', 'worldAccess', 'cast', 'apps', 'openWith', 'worlds', 'assets', 'skills', 'routines', 'companions', 'themes', 'panels', 'cards', 'commands', 'provides', 'requires', 'listens', 'optional']
 
 /** Whether a pack has code that can call the bridge: a panel, an app, a tool or a new-tab card. */
 export function packHasCode(m: Pick<PackManifest, 'contributes'>): boolean {
@@ -1297,6 +1455,8 @@ export function packGrants(m: PackGrantManifest): PackGrant[] {
   for (const h of tweakHosts(tweaks, false)) add('styles', 'notice', h)
   if (p.notifications) add('notifications', 'notice')
   if (p.clipboard) add('clipboard', 'notice')
+  // It only places text you read and send yourself, so a notice: an update that adds it still asks again.
+  if (p.companion) add('companionDraft', 'notice')
   if (p.files) add('files', 'notice')
   if (p.worlds) add('worldAccess', 'notice')
   // Only an app's own pages start a server; on the Wi-Fi it is a grant of its own, so an update that adds lan asks again.
@@ -1311,10 +1471,13 @@ export function packGrants(m: PackGrantManifest): PackGrant[] {
   if (code) for (const h of p.sites) add('read', 'warning', h)
   if (code) for (const h of p.network) add('network', 'warning', h)
   if (code && p.model) add('model', 'warning')
+  if (code && p.render) add('render', 'notice')
+  if (code && m.optionalPermissions?.anyHost) add('anyHost', 'warning')
+  for (const j of c.jobs ?? []) add('jobs', 'notice', j.id)
   // The hosts are part of the grant: an update that sends a key somewhere new asks again.
   for (const secret of m.secrets ?? []) add('secrets', 'notice', `${secret.id}>${secret.hosts.join(',')}`)
-  // Likewise a sign-in: a new issuer or a new host for its token asks again.
-  for (const a of m.auth ?? []) add('signIn', 'notice', `${a.id}>${a.issuer}>${a.hosts.join(',')}`)
+  // Likewise a sign-in: a new issuer, a new host for its token, or more than one account asks again.
+  for (const a of m.auth ?? []) add('signIn', 'notice', `${a.id}>${a.issuer}>${a.hosts.join(',')}${a.accounts === 'many' ? '>many' : ''}`)
   for (const t of c.tools ?? []) add('tools', 'warning', t.name)
   for (const conn of c.connectors ?? []) {
     if (conn.command) add('localConnector', 'danger', [conn.command, ...(conn.args ?? [])].join(' '))
@@ -1405,6 +1568,12 @@ export function describeGrants(grants: readonly PackGrant[], m: PackGrantManifes
       vars.names = listOf(list.map((a) => a.name))
       vars.issuers = listOf([...new Set(list.map((a) => hostOf(a.issuer)))])
       vars.hosts = listOf([...new Set(list.flatMap((a) => a.hosts))])
+    } else if (kind === 'jobs') {
+      const ids = new Set(subjects)
+      const list = (c.jobs ?? []).filter((j) => ids.has(j.id))
+      vars.count = list.length
+      vars.names = listOf(list.map((j) => j.name))
+      vars.minutes = Math.min(...list.map((j) => j.every))
     } else if (kind === 'cards') vars.count = c.cards?.length ?? 0
     else if (kind === 'worlds') vars.count = c.worlds?.length ?? 0
     else if (kind === 'openWith') vars.types = listOf([...new Set(subjects)].map(acceptLabel))
@@ -1429,6 +1598,11 @@ export function describeGrants(grants: readonly PackGrant[], m: PackGrantManifes
     }
     if (kind === 'exfil' && m.permissions.sites.includes(ALL_SITES)) {
       lines.push({ kind, level, key: 'packs.perm.exfilAll', vars: { hosts: listOf(m.permissions.network) } })
+      continue
+    }
+    // A sign-in that may keep more than one account says so.
+    if (kind === 'signIn' && subjects.some((s) => s.endsWith('>many'))) {
+      lines.push({ kind, level, key: 'packs.perm.signInMany', vars })
       continue
     }
     lines.push({ kind, level, key, vars })
@@ -1565,8 +1739,12 @@ export interface PackSummary {
   worlds: Array<{ ref: string; name: string }>
   /** The keys it asks for, where each goes, and whether it has a value (never the value). */
   secrets: Array<{ id: string; name: string; description: string | null; hosts: string[]; state: PackSecretState }>
-  /** The sign-ins its apps use, where each token goes, and who is signed in; `managed` when the organisation set the issuer or client. */
-  signIns: Array<{ id: string; name: string; issuer: string; hosts: string[]; signedIn: boolean; user: string | null; managed: boolean }>
+  /** The sign-ins its apps use, where each token goes, and who is signed in; `managed` when the organisation set the issuer or client; `many` lists each account in `accounts`. */
+  signIns: Array<{ id: string; name: string; issuer: string; hosts: string[]; signedIn: boolean; user: string | null; managed: boolean; client: 'pack' | 'person'; clientSet: boolean; many: boolean; accounts?: PackAuthAccount[] }>
+  /** Background jobs and what each last did (contributes.jobs). */
+  jobs: PackJobState[]
+  /** Websites the person allowed under optionalPermissions.anyHost, each of which can be taken back. */
+  grantedHosts: string[]
   /** The person's connectors its apps use, and whether each is connected here. */
   connectorsUsed: Array<{ ref: string; name: string | null; connected: boolean }>
   cards: Array<{ id: string; title: string }>
@@ -1732,8 +1910,14 @@ export interface PacksServices {
     clearSecret(id: string, secretId: string): PackSummary
     /** Runs one of a pack's sign-ins in a tab (the identity provider's page); resolves once it is done, cancelled or failed. */
     signIn(id: string, authId: string): Promise<PackSummary>
-    /** Forgets a sign-in's tokens; the app's requests go without one from then on. */
-    signOut(id: string, authId: string): PackSummary
+    /** Forgets a sign-in's tokens (with an account, only that account's); the app's requests go without them from then on. */
+    signOut(id: string, authId: string, account?: string): PackSummary
+    /** Keeps the client the person made at the provider for a sign-in that asks for theirs (auth.client "person"); null forgets it. */
+    setAuthClient(id: string, authId: string, clientId: string | null, clientSecret: string | null): PackSummary
+    /** Takes back one website the person allowed under anyHost. */
+    revokeHost(id: string, host: string): PackSummary
+    /** Runs one of a pack's background jobs within seconds. */
+    runJob(id: string, jobId: string): PackSummary
     /** Picks what fills one of an app's asset slots: `<pack>/<set>`, or null for the app's own files. The app reloads. */
     chooseAssets(id: string, appId: string, slot: string, choice: string | null): PackSummary
     /** The sidebar's pack rows: panels and apps of packs that are on and asked for one. */

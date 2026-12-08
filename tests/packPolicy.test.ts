@@ -117,6 +117,15 @@ describe('who may come in', () => {
     expect(ceilingProblems(ceiling, m({ secrets: [{ id: 'K', name: 'K', hosts: ['api.corp.example'], header: 'Authorization' }] }))).toEqual(['asking for keys'])
     expect(policyRefusal(parsePolicy({ PackPermissionCeiling: ceiling }, 't').policy, m({ permissions: { ...NO_PACK_PERMISSIONS, model: true } }), null, { kind: 'file' })).toMatch(/using a model account/)
   })
+
+  it('can keep packs from asking for websites, rendering pages, running in the background and suggesting questions', () => {
+    const ceiling = { anyHost: false, render: false, jobs: false, companion: false }
+    expect(parsePolicy({ PackPermissionCeiling: ceiling }, 't').policy.ceiling).toEqual(ceiling)
+    expect(ceilingProblems(ceiling, m({}))).toEqual([])
+    expect(ceilingProblems(ceiling, m({ optionalPermissions: { anyHost: true } }))).toEqual(['asking for websites you name'])
+    expect(ceilingProblems(ceiling, m({ permissions: { ...NO_PACK_PERMISSIONS, render: true, companion: true } }))).toEqual(['loading pages in a hidden browser', 'suggesting questions for your companion'])
+    expect(ceilingProblems(ceiling, m({ contributes: { jobs: [{ id: 'checks', name: 'Checks', module: 'svc/jobs.js', every: 15 }] } }))).toEqual(['running in the background'])
+  })
 })
 
 describe('a policy in effect', () => {
@@ -128,7 +137,7 @@ describe('a policy in effect', () => {
     dirs.push(dir)
     const store = new PackStore(dir)
     const author = new AuthorKey(join(dir, 'packs'), { encrypt: (b: Buffer) => b, decrypt: (b: Buffer) => b })
-    const runtime = { problems: () => [], waiting: () => [], providerOf: () => null, usersOf: () => [], waitingPacks: () => [], allowAskingAgain: () => undefined, assetOptions: () => [], secretState: () => 'none', signInSummary: () => [], connectorSummary: () => [], tools: { reset: vi.fn() }, sandbox: { clear: vi.fn(async () => undefined) }, endTestRun: vi.fn() }
+    const runtime = { problems: () => [], waiting: () => [], providerOf: () => null, usersOf: () => [], waitingPacks: () => [], allowAskingAgain: () => undefined, assetOptions: () => [], secretState: () => 'none', signInSummary: () => [], jobStates: () => [], connectorSummary: () => [], tools: { reset: vi.fn() }, sandbox: { clear: vi.fn(async () => undefined) }, endTestRun: vi.fn() }
     const fetcher = vi.fn(async (url: string) => (served[url] ? new Response(new Uint8Array(served[url] as Buffer)) : new Response('nope', { status: 404 }))) as unknown as typeof fetch
     const service = createPacksService({ store, runtime: runtime as never, author, trusted: new TrustedKeys(join(dir, 'packs')), app: { agent: { startChat: vi.fn() }, skillRoutines: undefined } as never, services: () => null, companionText: () => null, fetch: fetcher })
     const archive = (files: PackFiles): Buffer => encodeArchive(files, author.sign(packHash(files)))
@@ -226,7 +235,7 @@ describe('the audit log', () => {
     dirs.push(dir)
     const store = new PackStore(dir)
     const author = new AuthorKey(join(dir, 'packs'), { encrypt: (b: Buffer) => b, decrypt: (b: Buffer) => b })
-    const runtime = { problems: () => [], waiting: () => [], providerOf: () => null, usersOf: () => [], waitingPacks: () => [], allowAskingAgain: () => undefined, assetOptions: () => [], secretState: () => 'none', signInSummary: () => [], connectorSummary: () => [], tools: { reset: vi.fn() }, sandbox: { clear: vi.fn(async () => undefined) }, endTestRun: vi.fn() }
+    const runtime = { problems: () => [], waiting: () => [], providerOf: () => null, usersOf: () => [], waitingPacks: () => [], allowAskingAgain: () => undefined, assetOptions: () => [], secretState: () => 'none', signInSummary: () => [], jobStates: () => [], connectorSummary: () => [], tools: { reset: vi.fn() }, sandbox: { clear: vi.fn(async () => undefined) }, endTestRun: vi.fn() }
     const service = createPacksService({ store, runtime: runtime as never, author, trusted: new TrustedKeys(join(dir, 'packs')), app: { agent: { startChat: vi.fn() }, skillRoutines: undefined } as never, services: () => null, companionText: () => null })
     store.setPolicy(parsePolicy({ PackAuditLog: true }, 't').policy)
     expect(() => service.clearLog('board')).toThrow(/keeps this log/)

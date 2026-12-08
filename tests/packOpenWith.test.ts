@@ -224,10 +224,10 @@ describe('featured packs (PK-20)', () => {
 })
 
 describe('the featured packs that come with the browser', () => {
-  it('each folder is a valid pack named in FEATURED_PACKS, with readable code, an app and Open with', async () => {
+  it('each folder is a valid pack named in FEATURED_PACKS, with readable code and an app, opening files or saying first what it may do online', async () => {
     const { readdirSync, existsSync } = await import('node:fs')
     const { readPackFolder } = await import('../src/main/packs/files')
-    const { FEATURED_PACKS } = await import('@shared/packs')
+    const { FEATURED_PACKS, describePackPermissions, featuredNeedsReview } = await import('@shared/packs')
     const root = join(__dirname, '..', 'src', 'firstParty', 'featured')
     const folders = readdirSync(root).filter((d) => existsSync(join(root, d, PACK_MANIFEST_FILE))).sort()
     expect(folders).toEqual(FEATURED_PACKS.map((f) => f.id).sort())
@@ -240,8 +240,9 @@ describe('the featured packs that come with the browser', () => {
       expect(m.id).toBe(id)
       expect(m.author?.name).toBe('{brand}')
       expect(m.contributes.apps?.every((a) => a.build === 'kit'), `${id} is a readable kit app`).toBe(true)
-      expect((m.contributes.openWith ?? []).length, `${id} opens files`).toBeGreaterThan(0)
-      expect(m.permissions.network, `${id} reaches no network`).toEqual([])
+      // A file tool opens files and stays on this computer; one that goes online shows its review before Add.
+      if (m.permissions.network.length === 0) expect((m.contributes.openWith ?? []).length, `${id} opens files`).toBeGreaterThan(0)
+      else expect(featuredNeedsReview(describePackPermissions(m)), `${id} goes online, so Add shows what it may do`).toBe(true)
     }
   })
 })

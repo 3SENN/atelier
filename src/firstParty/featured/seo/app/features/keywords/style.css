@@ -1,0 +1,210 @@
+/* Copyright (c) 2026 The Atelier Authors. All rights reserved.
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
+ * You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* Research pages: keyword research, saved keywords, SERP analysis, domain overview and backlinks. Theme tokens only. */
+
+/* ---- forms ---- */
+.seo-kw-forms {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+.seo-kw-market {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.seo-kw-market .ax-field {
+  margin: 0;
+  min-width: 180px;
+}
+.seo-kw-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+.seo-kw-history {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.seo-kw-history[hidden] {
+  display: none;
+}
+.seo-kw-history .seo-chip {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+a.seo-chip {
+  text-decoration: none;
+}
+
+/* ---- results ---- */
+.seo-kw-results,
+.seo-dom-results,
+.seo-dom-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.seo-kw-cost {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.seo-kw-pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+.seo-kw-pager > span {
+  margin-right: auto;
+}
+.seo-kw-words {
+  width: 160px;
+}
+.seo-kw-word {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.seo-kw-saved {
+  color: var(--accent);
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.seo-kw-detail:empty {
+  display: none;
+}
+.seo-kw-detail .seo-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.seo-kw-detail__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.seo-kw-detail__head .ax-title {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.seo-kw-feature-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+/* ---- Google results ---- */
+.seo-kw-paa {
+  border-bottom: var(--hairline) solid var(--border-subtle);
+  padding: var(--space-2) 0;
+}
+.seo-kw-paa summary {
+  cursor: pointer;
+  color: var(--text-primary);
+}
+.seo-kw-paa p {
+  color: var(--text-secondary);
+  margin: var(--space-2) 0;
+}
+.seo-kw-ai {
+  white-space: pre-line;
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+/* ---- tags ---- */
+.seo-kw-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.seo-kw-tag {
+  display: inline-block;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  line-height: 1.6;
+  padding: 0 8px;
+  background: var(--tag-bg, var(--bg-muted));
+  color: var(--tag-fg, var(--text-secondary));
+  white-space: nowrap;
+}
+.seo-kw-tag--slate { --tag-bg: #e8ebef; --tag-fg: #44505e; }
+.seo-kw-tag--rose { --tag-bg: #fbe4e8; --tag-fg: #a3243f; }
+.seo-kw-tag--amber { --tag-bg: #fbf0dc; --tag-fg: #9a6510; }
+.seo-kw-tag--lime { --tag-bg: #ecf6d9; --tag-fg: #4d6b12; }
+.seo-kw-tag--emerald { --tag-bg: #dff3e7; --tag-fg: #1f7a45; }
+.seo-kw-tag--sky { --tag-bg: #ddeefa; --tag-fg: #1c5f8f; }
+.seo-kw-tag--violet { --tag-bg: #ebe4fb; --tag-fg: #5b3aa8; }
+.seo-kw-tag--fuchsia { --tag-bg: #f8e2f6; --tag-fg: #8f2a86; }
+@media (prefers-color-scheme: dark) {
+  .seo-kw-tag--slate { --tag-bg: #2a3038; --tag-fg: #b9c3cf; }
+  .seo-kw-tag--rose { --tag-bg: #3d1c24; --tag-fg: #f5a3b5; }
+  .seo-kw-tag--amber { --tag-bg: #3a2c12; --tag-fg: #f0c46a; }
+  .seo-kw-tag--lime { --tag-bg: #26321a; --tag-fg: #bfe07a; }
+  .seo-kw-tag--emerald { --tag-bg: #163626; --tag-fg: #7fdca5; }
+  .seo-kw-tag--sky { --tag-bg: #142c3f; --tag-fg: #8cc8f2; }
+  .seo-kw-tag--violet { --tag-bg: #2b2145; --tag-fg: #c6a8ff; }
+  .seo-kw-tag--fuchsia { --tag-bg: #3a1a37; --tag-fg: #ef9fe4; }
+}
+.seo-kw-taglist {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 320px;
+}
+.seo-kw-tagrow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* ---- domain and backlinks lists ---- */
+.seo-dom-controls {
+  margin-bottom: var(--space-2);
+}
+.seo-dom-filters summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.seo-dom-filterbox {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+}
+.seo-dom-num {
+  width: 130px;
+}
+.seo-dom-text {
+  width: 180px;
+}
+.seo-dom-page {
+  overflow-wrap: anywhere;
+}
+.seo-link {
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+  text-align: start;
+}
+.seo-link:hover {
+  text-decoration: underline;
+}

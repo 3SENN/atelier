@@ -26,6 +26,7 @@ import { KindIcon } from './KindIcon'
 import { cardOpens, formatBytes, packKind, sourceKey } from './logic'
 import { PackKeys } from './PackKeys'
 import { PackSignIns } from './PackSignIns'
+import { PackJobs, PackWebsites } from './PackBackground'
 import { PackConnectorsUsed } from './PackConnectorsUsed'
 import { PermissionList } from './PermissionList'
 import { ShareAppDialog } from './ShareAppDialog'
@@ -344,6 +345,8 @@ export function PackDetail({ pack, onReview, focusKey, audited = false }: { pack
 
       <PackKeys pack={pack} focusKey={focusKey} />
       <PackSignIns pack={pack} />
+      <PackJobs pack={pack} />
+      <PackWebsites pack={pack} />
       <PackConnectorsUsed pack={pack} />
 
       <section className="pk-block" aria-label={t('packs.detail.permissions')}>

@@ -5,7 +5,7 @@
 
 // The packs service's zod contracts (docs/packs.md): what the chrome may send.
 import { z } from 'zod'
-import { PACK_AUTH_ID_PATTERN, PACK_ENV_NAME_PATTERN, PACK_ID_PATTERN, PACK_ITEM_ID_PATTERN, PACK_SECRET_LIMITS, PACK_SHARE_IMAGE_MAX, PACK_SHARE_NOTE_MAX, isPackPath, type PacksServices } from '@shared/packs'
+import { PACK_AUTH_ACCOUNT_PATTERN, PACK_AUTH_ID_PATTERN, PACK_ENV_NAME_PATTERN, PACK_ID_PATTERN, PACK_ITEM_ID_PATTERN, PACK_SECRET_LIMITS, PACK_SHARE_IMAGE_MAX, PACK_SHARE_NOTE_MAX, isPackPath, type PacksServices } from '@shared/packs'
 import type { SchemaMap } from '../schemas/types'
 
 const id = z.string().regex(PACK_ID_PATTERN)
@@ -49,7 +49,10 @@ export const PACKS_SCHEMAS: SchemaMap<PacksServices> = {
     setSecret: z.tuple([id, z.string().regex(PACK_ENV_NAME_PATTERN), z.string().max(PACK_SECRET_LIMITS.valueChars + 200)]),
     clearSecret: z.tuple([id, z.string().regex(PACK_ENV_NAME_PATTERN)]),
     signIn: z.tuple([id, z.string().regex(PACK_AUTH_ID_PATTERN)]),
-    signOut: z.tuple([id, z.string().regex(PACK_AUTH_ID_PATTERN)]),
+    signOut: z.tuple([id, z.string().regex(PACK_AUTH_ID_PATTERN), z.string().regex(PACK_AUTH_ACCOUNT_PATTERN).optional()]),
+    setAuthClient: z.tuple([id, z.string().regex(PACK_AUTH_ID_PATTERN), z.string().max(2_000).nullable(), z.string().max(2_000).nullable()]),
+    revokeHost: z.tuple([id, z.string().min(1).max(260)]),
+    runJob: z.tuple([id, z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/)]),
     remix: z.tuple([id, z.string().min(1).max(64).optional()]),
     startBuild: z.tuple([z.string().trim().min(1).max(10_000), z.string().min(1).max(64).optional()]),
     editDraft: z.tuple([id, z.string().min(1).max(64).optional()]),

@@ -13,6 +13,7 @@ import { chatUrl, parseInternalUrl } from '@shared/url'
 import { call, useAppEvent } from '../../../api'
 import { useChatList, useTabs } from '../../../chat/hooks'
 import { pushQuote } from '../../../chat/quoteInbox'
+import { setDraftOrigin, setDraftText } from '../../../chat/surfaces'
 import { useCompanions } from '../../../components/shellContext'
 import { useSurface } from '../../useSurface'
 
@@ -129,6 +130,11 @@ export function AtWorkLayer({ panelOpen, activeTabId, openPanel, closePanel }: A
   panel.current = { panelOpen, openPanel, closePanel }
   useAppEvent('chat-open', (e) => {
     const { panelOpen: open, openPanel: show, closePanel: hide } = panel.current
+    // A pack's question (atelier.companion.draft) waits in its new chat's composer before that chat shows; it is never sent from here.
+    if (e.draft && e.chatId) {
+      setDraftText(e.chatId, e.draft.text)
+      setDraftOrigin(e.chatId, e.draft.from)
+    }
     if (e.where === 'page' && e.chatId) {
       void call('pages', 'open', chatUrl(e.chatId))
       return

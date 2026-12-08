@@ -96,7 +96,9 @@ export type ChatEvent =
    * Main asks the window's chrome to show a chat: as a page, or beside the
    * page in the panel (chatId null keeps the panel's chat). A quote lands in
    * the panel's composer (OV-20's Ask, ⌘J with a selection, the page menu).
+   * A draft is a pack's question (atelier.companion.draft): typed into the
+   * new chat's composer, marked with the pack's name, never sent.
    */
-  | { type: 'chat-open'; chatId: string | null; where: 'page' | 'beside'; toggle?: boolean; quote?: QuoteInput }
+  | { type: 'chat-open'; chatId: string | null; where: 'page' | 'beside'; toggle?: boolean; quote?: QuoteInput; draft?: { text: string; from: string } }
   /** SS-05: a chat could not be written to disk (the error), or a later write worked again (null). */
   | { type: 'chat-save-state'; chatId: string; error: string | null }

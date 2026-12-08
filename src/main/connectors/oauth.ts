@@ -166,8 +166,10 @@ export function pkcePair(): { verifier: string; challenge: string } {
   return { verifier, challenge: b64url(createHash('sha256').update(verifier).digest()) }
 }
 
-export function authorizeUrl(d: Discovery, client: OAuthClient, redirectUri: string, state: string, challenge: string, scope: string | null): string {
+export function authorizeUrl(d: Discovery, client: OAuthClient, redirectUri: string, state: string, challenge: string, scope: string | null, extra?: Record<string, string>): string {
   const url = new URL(d.metadata.authorization_endpoint)
+  // A provider's own parameters (an app's auth.params) go first, so the ones the sign-in needs always win.
+  for (const [name, value] of Object.entries(extra ?? {})) url.searchParams.set(name, value)
   url.searchParams.set('response_type', 'code')
   url.searchParams.set('client_id', client.clientId)
   url.searchParams.set('redirect_uri', redirectUri)
@@ -275,6 +277,10 @@ export interface IssuerSignInOptions {
   issuer: string
   /** A public client: no secret, the loopback redirect on any port. */
   clientId: string
+  /** A client the person made at the provider may come with a secret, sent in the token request's body. */
+  clientSecret?: string | null
+  /** Extra authorization parameters (an app's auth.params). */
+  params?: Record<string, string>
   scopes: string[]
   fetchFn: FetchFn
   open(url: string): () => void
@@ -286,8 +292,8 @@ export interface IssuerSignInOptions {
 export async function signInToIssuer(options: IssuerSignInOptions): Promise<{ secret: OAuthSecret; idToken: string | null }> {
   const metadata = await discoverIssuer(options.issuer, options.fetchFn)
   const discovery: Discovery = { resource: '', metadata, scopes: options.scopes }
-  const client: OAuthClient = { clientId: options.clientId, clientSecret: null, authMethod: 'none' }
-  const done = await codeFlow({ discovery, client: async () => client, scopes: options.scopes, open: options.open, fetchFn: options.fetchFn, timeoutMs: options.timeoutMs, signal: options.signal })
+  const client: OAuthClient = options.clientSecret ? { clientId: options.clientId, clientSecret: options.clientSecret, authMethod: 'client_secret_post' } : { clientId: options.clientId, clientSecret: null, authMethod: 'none' }
+  const done = await codeFlow({ discovery, client: async () => client, scopes: options.scopes, open: options.open, fetchFn: options.fetchFn, timeoutMs: options.timeoutMs, signal: options.signal, params: options.params })
   return { secret: toSecret(done.json, discovery, client), idToken: typeof done.json.id_token === 'string' ? done.json.id_token : null }
 }
 
@@ -300,6 +306,7 @@ async function codeFlow(options: {
   fetchFn: FetchFn
   timeoutMs?: number
   signal?: AbortSignal
+  params?: Record<string, string>
 }): Promise<{ json: Record<string, unknown>; client: OAuthClient }> {
   const { discovery, scopes } = options
   const { verifier, challenge } = pkcePair()
@@ -309,7 +316,7 @@ async function codeFlow(options: {
   try {
     const redirectUri = `http://127.0.0.1:${loopback.port}/callback`
     const client = await options.client(redirectUri)
-    close = options.open(authorizeUrl(discovery, client, redirectUri, state, challenge, scopes.length ? scopes.join(' ') : null))
+    close = options.open(authorizeUrl(discovery, client, redirectUri, state, challenge, scopes.length ? scopes.join(' ') : null, options.params))
     const params = await loopback.wait(options.timeoutMs ?? 5 * 60_000, options.signal)
     const fail = (err: OAuthError): never => {
       loopback.respond(false)

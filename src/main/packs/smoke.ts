@@ -18,7 +18,7 @@
 // its open page, hears its events and sees its app's status in the sidebar.
 // Everything it adds is removed.
 import type { WebContents } from 'electron'
-import { NO_PACK_PERMISSIONS, PACK_MANIFEST_FILE, packToolName, packUrl, type PackManifest } from '@shared/packs'
+import { NO_PACK_PERMISSIONS, PACK_MANIFEST_FILE, featuredNeedsReview, packToolName, packUrl, type PackManifest } from '@shared/packs'
 import { clientTool, type ClientToolContext } from '../agent/tools/registry'
 import { omnibox } from '../omnibox'
 import { registerScenario } from '../smokeClient'
@@ -1626,9 +1626,93 @@ async function creatorModeJoins(ctx: SmokeContext): Promise<void> {
   assert(need().store.hasDraft(CREATOR_DRAFT), 'create_pack, called after creator_mode in the same turn, made no draft')
 }
 
+const SEO = 'seo'
+
+/**
+ * The featured SEO pack (docs/packs.md › Featured packs): it goes online, so
+ * the shelf shows what it may do before Add. Its service, run in the hidden
+ * tool host, makes a project the app then opens with (one partition, one
+ * store); every page in its registry draws without an error; its background
+ * job runs; and the web stays closed until the person names a website, which
+ * they can take back.
+ */
+async function seoPackWorks(ctx: SmokeContext): Promise<void> {
+  const { service, runtime } = need()
+  const shelf = service.featured().find((f) => f.id === SEO)
+  assert(shelf, 'the SEO pack is not on the featured shelf (run scripts/kit/build.mjs)')
+  assert(featuredNeedsReview(shelf.permissions), `Add doesn’t show the SEO pack’s review first: ${shelf.permissions.map((l) => l.kind).join(', ')}`)
+  for (const kind of ['network', 'jobs', 'render', 'secrets', 'signIn']) assert(shelf.permissions.some((l) => l.kind === kind), `the SEO review doesn’t say ${kind}`)
+  const added = service.addFeatured(SEO)
+  assert(added.jobs.length === 1 && added.grantedHosts.length === 0, `the added SEO pack: ${JSON.stringify({ jobs: added.jobs, hosts: added.grantedHosts })}`)
+  const realPrompt = runtime.permissionPrompt
+  let tab: Tab | undefined
+  try {
+    const made = (await runtime.callService('companion', 'seo-projects', 'create_project', { domain: 'example.com', name: 'Smoke SEO' })) as { project: { id: string } }
+    assert(made.project.id, `create_project: ${JSON.stringify(made)}`)
+    const account = (await runtime.callService('companion', 'seo-projects', 'get_account', {})) as { provider: string }
+    assert(account.provider === 'none', `get_account without a key: ${JSON.stringify(account)}`)
+    runtime.openApp(SEO, 'main')
+    const url = packUrl(SEO, 'app/index.html')
+    await waitFor(() => {
+      tab = ctx.tabs.all().find((t) => t.requestedUrl === url)
+      return Boolean(tab)
+    }, 5000, 'the SEO app’s tab')
+    const wc = (tab as Tab).view.webContents
+    const errors: string[] = []
+    wc.on('console-message', (event) => {
+      if (event.level === 'error') errors.push(event.message.slice(0, 300))
+    })
+    const settled = (): Promise<boolean> => js<boolean>(wc, "Boolean(document.querySelector('main.seo-main > .seo-page')) && !document.querySelector('main.seo-main .seo-loading')").catch(() => false)
+    // The project the service made is the one the app opens with.
+    await waitFor(async () => (await js<string>(wc, 'location.hash').catch(() => '')).includes(`/p/${made.project.id}`), 15_000, 'the app to open the project its service made')
+    await waitFor(settled, 15_000, 'the dashboard')
+    await ctx.shot('packs-seo')
+    const pages = await js<Array<{ id: string; label: string }>>(wc, "import(new URL('./features/index.js', location.href)).then((m) => m.PAGES.map((p) => ({ id: p.id, label: p.label })).concat(Object.entries(m.GLOBAL_PAGES).map(([id, p]) => ({ id, label: p.label, global: true }))))")
+    assert(pages.length >= 20, `the SEO registry lists ${pages.length} pages`)
+    for (const page of pages as Array<{ id: string; label: string; global?: boolean }>) {
+      const hash = page.global ? `#/${page.id}` : `#/p/${encodeURIComponent(made.project.id)}/${page.id}`
+      await js(wc, `location.hash = ${JSON.stringify(hash)}`)
+      await waitFor(async () => (await js<string>(wc, 'document.title').catch(() => '')).startsWith(page.label), 10_000, `the ${page.id} page’s title`)
+      await waitFor(settled, 15_000, `the ${page.id} page to finish loading`)
+      const failed = await js<string>(wc, "document.querySelector('main.seo-main')?.textContent.includes('Something went wrong') ? document.querySelector('main.seo-main').textContent.slice(0, 300) : ''")
+      assert(!failed, `the ${page.id} page failed: ${failed}`)
+      assert(errors.length === 0, `the ${page.id} page logged errors: ${errors.join(' | ')}`)
+    }
+    // The background job runs in the tool host and says what it did.
+    runtime.jobs.runSoon(SEO, 'checks')
+    await waitFor(() => {
+      const [job] = runtime.jobStates(SEO)
+      return Boolean(job && job.lastRunAt !== null && !job.running)
+    }, 30_000, 'the SEO job to run')
+    const [job] = runtime.jobStates(SEO)
+    assert(job && job.lastError === null && typeof job.lastSummary === 'string', `the SEO job: ${JSON.stringify(job)}`)
+    // The web stays closed until the person names a website, and they can take it back.
+    const closed = await js<{ has: boolean; fetch: string; render: string }>(
+      wc,
+      `(async () => ({ has: (await atelier.permissions.has({ network: ['example.com'] })).granted, fetch: await atelier.fetch('https://example.com/').then(() => 'reached', (e) => e.message), render: await atelier.render(${JSON.stringify(`${ctx.server.http}/`)}).then(() => 'rendered', (e) => e.message) }))()`,
+    )
+    assert(!closed.has && closed.fetch !== 'reached' && closed.render !== 'rendered', `before any website is allowed: ${JSON.stringify(closed)}`)
+    const asked: string[][] = []
+    const prompts = (): number => asked.length
+    runtime.permissionPrompt = async ({ lines }) => (asked.push(lines), true)
+    const local = await js<string>(wc, "atelier.permissions.request({ network: ['localhost'] }).then((r) => String(r.granted), (e) => e.message)")
+    assert(local !== 'true' && prompts() === 0, `asking for localhost: ${local}, prompted ${prompts()} times`)
+    const granted = await js<boolean>(wc, "atelier.permissions.request({ network: ['example.com'] }).then((r) => r.granted)")
+    assert(granted && prompts() === 1 && asked[0]?.some((l) => l.includes('example.com')), `asking for example.com: ${granted}, ${JSON.stringify(asked)}`)
+    assert(await js<boolean>(wc, "atelier.permissions.has({ network: ['example.com'] }).then((r) => r.granted)"), 'example.com is not allowed after the person said yes')
+    service.revokeHost(SEO, 'example.com')
+    assert(!(await js<boolean>(wc, "atelier.permissions.has({ network: ['example.com'] }).then((r) => r.granted)")), 'example.com is still allowed after it was taken back')
+  } finally {
+    runtime.permissionPrompt = realPrompt
+    if (tab && ctx.tabs.find(tab.id)) ctx.tabs.close(tab.id)
+    if (packsRuntime()?.store.get(SEO)) service.remove(SEO)
+  }
+}
+
 export const packsSmoke: SmokeGroup = {
   group: 'PACKS',
   checks: [
+    { name: 'the featured SEO pack: its review comes before Add; its service, app pages and job work on one store; the web opens only for a website the person names', run: seoPackWorks },
     { name: 'a signed pack installs only after its review, and its skill, command and tweak appear', run: installs },
     { name: 'a pack tool reads only its sites, fetches only its hosts, and has no network or Node of its own', run: toolRuns },
     { name: 'a pack panel opens in its own sandboxed tab and can’t leave it', run: panelStays },
