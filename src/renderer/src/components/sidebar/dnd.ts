@@ -11,10 +11,11 @@ import type { TabDragZone } from '@shared/tabs'
 
 // Drag and drop between the sidebar's typed zones. Each entry kind declares
 // the zones it may enter: tabs go to the pinned grid and the tab list, chats
-// stay in the Chats section. Native HTML drag events keep this light.
+// stay in the Chats section, the top rows (SH-07b) stay in their block.
+// Native HTML drag events keep this light.
 
-export type EntryKind = 'tab' | 'chat'
-export type Zone = 'pinned' | 'tabs' | 'chats'
+export type EntryKind = 'tab' | 'chat' | 'destination'
+export type Zone = 'pinned' | 'tabs' | 'chats' | 'destinations'
 
 export interface DragEntry {
   kind: EntryKind
@@ -24,6 +25,7 @@ export interface DragEntry {
 const ZONES: Record<EntryKind, readonly Zone[]> = {
   tab: ['pinned', 'tabs'],
   chat: ['chats'],
+  destination: ['destinations'],
 }
 
 export function accepts(zone: Zone, entry: DragEntry | null): boolean {
@@ -32,6 +34,8 @@ export function accepts(zone: Zone, entry: DragEntry | null): boolean {
 
 /** The drag data type of a dragged tab or chat: the overlay's split zones accept it too. */
 export const ENTRY_DRAG_TYPE = 'application/x-atelier-entry'
+/** SH-07b: a dragged top row. Its own type, so nothing outside its block (the split zones) offers to take it. */
+const DESTINATION_DRAG_TYPE = 'application/x-atelier-destination'
 // dragover can't read dataTransfer contents, so the entry is kept here too.
 let current: DragEntry | null = null
 /** Set when a list took the drop, so the tear-off knows it was only a reorder (SH-30). */
@@ -84,8 +88,11 @@ export function currentDrag(): DragEntry | null {
   return current
 }
 
-/** Props for a draggable row. Buttons and fields inside it never start a drag. */
-export function useDragSource(entry: DragEntry, enabled = true): {
+/**
+ * Props for a draggable row. Buttons and fields inside it never start a drag;
+ * a row that is a button itself (a top row, SH-07b) does, when it says so.
+ */
+export function useDragSource(entry: DragEntry, enabled = true, rowIsButton = false): {
   draggable: boolean
   onPointerDownCapture(e: PointerEvent): void
   onDragStart(e: DragEvent): void
@@ -95,7 +102,8 @@ export function useDragSource(entry: DragEntry, enabled = true): {
   return {
     draggable: enabled,
     onPointerDownCapture: (e) => {
-      blocked.current = e.target instanceof Element && e.target.closest('button, input, textarea, select, [contenteditable="true"]') !== null
+      const control = e.target instanceof Element ? e.target.closest('button, input, textarea, select, [contenteditable="true"]') : null
+      blocked.current = control !== null && !(rowIsButton && control === e.currentTarget)
     },
     onDragStart: (e) => {
       if (blocked.current || !enabled) {
@@ -106,7 +114,7 @@ export function useDragSource(entry: DragEntry, enabled = true): {
       droppedOnList = false
       reportedZone = null
       e.dataTransfer.effectAllowed = 'move'
-      e.dataTransfer.setData(ENTRY_DRAG_TYPE, JSON.stringify(entry))
+      e.dataTransfer.setData(entry.kind === 'destination' ? DESTINATION_DRAG_TYPE : ENTRY_DRAG_TYPE, JSON.stringify(entry))
       document.documentElement.classList.add('is-dragging-entry')
       if (entry.kind === 'tab') {
         // Tabs can leave the list (tear-off): main follows the pointer from here.

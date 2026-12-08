@@ -82,6 +82,7 @@ export function createFirstRunFeatures(): Feature {
           userName: () => ctx.settings.get().userName,
           setUserName: (userName) => void ctx.settings.update({ userName }),
           setDestinations: (destinations) => void ctx.settings.update({ sidebar: { destinations } }),
+          turnOnMeetings: () => void ctx.settings.update({ meetings: true }),
           saveRoutine: (draft) => {
             if (!ctx.skillRoutines) throw new Error('Routines aren’t available yet.')
             // A plan names its skill (weekly-review); a routine keeps the skill's id.
@@ -120,7 +121,8 @@ export function createFirstRunFeatures(): Feature {
       })
 
       const help = createHelpService({ host: ctx.agent, activeCompanionId: () => activeCompanionId() ?? '' })
-      offs.push(registerHelpMenus((topic) => void help.ask(topic)))
+      // ST-71: each topic starts a chat, so they go while AI is off.
+      offs.push(registerHelpMenus((topic) => void help.ask(topic), () => ctx.settings.get().aiEnabled))
 
       const guidance = createGuidanceService({ dataDir: ctx.dataDir, onChange: (state) => ctx.broadcast({ type: 'guidance', state }) })
       const dockIcon = createDockIconService({ dataDir: ctx.dataDir })

@@ -109,7 +109,8 @@ export function setupShell(deps: ShellDeps): Shell {
   settings.on('changed', (next, previous) => {
     sendEvent({ type: 'settings', view: settings.view() })
     if (next.theme !== previous.theme || next.accent !== previous.accent) theme.refresh()
-    if (next.theme !== previous.theme || next.layout !== previous.layout || next.bookmarksBar !== previous.bookmarksBar) menu.invalidate()
+    // ST-70: the feature switches add or take away menu items (Help's topics, the AI commands).
+    if (next.theme !== previous.theme || next.layout !== previous.layout || next.bookmarksBar !== previous.bookmarksBar || next.aiEnabled !== previous.aiEnabled || next.meetings !== previous.meetings) menu.invalidate()
   })
   theme.on('changed', (state) => {
     sendEvent({ type: 'theme', theme: state })

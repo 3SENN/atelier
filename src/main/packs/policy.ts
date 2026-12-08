@@ -22,6 +22,9 @@
 //   AppConfig                per pack: env values, secrets and sign-ins (issuer, client, scopes) the organisation sets
 //   PackAuditLog             each pack's log records what it used and where it connected, and can't be cleared
 //   AiProvider               the organisation's own model gateway (Anthropic-compatible) that atelier.ai uses instead of the person's account
+//
+// The same place holds the policies for Settings › Features (ST-76, read in
+// featurePolicy.ts): AiEnabled and MeetingsEnabled.
 import { BRAND_NAME } from '@shared/branding'
 import { existsSync, readFileSync } from 'node:fs'
 import { z } from 'zod'
@@ -258,35 +261,70 @@ export function featuredRefusal(policy: PackPolicy, m: Pick<PackManifest, 'id' |
   return null
 }
 
-/** Reads the policy where this system keeps it; NO_POLICY when there is none (or it can't be read). */
-export async function readPolicy(deps: { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; smoke?: boolean; readValues?: (key: string) => Promise<Record<string, string | number>>; plist?: (file: string) => Promise<unknown> } = {}): Promise<{ policy: PackPolicy; problems: string[] }> {
+/** The policy's raw named values where this system keeps them, before any part is checked. */
+export interface PolicyValues {
+  raw: Record<string, unknown>
+  /** Where they were read from; null when there are none. */
+  source: string | null
+  problems: string[]
+}
+
+type ReadDeps = { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; smoke?: boolean; readValues?: (key: string) => Promise<Record<string, string | number>>; plist?: (file: string) => Promise<unknown> }
+
+const NONE: PolicyValues = { raw: {}, source: null, problems: [] }
+
+/** Reads the policy's values where this system keeps them; none when there is no policy (or it can't be read). */
+export async function readPolicyValues(deps: ReadDeps = {}): Promise<PolicyValues> {
   const platform = deps.platform ?? process.platform
   const env = deps.env ?? process.env
   try {
     // Smoke runs (a throwaway profile) read a file instead, so the checks can be managed.
-    if (deps.smoke && env.ATELIER_SMOKE_POLICY_FILE) return parsePolicy(JSON.parse(readFileSync(env.ATELIER_SMOKE_POLICY_FILE, 'utf8')) as Record<string, unknown>, env.ATELIER_SMOKE_POLICY_FILE)
+    if (deps.smoke && env.ATELIER_SMOKE_POLICY_FILE) return { raw: JSON.parse(readFileSync(env.ATELIER_SMOKE_POLICY_FILE, 'utf8')) as Record<string, unknown>, source: env.ATELIER_SMOKE_POLICY_FILE, problems: [] }
     if (platform === 'win32') {
       const read = deps.readValues ?? (await import('../system/registry')).readValues
       // The machine's policy wins over the user's, as in Chrome.
       const user = await read(`HKEY_CURRENT_USER\\SOFTWARE\\Policies\\${BRAND_NAME}`)
       const machine = await read(`HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\${BRAND_NAME}`)
       const raw = { ...user, ...machine }
-      return Object.keys(raw).length === 0 ? { policy: NO_POLICY, problems: [] } : parsePolicy(raw, Object.keys(machine).length > 0 ? `HKLM\\SOFTWARE\\Policies\\${BRAND_NAME}` : `HKCU\\SOFTWARE\\Policies\\${BRAND_NAME}`)
+      return Object.keys(raw).length === 0 ? NONE : { raw, source: Object.keys(machine).length > 0 ? `HKLM\\SOFTWARE\\Policies\\${BRAND_NAME}` : `HKCU\\SOFTWARE\\Policies\\${BRAND_NAME}`, problems: [] }
     }
     if (platform === 'darwin') {
       const user = env.USER ?? ''
       const files = [`/Library/Managed Preferences/com.atelier.browser.plist`, ...(user ? [`/Library/Managed Preferences/${user}/com.atelier.browser.plist`] : [])].filter((f) => existsSync(f))
-      if (files.length === 0) return { policy: NO_POLICY, problems: [] }
+      if (files.length === 0) return NONE
       const plist = deps.plist ?? readPlist
       const raw = Object.assign({}, ...(await Promise.all(files.reverse().map(plist))).filter((v) => v && typeof v === 'object')) as Record<string, unknown>
-      return parsePolicy(raw, files[files.length - 1] as string)
+      return { raw, source: files[files.length - 1] as string, problems: [] }
     }
     const file = '/etc/atelier/policies.json'
-    if (!existsSync(file)) return { policy: NO_POLICY, problems: [] }
-    return parsePolicy(JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>, file)
+    if (!existsSync(file)) return NONE
+    return { raw: JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>, source: file, problems: [] }
   } catch (err) {
-    return { policy: NO_POLICY, problems: [`The policy could not be read: ${err instanceof Error ? err.message : String(err)}`] }
+    return { raw: {}, source: null, problems: [`The policy could not be read: ${err instanceof Error ? err.message : String(err)}`] }
   }
+}
+
+/** The packs' part of the policy's values; NO_POLICY when there is none. */
+export function packPolicyFrom(values: PolicyValues): { policy: PackPolicy; problems: string[] } {
+  if (values.source === null || Object.keys(values.raw).length === 0) return { policy: NO_POLICY, problems: values.problems }
+  const { policy, problems } = parsePolicy(values.raw, values.source)
+  return { policy, problems: [...values.problems, ...problems] }
+}
+
+/** Reads the packs' policy where this system keeps it; NO_POLICY when there is none (or it can't be read). */
+export async function readPolicy(deps: ReadDeps = {}): Promise<{ policy: PackPolicy; problems: string[] }> {
+  return packPolicyFrom(await readPolicyValues(deps))
+}
+
+let shared: Promise<PolicyValues> | null = null
+
+/**
+ * The organisation's policy values, read once in the background for every
+ * part that reads them (packs, Settings › Features), so the registry or the
+ * profile is asked once per launch.
+ */
+export function organisationPolicy(smoke: boolean): Promise<PolicyValues> {
+  return (shared ??= readPolicyValues({ smoke }))
 }
 
 /** A macOS property list as JSON, through plutil (it reads binary and XML plists alike). */

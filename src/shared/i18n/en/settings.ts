@@ -29,6 +29,7 @@ export const settings = {
   'settings.nav.opens': 'Opens {title}',
   // The nav's page titles and group labels (SETTINGS_PAGES ids, camel-cased).
   'settings.nav.page.you': 'You',
+  'settings.nav.page.features': 'Features',
   'settings.nav.page.profiles': 'Profiles',
   'settings.nav.page.companions': 'Companions',
   'settings.nav.page.dockIcon': 'Dock icon',

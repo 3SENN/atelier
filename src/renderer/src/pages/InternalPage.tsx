@@ -5,11 +5,12 @@
 
 import type { ReactElement } from 'react'
 import type { CompanionProfile } from '@shared/companion'
+import { featureOffAt, type SwitchedFeature } from '@shared/features'
 import type { SettingsView } from '@shared/ipc'
 import { parseInternalUrl } from '@shared/url'
 import type { WorkspaceSection } from '@shared/workspace'
-import { FileQuestion } from 'lucide-react'
-import { call } from '../api'
+import { FileQuestion, PowerOff } from 'lucide-react'
+import { atelier, call } from '../api'
 import { Button, EmptyState } from '../ui'
 import { AllChatsPage } from './AllChats'
 import { ChatPage } from './ChatPage'
@@ -46,7 +47,7 @@ interface InternalPageProps {
   onSettings(view: SettingsView): void
 }
 
-function NotFound(): ReactElement {
+function NotFound({ ai = true }: { ai?: boolean }): ReactElement {
   const t = useT()
   return (
     <div className="page page--center">
@@ -55,9 +56,38 @@ function NotFound(): ReactElement {
         title={t('core.internalPage.thisAtelierPageDoesn')}
         description={t('core.internalPage.theAddressMayBe')}
         action={
-          <Button variant="secondary" onClick={() => void call('pages', 'open', 'atelier://chats')}>
-            {t('core.internalPage.goToAllChats')}
-          </Button>
+          // All chats is a feature-off page while AI is off: no way out there.
+          ai ? (
+            <Button variant="secondary" onClick={() => void call('pages', 'open', 'atelier://chats')}>
+              {t('core.internalPage.goToAllChats')}
+            </Button>
+          ) : undefined
+        }
+      />
+    </div>
+  )
+}
+
+// ST-75: a page whose feature is off (an old tab, a bookmark, a link in a
+// note) says so, with the switch right there, instead of an empty destination.
+function FeatureOff({ feature, settings, onSettings }: { feature: SwitchedFeature; settings: SettingsView; onSettings(view: SettingsView): void }): ReactElement {
+  const t = useT()
+  // ST-76: when the organisation keeps it off, there is no switch to offer.
+  const managed = (feature === 'ai' ? settings.managed?.aiEnabled : settings.managed?.meetings) !== undefined
+  const turnOn = (): Promise<void> => atelier.settings.set(feature === 'ai' ? { aiEnabled: true } : { meetings: true }).then(onSettings)
+  return (
+    <div className="page page--center">
+      <EmptyState
+        icon={<PowerOff />}
+        title={t(feature === 'ai' ? 'features.off.ai.title' : 'features.off.meetings.title')}
+        description={managed ? t('features.off.managed') : t(feature === 'ai' ? 'features.off.ai.description' : 'features.off.meetings.description')}
+        action={
+          <>
+            {!managed && <Button onClick={turnOn}>{t('features.off.turnOn')}</Button>}
+            <Button variant="secondary" onClick={() => void call('pages', 'open', 'atelier://settings/features')}>
+              {t('features.off.settings')}
+            </Button>
+          </>
         }
       />
     </div>
@@ -80,11 +110,13 @@ export function InternalPage(props: InternalPageProps): ReactElement {
 
 function InternalRoute({ url, tabId, settings, companion, isMac, onSettings }: InternalPageProps): ReactElement {
   const route = parseInternalUrl(url)
+  const off = featureOffAt(url, settings)
+  if (off) return <FeatureOff feature={off} settings={settings} onSettings={onSettings} />
   switch (route?.page) {
     case 'chats':
       return <AllChatsPage tabId={tabId} />
     case 'chat':
-      return route.id ? <ChatPage key={route.id} chatId={route.id} tabId={tabId} /> : <NotFound />
+      return route.id ? <ChatPage key={route.id} chatId={route.id} tabId={tabId} /> : <NotFound ai={settings.aiEnabled} />
     case 'routines':
       return <RoutinesPage tabId={tabId} itemId={route.id} url={url} />
     case 'skills':
@@ -133,8 +165,8 @@ function InternalRoute({ url, tabId, settings, companion, isMac, onSettings }: I
     case 'file':
       return <FileViewerPage url={url} tabId={tabId} />
     case 'library':
-      return route.section === 'files' ? <FilesPage tabId={tabId} url={url} /> : <NotFound />
+      return route.section === 'files' ? <FilesPage tabId={tabId} url={url} /> : <NotFound ai={settings.aiEnabled} />
     default:
-      return <NotFound />
+      return <NotFound ai={settings.aiEnabled} />
   }
 }

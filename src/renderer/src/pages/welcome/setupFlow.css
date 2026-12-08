@@ -78,6 +78,12 @@
   font-size: var(--text-sm);
 }
 
+/* ON-19: a hint on its own line under the actions (Launch's "Just the browser"). */
+.wlx__hint--line {
+  flex-basis: 100%;
+  text-align: end;
+}
+
 .wlx__row {
   display: flex;
   flex-wrap: wrap;

@@ -66,7 +66,9 @@ export function createTranslateFeature(): Feature {
 
   const prefs = (tabId: string): TranslatePrefs => {
     const settings = ctx!.settings.getFor(profileOfTab(tabId))
-    return { settings: settings.translate, languages: languagesFor(settings) }
+    // ST-71: with AI off the companion never translates; on-device translation stays.
+    const translate = settings.aiEnabled ? settings.translate : { ...settings.translate, companion: false }
+    return { settings: translate, languages: languagesFor(settings) }
   }
 
   /** A tab's own page, main frame only. */

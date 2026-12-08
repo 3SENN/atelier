@@ -212,9 +212,18 @@ The window shell covers the sidebar, the toolbar, the address pill, the bookmark
   - *Supersedes:* [ST-26](feature-spec.md#st-26) ("accent or profile-colour wash" becomes the profile hue only); the "Tokens" bullet and the "lavender accent" wording in ux-plan. It narrows [ST-24](feature-spec.md#st-24): the accent no longer reaches the chrome.
 - <a id="ds-04"></a>**DS-04** `shell` **Sidebar width and handle.**
   - The default is 300 px, about 20% of a 1470 px window. The resize range stays as specified.
-  - The handle is 8 px wide, centred on the edge, from y 8 to 8 px above the bottom. It shows only the resize cursor, with no hover line.
+  - The handle runs from y 8 to 8 px above the bottom; its width and look are [DS-04b](#ds-04b).
   - *Files:* `src/shared/ipc.ts` (`SIDEBAR_WIDTH`), `ui/ui.css` (`.ui-seam::after` hover), `components/sidebar/sidebar.css` (`.sidebar__seam`).
   - *Supersedes:* the default of 260 in [SH-03](feature-spec.md#sh-03) and in ux-plan "Size and visibility".
+- <a id="ds-04b"></a>**DS-04b** `shell` **Resize handles you can find.** Every edge that resizes something wears the split view's grip: a 3 × 36 px rounded bar in the middle of the edge, in `--split-grip`, which grows to 56 px and takes the accent on hover, focus and drag. Double-click still resets the width, and the arrow keys still step it.
+  - **Side panel:** the handle fills the gap before the panel and reaches 6 px into it (14 px in all), and the grip always shows in the middle of the gap. The panel's frame clips with `clip-path` instead of `overflow: hidden`, leaving that gap open: `overflow: hidden` clipped the handle, which sat outside the panel, so (reading the code) the panel's edge could not be grabbed.
+  - **A chat beside its page:** the same, reaching 6 px into the chat.
+  - **Sidebar:** 10 px inside the edge (the tab list's padding, so no row loses its edge). The grip shows while the pointer is over the sidebar. The gap past the edge belongs to the sheet, so the handle can't reach outside.
+  - **Rail** (atelier:// pages in the top-tabs layout): 8 px inside the edge, with the grip while the pointer is over the rail. Its old 3 px outside the edge was clipped too.
+  - **Split view** keeps its handle as it was: it is where the grip comes from.
+  - *Files:* `ui/ui.css` (`.ui-seam--grip`, `.ui-seam--grip-hover`), `styles.css` (`.panel-frame`, `--split-grip`), `chat/chat.css` (`.chat-panel__seam`), `chat/chatInTab.css`, `components/sidebar/sidebar.css`, `components/rail/rail.css`.
+  - *Test:* with the panel open, pressing in the middle of the gap before it and dragging resizes the panel; the grip shows there before any hover. Over the sidebar, the grip shows at its right edge.
+  - *Supersedes:* DS-04's "8 px wide… shows only the resize cursor, with no hover line", after testers couldn't find the handles.
 - <a id="ds-05"></a>**DS-05** `shell` **Sidebar header row.**
   - It is the toolbar's height, 40 px. The window controls sit at x 14, 37 and 60, y 12.
   - Options and search are 32 px boxes at x 226 and 262 (4 px apart, 6 px from the right edge), with 16 px glyphs. Their radius-8 hover fill stays while their popover is open.
@@ -226,7 +235,7 @@ The window shell covers the sidebar, the toolbar, the address pill, the bookmark
 - <a id="ds-06"></a>**DS-06** `shell` **Sidebar order.** From the top:
   1. the pinned grid (only when tabs are pinned);
   2. New Tab;
-  3. the destinations in this order: All chats, Routines, Connectors, Skills, Meetings ([DS-105](#ds-105)), then the always-present overflow row ([DS-89](#ds-89));
+  3. the destinations in this order: All chats, Routines, Connectors, Skills, Meetings ([DS-105](#ds-105)), Workspace (shown by default since 1.10: it is part of the browser's core, never tucked into More; [ST-77](feature-spec.md#st-77)), then the always-present overflow row ([DS-89](#ds-89)). This is the order a new profile gets; the person can rearrange these rows, More included ([SH-07b](feature-spec.md#sh-07b));
   4. the chats label and its rows;
   5. the tabs label and its rows;
   6. empty drag space;
@@ -388,7 +397,7 @@ The window shell covers the sidebar, the toolbar, the address pill, the bookmark
   - *Files:* `styles.css`, `components/sidebar/sidebar.css`, `components/Toolbar.tsx`, `chat/chat.css`, `components/NewTabPage.tsx`.
   - *Test:* compare two screenshots of an idle window taken 5 s apart, in both modes: the sidebar, toolbar and bookmarks bar differ by zero pixels, and an idle new tab differs only inside the companion's canvas.
 - <a id="ds-89"></a>**DS-89** `shell` **Overflow row always present.**
-  - It is the last row of the top block and always shows, even when nothing is hidden.
+  - It always shows, even when nothing is hidden. It is the last row of the top block until the person moves it ([SH-07b](feature-spec.md#sh-07b)).
   - A click opens an in-window dropdown ([DS-94](#ds-94)) 4 px under the row: 272 wide, radius 12, a hairline and a shadow. It holds 36 px items with 16 px glyphs and muted labels: the hidden destinations, a hairline, then sidebar options. It may overlap the chats list.
   - The row shows the pressed fill while it's open. A destination chosen from it opens on the destination surface ([DS-99](#ds-99)) and makes the overflow row the active chip.
   - It opens and closes within one frame ([DS-83](#ds-83)). Escape closes it, and focus returns to the row.

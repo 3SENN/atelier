@@ -17,6 +17,7 @@ import { SettingsNav } from '../settings/SettingsNav'
 import { useLanguageVersion, useT } from '../i18n/useT'
 import { ModelPage, PermissionsPage } from '../settings/pages/AgentPages'
 import { AppearancePage } from '../settings/pages/AppearancePage'
+import { FeaturesPage } from '../settings/pages/FeaturesPage'
 import { SearchPage } from '../settings/pages/SearchPage'
 import { PrivacyPage } from '../settings/pages/PrivacyPage'
 import { CompanionsPage } from '../settings/pages/CompanionsPage'
@@ -85,7 +86,7 @@ export function SettingsPage({ section, settings, companion, onSettings, tabId, 
   // Other platforms' rows are hidden, not greyed out (ST-01); titles follow the app language.
   const t = useT()
   const language = useLanguageVersion()
-  const navGroups = useMemo(() => settingsNav(undefined, atelier.platform), [language])
+  const navGroups = useMemo(() => settingsNav(undefined, atelier.platform, settings.aiEnabled), [language, settings.aiEnabled])
   const resolved = resolveSettingsSection(section, undefined, atelier.platform)
   const query = settingsQuery(url)
   const root = useRef<HTMLDivElement>(null)
@@ -165,6 +166,8 @@ export function SettingsPage({ section, settings, companion, onSettings, tabId, 
             </Notice>
           )}
           {resolved.page === 'you' && <YouPage settings={settings} onSettings={onSettings} onOpenPage={openSection} />}
+          {/* ST-70 to ST-75 */}
+          {resolved.page === 'features' && <FeaturesPage settings={settings} update={update} tabId={tabId ?? ''} onOpenSection={openSection} />}
           {/* The phone link */}
           {resolved.page === 'phone' && <PhonePage />}
           {resolved.page === 'companions' && <CompanionsPage view={resolved.view} onOpenSection={openSection} />}

@@ -93,6 +93,9 @@ export function NewTabPage({ tabId, onAsk }: NewTabPageProps) {
   // DS-112: keep-awake is the app setting the power-save service (ST-22) reads.
   const settingsView = useSettingsView()
   const keepAwake = settingsView?.keepAwake === true
+  // ST-71: with AI off the new tab is a plain search box: no companion figure, floor, switcher, ideas or chat chips.
+  const ai = (settingsView ?? atelier.initial.settings).aiEnabled !== false
+  const floorShown = floorOn && ai
   const caret = useCaretGaze()
   const composer = useRef<HTMLFormElement>(null)
   // MV-07: the ask field's mic works like the composer's; words land at the caret
@@ -257,7 +260,7 @@ export function NewTabPage({ tabId, onAsk }: NewTabPageProps) {
   const webMode = search.mode === 'web' && !onAdd
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
     // Arrows choose a companion only while the composer is empty, so they still move the caret in text.
-    if (text !== '' || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
+    if (!ai || text !== '' || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       e.preventDefault()
       step(e.key === 'ArrowLeft' ? -1 : 1)
@@ -279,12 +282,12 @@ export function NewTabPage({ tabId, onAsk }: NewTabPageProps) {
   const name = companion.name
   const tint = companion.look.colors.accent
   return (
-    <div className="nt" data-mode={floorOn ? 'floor' : 'picker'} style={{ '--hero-tint': tint } as CSSProperties}>
+    <div className="nt" data-mode={floorShown ? 'floor' : 'picker'} data-ai={ai ? undefined : 'off'} style={{ '--hero-tint': tint } as CSSProperties}>
       <div ref={stage} className="nt__stage">
         <Floor
           ref={floor}
           companions={onFloor}
-          shown={floorOn}
+          shown={floorShown}
           stageRef={stage}
           avoid={avoid}
           figureRef={perch}
@@ -297,12 +300,15 @@ export function NewTabPage({ tabId, onAsk }: NewTabPageProps) {
           onDrag={(state) => setDrop(state ? { tint: state.tint, over: state.over } : null)}
         />
 
-        <div className="nt__top">
-          <SwitcherPill selected={companion} companions={visible} listAll={!floorOn} onChoose={choose} onAdd={add} onOpenCard={(id) => shell.openCompanionCard(id)} />
-        </div>
+        {ai && (
+          <div className="nt__top">
+            <SwitcherPill selected={companion} companions={visible} listAll={!floorOn} onChoose={choose} onAdd={add} onOpenCard={(id) => shell.openCompanionCard(id)} />
+          </div>
+        )}
         {/* DS-107: the corners are the shared start surface's (StartSurface.tsx). */}
-        <StartCorners floorOn={floorOn} onToggleFloor={toggleFloor} inboxClassName="nt__arrive-last" />
+        <StartCorners floorOn={floorOn} onToggleFloor={toggleFloor} floorToggle={ai} inboxClassName="nt__arrive-last" />
 
+        {ai && (
         <div className="nt__figure">
           {onAdd ? (
             <button type="button" className="nt__add-entry" onClick={add}>
@@ -327,6 +333,7 @@ export function NewTabPage({ tabId, onAsk }: NewTabPageProps) {
             </span>
           )}
         </div>
+        )}
 
         <StartComposer
           ref={composer}
@@ -353,7 +360,7 @@ export function NewTabPage({ tabId, onAsk }: NewTabPageProps) {
                         ? { label: enterLabel(search.plan.enter, name, tr) ?? '', icon: search.plan.enter.kind === 'go' ? <ArrowRight aria-hidden /> : <Search aria-hidden />, enabled: !opening }
                         : undefined
           }
-          lead={!onAdd && <ModeSwitch mode={search.mode} companionName={name} engine={search.engine} onChange={search.setMode} />}
+          lead={!onAdd && ai && <ModeSwitch mode={search.mode} companionName={name} engine={search.engine} onChange={search.setMode} />}
           popup={
             search.choosing ? (
               <EngineChooser engines={engineChoices(search.engine)} current={search.engine} onChoose={search.chooseEngine} onKeep={search.keepEngine} />
@@ -397,12 +404,13 @@ export function NewTabPage({ tabId, onAsk }: NewTabPageProps) {
           <DictationBar dictation={dictation} className="nt-dictation" onStop={() => void dictation.stop().then((words) => words && insertWords(words))} />
           {/* The start tray (DS-108) and the ideas card (DS-109); the floor keeps clear of this slot. */}
           <div ref={below} className="nt__below">
-            <ChipTray />
+            {ai && <ChipTray />}
             {/* SH-32b: a private window says what private does, in place of ideas and pack cards (packs never run there). */}
             {isPrivateWindow() ? (
               <PrivateWindowCard />
             ) : (
               <>
+                {ai && (
                 <IdeasCard
                   companionName={name}
                   onPrefill={(prompt) => {
@@ -416,14 +424,15 @@ export function NewTabPage({ tabId, onAsk }: NewTabPageProps) {
                   }}
                   onSend={(prompt) => ask(prompt)}
                 />
+                )}
                 {/* docs/packs.md: cards from the packs that are on; nothing without one. */}
                 <NewTabPackCards />
               </>
             )}
           </div>
           {/* CH-30 */}
-          <NewTabPrivateToggle on={privateChat} onChange={setPrivateChat} />
-          <Nudges />
+          {ai && <NewTabPrivateToggle on={privateChat} onChange={setPrivateChat} />}
+          {ai && <Nudges />}
         </StartComposer>
         {slots.length > 1 && <p className="ui-sr-only">{tr('tabs.newTab.switchHint')}</p>}
 

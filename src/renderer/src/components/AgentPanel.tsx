@@ -137,7 +137,7 @@ export function AgentPanel({ chatId, companionId, onExpand, onClose }: AgentPane
   return (
     <aside className="chat-panel" style={{ width }} aria-label={t('chat.agentPanel.companionPanel')} data-dock={settings.panelDock /* CH-03 */}>
       <Seam
-        className="chat-panel__seam"
+        className="chat-panel__seam ui-seam--grip"
         value={width}
         min={PANEL_WIDTH.min}
         max={PANEL_WIDTH.max}

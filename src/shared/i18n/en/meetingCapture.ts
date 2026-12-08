@@ -49,6 +49,11 @@ export const capture = {
   'capture.card.appFromCalendar': '{app} · from your calendar',
   'capture.card.takeNotes': 'Take notes',
   'capture.card.notNow': 'Not now',
+  // ST-77: Meetings is off, and a call site offers it once.
+  'capture.card.offerTitle': 'Take notes of your calls?',
+  'capture.card.offerBody': 'Meetings is off. Turn it on, and when a call starts {brand} offers to transcribe it on this computer and write you a summary. Settings › Features turns it off again.',
+  'capture.card.offerTurnOn': 'Turn on Meetings',
+  'capture.card.offerNo': 'No thanks',
   'capture.card.muteApps': 'Stop offering for desktop apps',
   'capture.card.muteApp': 'Never for {app}',
   'capture.app.callTitle': '{app} call',

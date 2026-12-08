@@ -55,6 +55,8 @@ export function createAppQuickModel(deps: AppQuickDeps): QuickModel {
     client: (apiKey): QuickClient => (deps.smokeClient ? (deps.smokeClient.client(apiKey) as unknown as QuickClient) : anthropicQuickClient(apiKey)),
     // Smoke never runs another engine; builds without them have none.
     others: deps.smoke ? {} : deps.engines.extras.quick,
+    // ST-71: AI off holds every quick call, the packs' gateway included (packs/runtime.ts asks first).
+    aiOff: () => !deps.settings.get().aiEnabled,
   })
 }
 

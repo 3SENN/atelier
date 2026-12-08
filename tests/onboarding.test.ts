@@ -313,7 +313,8 @@ describe('the setup conversation and your profile (ON-18)', () => {
     const { plan } = await s.finishInterview([{ from: 'you', text: 'I write code.' }])
     expect(s.applyPlan({ destinations: { meetings: true, chats: false }, routines: [plan.routines[1]!.id] })).toEqual({ routines: 1 })
     const rows = writes.destinations.at(-1)!
-    expect(DESTINATIONS.filter((d) => rows[d])).toEqual(['chats', 'routines', 'meetings'])
+    // Workspace is core (ST-77): every plan shows it.
+    expect(DESTINATIONS.filter((d) => rows[d])).toEqual(['chats', 'routines', 'meetings', 'workspace'])
     expect(writes.routines).toEqual([expect.objectContaining({ name: 'Weekly review', skillId: 'weekly-review' })])
   })
 })

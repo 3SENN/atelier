@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { safeStorage } from 'electron'
 import { z } from 'zod'
-import { PANEL_WIDTH, SIDEBAR_WIDTH, type NestedSettingsGroup, type Settings, type SettingsView, type SidebarOptions, type WindowState } from '@shared/ipc'
+import { PANEL_WIDTH, SIDEBAR_WIDTH, type ManagedSettings, type NestedSettingsGroup, type Settings, type SettingsView, type SidebarOptions, type WindowState } from '@shared/ipc'
 import { DEFAULT_PROFILE_ID, defaultProfile, type Profile } from '@shared/profiles'
 import { DESTINATIONS, type Destination } from '@shared/url'
 import { BUILT_IN_ENGINE_IDS } from '@shared/searchEngines'
@@ -136,6 +136,9 @@ export function migrateSettings(raw: unknown): Settings {
         if (typeof value === 'boolean') merged.sidebar.destinations[d] = value
       }
     }
+    // 1.10: Workspace is core, so its row shows. A profile saved before 1.10 (its sidebar has no
+    // edgeReveal yet) had it in More by default, so it shows once; hiding it again after that sticks.
+    if (!Object.hasOwn(fields, 'edgeReveal')) merged.sidebar.destinations.workspace = true
   }
   // An engine id that is neither built in
   // nor one of the custom engines (a removed engine, a typo) falls back.
@@ -193,6 +196,8 @@ export class SettingsStore extends EventEmitter<{ changed: [next: Settings, prev
   /** Each loaded profile's settings; only the profile keys are meaningful. */
   readonly #profiles = new Map<string, Settings>()
   #resolveProfile: ((id: string) => Profile | null) | null = null
+  /** ST-76: what the organisation's policy sets; it wins over the saved value and patches can't change it. */
+  #managed: ManagedSettings = {}
 
   constructor(dataDir: string, options: SettingsStoreOptions = {}) {
     super()
@@ -220,6 +225,8 @@ export class SettingsStore extends EventEmitter<{ changed: [next: Settings, prev
   /** Applies a patch for one profile's window: app keys reach every profile, profile keys only this one. */
   updateFor(profileId: string, patch: unknown): Settings {
     const parsed = settingsPatchSchema.parse(patch)
+    // A value the organisation sets stays as it is (Settings shows it as managed).
+    for (const key of Object.keys(this.#managed)) delete (parsed as Record<string, unknown>)[key]
     const before = new Map([...this.#profileIds(profileId)].map((id) => [id, this.#merged(id)]))
     const previous = before.get(profileId)!
     const next = applySettingsPatch(previous, parsed)
@@ -254,6 +261,26 @@ export class SettingsStore extends EventEmitter<{ changed: [next: Settings, prev
     if (profileId === DEFAULT_PROFILE_ID) return
     this.#profiles.delete(profileId)
     rmSync(this.#profilePath(profileId), { force: true })
+  }
+
+  /**
+   * ST-76: the values the organisation's policy sets. They win over the saved
+   * ones and no patch changes them; they are also saved, so the next launch
+   * starts with them before the policy has been read again.
+   */
+  setManaged(managed: ManagedSettings): void {
+    const before = new Map([...this.#profileIds()].map((id) => [id, this.#merged(id)]))
+    this.#managed = { ...managed }
+    const saved = { ...this.#app, ...managed }
+    if (differs(saved, this.#app, APP_KEYS)) {
+      this.#app = saved
+      this.#writeApp()
+    }
+    for (const [id, prev] of before) {
+      const now = this.getFor(id)
+      this.emit('profileChanged', id, now, structuredClone(prev))
+      if (id === DEFAULT_PROFILE_ID) this.emit('changed', now, structuredClone(prev))
+    }
   }
 
   /** Where SettingsView.profile comes from (the ProfileManager). */
@@ -312,12 +339,13 @@ export class SettingsStore extends EventEmitter<{ changed: [next: Settings, prev
       ...settings,
       hasApiKey: saved || env,
       apiKeySource: saved ? 'saved' : env ? 'environment' : 'none',
+      ...(Object.keys(this.#managed).length > 0 ? { managed: { ...this.#managed } } : {}),
       ...(profile ? { profile } : {}),
     }
   }
 
   #merged(profileId: string): Settings {
-    return normalizeNestedSettings({ ...this.#profile(profileId), ...pick(this.#app, APP_KEYS) } as Settings)
+    return normalizeNestedSettings({ ...this.#profile(profileId), ...pick(this.#app, APP_KEYS), ...this.#managed } as Settings)
   }
 
   #profile(profileId: string): Settings {

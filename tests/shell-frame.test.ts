@@ -33,9 +33,9 @@ function rule(css: string, selector: string): string {
 }
 
 describe('DS-06 sidebar order', () => {
-  it('starts Workspace, Guides, Connectors and Packs in the overflow dropdown', () => {
-    for (const d of ['workspace', 'guides', 'connectors', 'packs'] as const) expect(SETTINGS[`sidebar.destinations.${d}`].default).toBe(false)
-    for (const d of ['chats', 'routines', 'skills', 'meetings'] as const) expect(SETTINGS[`sidebar.destinations.${d}`].default).toBe(true)
+  it('starts Guides, Connectors and Packs in the overflow dropdown, and shows Workspace (core, 1.10)', () => {
+    for (const d of ['guides', 'connectors', 'packs'] as const) expect(SETTINGS[`sidebar.destinations.${d}`].default).toBe(false)
+    for (const d of ['chats', 'routines', 'skills', 'meetings', 'workspace'] as const) expect(SETTINGS[`sidebar.destinations.${d}`].default).toBe(true)
   })
 })
 

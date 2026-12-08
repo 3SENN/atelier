@@ -648,7 +648,8 @@ export class PacksRuntime {
   /** The person's engine, or the organisation's gateway while its policy names one. */
   #quick(): QuickModel {
     const g = this.#store.policy.aiProvider
-    if (!g) return this.#app.quick
+    // ST-71: with AI off the app's QuickModel answers, and it refuses every call; no gateway either.
+    if (!g || !this.#app.settings.get().aiEnabled) return this.#app.quick
     const key = JSON.stringify(g)
     if (this.#gateway?.key !== key) {
       const client = gatewayQuickClient(g)

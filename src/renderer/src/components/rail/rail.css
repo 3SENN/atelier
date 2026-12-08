@@ -25,6 +25,8 @@
 .rail__head {
   display: flex;
   align-items: center;
+  /* With AI off there's no New Chat: the collapse button keeps its place at the end. */
+  justify-content: flex-end;
   gap: 4px;
   padding-bottom: 6px;
 }
@@ -117,12 +119,13 @@
   right: 4px;
 }
 
-.rail__seam {
+/* DS-04b: inside the edge (the rail clips anything outside it), with the grip while the pointer is over the rail. */
+.rail > .rail__seam {
   position: absolute;
   top: 0;
-  right: -3px;
+  right: 0;
   bottom: 0;
-  width: 6px;
+  width: 8px;
   cursor: col-resize;
 }
 

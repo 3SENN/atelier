@@ -61,7 +61,8 @@ export class EngineService extends EventEmitter<{ changed: [EngineStatus] }> {
     this.outside = new OutsideAccess({
       ...deps.outside,
       dir,
-      enabled: () => deps.settings().externalAccess,
+      // ST-71: AI off refuses outside clients as well; the switch keeps its place for when it's back on.
+      enabled: () => deps.settings().externalAccess && deps.settings().aiEnabled !== false,
       tabs: () => deps.settings().externalTabs,
       onChange: () => this.#changed(),
     })

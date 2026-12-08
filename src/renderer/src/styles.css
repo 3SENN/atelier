@@ -1412,7 +1412,10 @@ select {
   display: flex;
   /* Anchored right, so the panel slides in from the window's edge as the frame widens. */
   justify-content: flex-end;
-  overflow: hidden;
+  /* Clips the panel as the frame opens and closes, but not the gap before it,
+     where the panel's resize handle sits (DS-04b). overflow: hidden clipped
+     the handle away, so the panel couldn't be resized. */
+  clip-path: inset(0 0 0 calc(-1 * var(--page-inset)));
   animation: panel-open var(--motion-layout) var(--ease-standard);
 }
 
@@ -2378,7 +2381,7 @@ select {
   --group-sage-fill: light-dark(#e3ebdf, #2f382b);
   --group-sage-text: light-dark(#4b5e43, #c5d4bc);
   --group-sage-ring: light-dark(#7a9070, #a3b898);
-  /* The split seam's grip and the focused-side mark. */
+  /* The seams' grip (split view, the side panel, the sidebar; DS-04b) and the focused-side mark. */
   --split-grip: light-dark(rgb(0 0 0 / 0.18), rgb(255 255 255 / 0.22));
   --split-grip-active: var(--accent);
 }

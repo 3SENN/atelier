@@ -23,7 +23,12 @@ export interface SettingsIndexEntry {
 
 export const SETTINGS_INDEX: SettingsIndexEntry[] = [
   { id: 'page-general', page: 'general', title: 'settings.general.title', keywords: ['general', 'startup', 'quit', 'tabs'], anchor: '' },
-  { id: 'page-appearance', page: 'appearance', title: 'settings.appearance.title', keywords: ['appearance', 'look', 'theme', 'colours', 'colors', 'layout'], anchor: '' },
+  // ST-70: Settings › Features
+  { id: 'page-features', page: 'features', title: 'features.page.title', keywords: ['features', 'add-ons', 'addons', 'turn off features', 'what runs', 'just the browser'], anchor: '' },
+  { id: 'features-ai', page: 'features', title: 'features.ai.switch', keywords: ['turn off ai', 'disable ai', 'no ai', 'block ai', 'ai features', 'companion off', 'plain browser'], anchor: 'features-ai' },
+  { id: 'features-chat-tips', page: 'features', title: 'features.ai.tips', keywords: ['chat tips', 'hints', 'tips in chat'], anchor: 'features-chat-tips' },
+  { id: 'features-meetings', page: 'features', title: 'features.meetings', keywords: ['meetings', 'call notes', 'meeting notes', 'call detection', 'transcribe calls'], anchor: 'features-meetings' },
+  { id: 'page-appearance', page: 'appearance',title: 'settings.appearance.title', keywords: ['appearance', 'look', 'theme', 'colours', 'colors', 'layout'], anchor: '' },
   { id: 'page-languages', page: 'languages', title: 'settings.languages.title', keywords: ['languages', 'language', 'locale', 'spellcheck', 'accept-language'], anchor: '' },
   { id: 'page-default-browser', page: 'default-browser', title: 'settings.defaultBrowser.title', keywords: ['default browser', 'default', 'open links'], anchor: '' },
   { id: 'page-notifications', page: 'notifications', title: 'settings.notifications.title', keywords: ['notifications', 'alerts', 'banners', 'badge'], anchor: '' },

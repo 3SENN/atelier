@@ -223,7 +223,7 @@ function filesOf(client: Client): FilesApi | null {
 
 export interface SessionDeps {
   settings: {
-    get(): { model: string; effort: Effort; webTools: boolean; memory: boolean; confirmConsequentialActions: boolean; userName?: string; shareDetails?: boolean; engine?: EngineId; documents?: boolean; unlimitedSteps?: boolean; monthlyBudgetUsd?: number | null }
+    get(): { model: string; effort: Effort; webTools: boolean; memory: boolean; confirmConsequentialActions: boolean; userName?: string; shareDetails?: boolean; engine?: EngineId; documents?: boolean; unlimitedSteps?: boolean; monthlyBudgetUsd?: number | null; /* ST-71 */ aiEnabled?: boolean }
     view(): { hasApiKey: boolean }
     apiKey(): string | null
   }
@@ -1084,6 +1084,13 @@ export class AgentSession {
     let typedAt = -1
     // D: tools of packs installed since the chat began join it (docs/apps.md › Creator mode).
     if (!firstMessage) this.#agentTools.joinTools({ companionId: this.#companionId, browser: content.capabilities.browser, memory: content.capabilities.memory, routine: this.#routineId !== null })
+    // ST-71: with AI off no run reaches a model, whoever asked (a routine, the phone, a pack, a stale window).
+    if (this.#deps.settings.get().aiEnabled === false) {
+      this.#abort = null
+      this.#emit({ type: 'error', message: mainT('chat.mainErrors.aiOff') })
+      this.#setStatus('idle')
+      return false
+    }
     // Resolved before anything is logged, so an unfinished meeting never goes out half transcribed
     let prepared: PreparedMessage = { blocks: [], refs: [], rest: [] }
     if (attachments?.length) {

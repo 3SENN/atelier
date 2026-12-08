@@ -51,6 +51,8 @@ export interface SelectionDeps {
   searchEngine(): string
   /** Starts a chat with a ready request; returns its id. A private window's chat is private (CH-30, SH-32b). */
   startChat(text: string, options: { private?: boolean }): string
+  /** ST-71: AI is off in Settings › Features: no chip and no Ask in the page menu. */
+  aiOff?(): boolean
   platform: string
 }
 
@@ -130,7 +132,7 @@ export class SelectionChips {
       id: 'ask-companion',
       order: 30,
       build: (params, tab, win) => {
-        if (this.#deps.controlled(tab.id) || tab.internalUrl) return []
+        if (this.#deps.aiOff?.() || this.#deps.controlled(tab.id) || tab.internalUrl) return []
         const name = this.#deps.companionName()
         const pageUrl = tab.view.webContents.getURL()
         if (!/^https?:/i.test(pageUrl)) return []
@@ -151,7 +153,7 @@ export class SelectionChips {
   quoteActive(win: WindowContext | null): boolean {
     const tab = win?.tabs.active()
     const held = tab ? this.held(tab.id) : null
-    if (!win || !tab || !held || this.#deps.controlled(tab.id)) return false
+    if (!win || !tab || !held || this.#deps.controlled(tab.id) || this.#deps.aiOff?.()) return false
     this.quote(win, held)
     this.#close(win)
     this.forget(tab.id)
@@ -166,7 +168,7 @@ export class SelectionChips {
     if (!parsed.success) return
     const win = this.#deps.windowOf(tab.id) ?? null
     const message = parsed.data
-    if ('cleared' in message || this.#deps.controlled(tab.id) || tab.internalUrl) {
+    if ('cleared' in message || this.#deps.controlled(tab.id) || tab.internalUrl || this.#deps.aiOff?.()) {
       this.forget(tab.id)
       this.#close(win)
       return

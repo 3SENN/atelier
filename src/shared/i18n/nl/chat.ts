@@ -335,6 +335,7 @@ export const chat = {
   'chat.mainChats.youAllowedIt': 'Je hebt het toegestaan.',
   'chat.mainChats.youDeclined': 'Je hebt het geweigerd.',
   'chat.mainErrors.addYourAnthropicApi': 'Voeg je Anthropic API-sleutel toe in Instellingen, zodat je companion kan antwoorden.',
+  'chat.mainErrors.aiOff': 'AI staat uit in Instellingen › Functies. Zet het daar aan om je companion te gebruiken.',
   'chat.mainErrors.anthropicApiError': 'Fout van de Anthropic API{value}: {detail}',
   'chat.mainErrors.anthropicSServersAre': 'De servers van Anthropic zijn nu druk. {brand} probeert het zo opnieuw.',
   'chat.mainErrors.atelierCouldnTReach': '{brand} kon de Anthropic API niet bereiken. Controleer je verbinding.',

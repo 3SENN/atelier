@@ -44,6 +44,12 @@ export function setCommandFailureCue(cue: () => void): () => void {
 export class CommandRegistry {
   readonly #commands = new Map<CommandId, { run: CommandRun; opts: CommandOptions }>()
   readonly #intercepts = new Map<CommandId, CommandIntercept[]>()
+  #gate: (id: CommandId) => boolean = () => true
+
+  /** ST-70: a feature that is off takes its commands away: disabled in menus, nothing on their keys. */
+  setGate(gate: (id: CommandId) => boolean): void {
+    this.#gate = gate
+  }
 
   register(id: CommandId, run: CommandRun, opts: CommandOptions = {}): () => void {
     if (this.#commands.has(id)) throw new Error(`Command ${id} is already registered.`)
@@ -70,6 +76,7 @@ export class CommandRegistry {
 
   /** Runs the last matching intercept, else the command. Unregistered or disabled commands do nothing. */
   async run(id: CommandId, win: WindowContext | null): Promise<boolean> {
+    if (!this.#gate(id)) return false
     const intercepts = this.#intercepts.get(id) ?? []
     for (let i = intercepts.length - 1; i >= 0; i--) {
       const h = intercepts[i]
@@ -95,7 +102,7 @@ export class CommandRegistry {
     const out: Partial<Record<CommandId, CommandState>> = {}
     for (const [id, { opts }] of this.#commands) {
       const checked = opts.checked?.(win)
-      out[id] = { enabled: opts.enabled?.(win) ?? true, ...(checked === undefined ? {} : { checked }) }
+      out[id] = { enabled: this.#gate(id) && (opts.enabled?.(win) ?? true), ...(checked === undefined ? {} : { checked }) }
     }
     return out
   }

@@ -41,8 +41,8 @@ interface ToolbarProps {
   /** Horizontal layout only: the sidebar header shows downloads otherwise. */
   downloads: DownloadInfo[] | null
   panelOpen: boolean
-  /** The state the chat-about-this-page button carries. */
-  agent: { working: boolean; approvals: number }
+  /** The state the chat-about-this-page button carries; null while AI is off (ST-71), which takes the button away. */
+  agent: { working: boolean; approvals: number } | null
   onToggleSidebar(): void
   onTogglePanel(): void
   /** Horizontal layout: the main menu button (the sidebar has its footer instead). */
@@ -248,7 +248,7 @@ export const Toolbar = forwardRef<ToolbarHandle, ToolbarProps>(function Toolbar(
         {/* CH-34 */}
         <ChatPagesControl snapshot={snapshot} />
         <ArtifactStrip tab={tab} />
-        {website && <PageChatButton open={props.panelOpen} working={agent.working} approvals={agent.approvals} onClick={props.onTogglePanel} />}
+        {website && agent && <PageChatButton open={props.panelOpen} working={agent.working} approvals={agent.approvals} onClick={props.onTogglePanel} />}
         {/* SH-32, SH-65: pinned actions and the Extensions button; utility pages keep only the button */}
         <ExtensionsToolbar slot={tab ? extensionsSlot(url) : null} />
         {props.menu && <IconButton label={t('core.toolbar.menu')} aria-haspopup="menu" icon={<Menu />} onClick={(e) => props.menu && void openMainMenu(e.currentTarget, props.menu)} />}

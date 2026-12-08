@@ -216,6 +216,40 @@ export function internalPageTitle(page: string): string {
 export const DESTINATIONS = ['chats', 'routines', 'connectors', 'skills', 'meetings', 'workspace', 'guides', /* In the overflow by default */ 'files', /* AP-02: the packs you added, in the overflow by default */ 'packs'] as const
 export type Destination = (typeof DESTINATIONS)[number]
 
+/** SH-07b: a slot in the sidebar's top block: a destination, or the More row. */
+export type DestinationSlot = Destination | 'more'
+
+/** SH-07b: the top block's order as it ships: the destinations, then More. */
+export const DEFAULT_DESTINATION_ORDER: readonly DestinationSlot[] = [...DESTINATIONS, 'more']
+
+/**
+ * SH-07b: the top block in the person's order. A saved order keeps the slots
+ * it knows (once each); anything it doesn't name (a destination added later)
+ * goes in at its default place: after the slot it follows by default.
+ */
+export function destinationOrder(saved: readonly string[] | null | undefined): DestinationSlot[] {
+  const known = new Set<string>(DEFAULT_DESTINATION_ORDER)
+  const out: DestinationSlot[] = []
+  for (const slot of saved ?? []) if (known.has(slot) && !out.includes(slot as DestinationSlot)) out.push(slot as DestinationSlot)
+  DEFAULT_DESTINATION_ORDER.forEach((slot, i) => {
+    if (out.includes(slot)) return
+    const before = DEFAULT_DESTINATION_ORDER.slice(0, i).reverse().find((s) => out.includes(s))
+    out.splice(before === undefined ? 0 : out.indexOf(before) + 1, 0, slot)
+  })
+  return out
+}
+
+/** SH-07b: `order` with `slot` moved to `index` among the slots `visible` (the rows on screen); hidden slots keep their places. */
+export function moveDestination(order: readonly DestinationSlot[], visible: readonly DestinationSlot[], slot: DestinationSlot, index: number): DestinationSlot[] {
+  const rows = visible.filter((s) => s !== slot)
+  const at = Math.max(0, Math.min(index, rows.length))
+  const rest = order.filter((s) => s !== slot)
+  // Before the visible row that will follow it, or after the last visible row.
+  const anchor = rows[at]
+  const pos = anchor !== undefined ? rest.indexOf(anchor) : rows.length > 0 ? rest.indexOf(rows[rows.length - 1]!) + 1 : 0
+  return [...rest.slice(0, pos), slot, ...rest.slice(pos)]
+}
+
 /** Whether an atelier:// address belongs on the destination surface rather than in a tab. */
 export function isDestinationUrl(url: string): boolean {
   return destinationOf(url) !== null
@@ -233,6 +267,8 @@ export function destinationOf(url: string): Destination | null {
 /** Settings pages in nav order. atelier://settings lands on the first one. */
 export const SETTINGS_PAGES = [
   { id: 'you', title: 'You' },
+  // ST-70: what Atelier runs at all
+  { id: 'features', title: 'Features' },
   // ST-37 to ST-39
   { id: 'profiles', title: 'Profiles' },
   { id: 'companions', title: 'Companions' },
@@ -269,6 +305,7 @@ export const SETTINGS_PAGES = [
 /** Each settings page's title in the catalogue; `title` above is the English the rest of the address code reads. */
 const SETTINGS_PAGE_KEYS: Record<(typeof SETTINGS_PAGES)[number]['id'], MessageKey> = {
   you: 'settings.nav.page.you',
+  features: 'settings.nav.page.features',
   profiles: 'settings.nav.page.profiles',
   companions: 'settings.nav.page.companions',
   'dock-icon': 'settings.nav.page.dockIcon',

@@ -56,14 +56,17 @@ export function cardAllowed(mode: CardPayload['mode'], host: string | null, s: C
   if (mode === 'continue') return true
   if (mode === 'app') return !s.meetingCards.all
   const cards = s.meetingCards
-  if (cards.all || cards.kinds.includes(mode)) return false
+  // ST-77: the Meetings offer shows where a call-site card would, so it follows that card's mutes.
+  const kind: MeetingCardKind = mode === 'offer' ? 'site' : mode
+  if (cards.all || cards.kinds.includes(kind)) return false
   if (host && cards.sites.includes(host.toLowerCase())) return false
   return true
 }
 
 /** The settings patch for a mute action on this card, or null when it can't be muted that way. */
 export function mutePatch(action: CardAction, card: CardPayload, current: MeetingCardSettings): Partial<MeetingCardSettings> | null {
-  if (card.mode === 'continue') return null
+  // The continue question can't be muted, and the Meetings offer asks only once anyway.
+  if (card.mode === 'continue' || card.mode === 'offer') return null
   // A desktop call's own mutes are transcription settings (appMutePatch).
   if (card.mode === 'app') return action === 'mute-all' ? { all: true } : null
   switch (action) {
@@ -122,6 +125,30 @@ export function siteCardFor(input: SiteCardInput): { key: string; payload: CardP
   // Muted permission reminders fall back to the ordinary card; recording then reports what is missing.
   if (!cardAllowed('site', host, input.settings)) return null
   return { key: meeting.key, payload: { mode: 'site', provider: meeting.provider, title, host, ...(audioOnly ? { audioOnly } : {}) } }
+}
+
+/**
+ * ST-77: Meetings is off, so a call site doesn't get the ordinary card. The
+ * first one offers to turn Meetings on instead, once: a feature that is off
+ * is offered where it would help, not left in Settings. Not while AI is off
+ * (the person chose just the browser), where speech isn't available (turning
+ * it on would do nothing), or where site cards are muted.
+ */
+export function offerCardFor(input: {
+  url: string
+  agentControlled: boolean
+  recording: boolean
+  available: boolean
+  settings: CardSettings & { meetings: boolean; meetingsOffered: boolean; aiEnabled: boolean }
+  smoke?: boolean
+}): { key: string; payload: CardPayload } | null {
+  const s = input.settings
+  if (s.meetings || s.meetingsOffered || !s.aiEnabled || !input.available || input.agentControlled || input.recording) return null
+  const meeting = detectMeeting(input.url, { smoke: input.smoke })
+  if (!meeting || !s.transcription.alertMeetingSites) return null
+  const host = hostOf(input.url)
+  if (!cardAllowed('site', host, s)) return null
+  return { key: meeting.key, payload: { mode: 'offer', provider: meeting.provider, title: mainT('capture.card.offerTitle'), host } }
 }
 
 /** Calendar events due a card now (the CalendarSource), oldest first. */

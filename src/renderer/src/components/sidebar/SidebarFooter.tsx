@@ -56,6 +56,8 @@ export function SidebarFooter({ deps }: { deps: Omit<ShellMenuDeps, 'shell'> }):
   const shell = useShell()
   const spend = useSpend()
   const { settings } = deps
+  // ST-71: with AI off there's nothing to spend on, so the ring is a plain ring and asks for no key.
+  const ai = settings.aiEnabled
   const name = settings.userName.trim()
   const t = useT()
   // DS-18, DS-95: the dark tooltip above the strip. The button is 36 px, but its hover fills the 44 px strip, so the tip is placed against the strip's top edge.
@@ -65,13 +67,13 @@ export function SidebarFooter({ deps }: { deps: Omit<ShellMenuDeps, 'shell'> }):
   return (
     <footer ref={strip} className="side-footer">
       <button ref={profile} type="button" className="profile-row" aria-haspopup="menu" aria-label={t('tabs.sidebarFooter.mainMenu')} onClick={(e) => void openMainMenu(e.currentTarget, { ...deps, shell }, spend)}>
-        <GaugeRing spend={spend}>
+        <GaugeRing spend={ai ? spend : null}>
           <ProfileBadge name={name} avatar={settings.userAvatar} size={20} />
         </GaugeRing>
         <span className="profile-row__name">{name || t('tabs.sidebarFooter.you')}</span>
       </button>
       {/* Only the API-key engine needs a key; another engine signs in on its own. */}
-      {!settings.hasApiKey && !engineHasOwnAccount(settings.engine) && (
+      {ai && !settings.hasApiKey && !engineHasOwnAccount(settings.engine) && (
         <button type="button" className="footer-capsule" onClick={() => void call('pages', 'open', 'atelier://settings/model')} title={t('tabs.sidebarFooter.yourCompanionNeedsAn')}>
           <KeyRound size={12} aria-hidden />
           {t('tabs.sidebarFooter.addApiKey')}

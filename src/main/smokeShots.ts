@@ -290,6 +290,19 @@ async function tour(deps: ShotDeps, written: string[]): Promise<void> {
   await open('atelier://settings/decisions', '.sp-page', 'settings-decisions', 700)
   await open('atelier://settings/appearance', '.sp-page', 'settings-appearance')
   await shootToolbar('address-pill-atelier', 100)
+  // Settings › Features (ST-70), then the browser with AI off (ST-71): a page whose
+  // feature is off (ST-75), and the new tab as a plain search box.
+  await open('atelier://settings/features', '.sp-page', 'settings-features')
+  settings.update({ aiEnabled: false })
+  try {
+    await open('atelier://chats', '.ui-state', 'ai-off-page')
+    tabs.leaveRail()
+    tabs.navigate(page.id, 'about:blank')
+    await chrome.until(`return document.querySelector('.nt[data-ai="off"]')`, 6000, 'the new tab without AI')
+    await shoot('ai-off-newtab', 800)
+  } finally {
+    settings.update({ aiEnabled: true })
+  }
   await open('atelier://settings/companions', '.sp-page', 'settings-companions', 700)
 
   // The new-companion sheet, from Settings › Companions.

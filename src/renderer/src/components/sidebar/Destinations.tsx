@@ -3,16 +3,17 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useRef, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react'
+import { useRef, type ButtonHTMLAttributes, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactElement } from 'react'
 import type { SidebarOptions } from '@shared/ipc'
 import type { Routine } from '@shared/services'
-import { DESTINATIONS, type Destination } from '@shared/url'
+import { DESTINATIONS, destinationOrder, moveDestination, type Destination, type DestinationSlot } from '@shared/url'
 import { AudioLines, CalendarClock, Ellipsis, MessagesSquare, Plug, SlidersHorizontal, WandSparkles, type LucideIcon } from 'lucide-react'
-import { call } from '../../api'
+import { atelier, call, errorText } from '../../api'
 import { useLanguageVersion } from '../../i18n/useT'
 import { BookOpen, FolderOpen, LayoutGrid, Package } from 'lucide-react'
 import { currentLocale, t, type MessageKey } from '@shared/i18n/core'
-import { StatusDot, cx, formatDuration, showContextMenu, showPopoverMenu, useNow, useReducedMotion, type PopoverItem } from '../../ui'
+import { StatusDot, cx, formatDuration, menuSeparator, showContextMenu, showPopoverMenu, toast, useNow, useReducedMotion, type MenuItemSpec, type PopoverItem } from '../../ui'
+import { currentDrag, useDragSource, useDropZone } from './dnd'
 import { CompanionAvatarById } from './CompanionAvatar'
 import { nextRoutineRun } from './logic/order'
 import { routinesCard } from './cardContent'
@@ -26,7 +27,9 @@ import { ConnectorsBadge } from '../../connectors/SidebarBadge'
 // window-level destination surface (DS-99), never as a tab; clicking the
 // active one again takes it back to its root view. They activate on
 // pointer-down so they feel instant. Status is only ever a dot or a faint
-// countdown, never a number. The overflow row always closes the block.
+// countdown, never a number. SH-07b: the rows, the overflow row among them,
+// stand in the person's order: drag one, press Alt+↑/↓ on it, or use Move
+// Up/Down in its menu.
 
 /** A row's label is read when it is shown, so it follows the app language. */
 const info = (key: MessageKey, icon: LucideIcon): { readonly label: string; icon: LucideIcon } => ({
@@ -68,6 +71,10 @@ export interface Arrival {
 
 interface DestinationsProps {
   options: SidebarOptions
+  /** ST-71: destinations gone with their feature (AI's, with AI off): no row, and not in More either. */
+  off?: ReadonlySet<Destination>
+  /** ST-77: destinations whose feature is off but stays findable (Meetings): in More, marked off; the page turns it on. */
+  offered?: ReadonlySet<Destination>
   /** The destination the active tab shows, if any. */
   current: Destination | null
   activeTabId: string | null
@@ -115,10 +122,82 @@ function ChatsIcon({ arrival }: { arrival: Arrival | null }): ReactElement {
   )
 }
 
-export function Destinations({ options, current, activeTabId, unread, needsInput, routines, routineUnread, arrival, focusId, onOpenOptions, onReset }: DestinationsProps): ReactElement {
+/** The Move Up/Down entries of a top row's menu (SH-07b). */
+function moveItems(at: number, count: number): MenuItemSpec[] {
+  if (count < 2) return []
+  return [menuSeparator(), { id: 'move-up', label: t('tabs.destination.moveUp'), enabled: at > 0 }, { id: 'move-down', label: t('tabs.destination.moveDown'), enabled: at < count - 1 }]
+}
+
+interface SlotButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  slot: DestinationSlot
+  /** More than one row, so it can move. */
+  movable: boolean
+  /** A dragged row would land here: the rows part. */
+  gapBefore: boolean
+  dragging: boolean
+  onMove(step: -1 | 1): void
+}
+
+/** SH-07b: a top row you can drag within the block, or move with Alt+↑/↓. */
+function SlotButton({ slot, movable, gapBefore, dragging, onMove, className, onKeyDown, onDragStart, ...rest }: SlotButtonProps): ReactElement {
+  const drag = useDragSource({ kind: 'destination', id: slot }, movable, true)
+  return (
+    <button
+      {...rest}
+      {...drag}
+      onDragStart={(e) => {
+        drag.onDragStart(e)
+        if (!e.defaultPrevented) onDragStart?.(e)
+      }}
+      type="button"
+      data-sidebar-row
+      data-drop-row
+      data-drop-id={slot}
+      aria-keyshortcuts={movable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+      className={cx(className, gapBefore && 'side-row--gap-before', dragging && 'side-row--dragging')}
+      onKeyDown={(e: KeyboardEvent<HTMLButtonElement>) => {
+        if (movable && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+          // Before the sidebar's own arrow keys, which would move the focus instead.
+          e.preventDefault()
+          e.stopPropagation()
+          onMove(e.key === 'ArrowUp' ? -1 : 1)
+          return
+        }
+        onKeyDown?.(e)
+      }}
+    />
+  )
+}
+
+function saveOrder(order: DestinationSlot[]): void {
+  atelier.settings.set({ sidebar: { order } }).catch((err: unknown) => toast.show({ message: t('tabs.sidebarOptions.couldnTSave', { value: errorText(err) }), tone: 'error' }))
+}
+
+export function Destinations({ options, off, offered, current, activeTabId, unread, needsInput, routines, routineUnread, arrival, focusId, onOpenOptions, onReset }: DestinationsProps): ReactElement {
   useLanguageVersion() // relabels the rows when the app language changes
-  const shown = DESTINATIONS.filter((d) => options.destinations[d])
-  const hidden = DESTINATIONS.filter((d) => !options.destinations[d])
+  const available = off ? DESTINATIONS.filter((d) => !off.has(d)) : DESTINATIONS
+  const shown = available.filter((d) => options.destinations[d] && !offered?.has(d))
+  const hidden = available.filter((d) => !shown.includes(d))
+  // SH-07b: the rows on screen, More among them, in your order.
+  const order = destinationOrder(options.order)
+  const rows = order.filter((slot) => slot === 'more' || shown.includes(slot))
+  const movable = rows.length > 1
+  const move = (slot: DestinationSlot, index: number): void => {
+    const next = moveDestination(order, rows, slot, index)
+    if (next.join() !== order.join()) saveOrder(next)
+  }
+  const step = (slot: DestinationSlot, by: -1 | 1): void => {
+    const at = rows.indexOf(slot) + by
+    if (at >= 0 && at < rows.length) move(slot, at)
+  }
+  const drop = useDropZone('destinations', (entry, index) => move(entry.id as DestinationSlot, index))
+  const dragged = currentDrag()
+  const dragId = dragged?.kind === 'destination' ? dragged.id : null
+  const menuMove = (slot: DestinationSlot, id: string | null): boolean => {
+    if (id !== 'move-up' && id !== 'move-down') return false
+    step(slot, id === 'move-up' ? -1 : 1)
+    return true
+  }
   // A press already opened it; the click that follows must not open it twice.
   const pressed = useRef<string | null>(null)
 
@@ -132,7 +211,7 @@ export function Destinations({ options, current, activeTabId, unread, needsInput
     const items: PopoverItem[] = [
       ...hidden.map((d) => {
         const Icon = DESTINATION_INFO[d].icon
-        return { id: d, label: DESTINATION_INFO[d].label, icon: <Icon /> }
+        return { id: d, label: DESTINATION_INFO[d].label, icon: <Icon />, ...(offered?.has(d) ? { description: t('features.offered.description') } : {}) }
       }),
       ...(hidden.length > 0 ? [{ id: 'sep', label: '', kind: 'separator' as const }] : []),
       { id: 'options', label: t('tabs.destination.options'), icon: <SlidersHorizontal /> },
@@ -150,15 +229,58 @@ export function Destinations({ options, current, activeTabId, unread, needsInput
     open(dest)
   }
 
+  // The drag gap counts the rows other than the dragged one, as the chat and tab lists do.
+  let visual = 0
+  const gapAt = (slot: DestinationSlot): boolean => {
+    if (slot === dragId) return false
+    return drop.gap === visual++
+  }
+
   return (
-    <nav className="destinations" aria-label={t('tabs.destination.nav')}>
-      {shown.map((dest) => {
+    <nav className="destinations" aria-label={t('tabs.destination.nav')} {...drop.props}>
+      {rows.map((slot, at) => {
+        const slotProps = {
+          slot,
+          movable,
+          gapBefore: gapAt(slot),
+          dragging: slot === dragId,
+          onMove: (by: -1 | 1) => step(slot, by),
+          // The press that began the drag opened the row; with no click to follow, forget it.
+          onDragStart: () => {
+            pressed.current = null
+          },
+        }
+        if (slot === 'more') {
+          // DS-89: the overflow row, even when nothing is hidden. It closes the block until you move it.
+          return (
+            <SlotButton
+              key="more"
+              {...slotProps}
+              tabIndex={focusId === 'dest:more' ? 0 : -1}
+              className={cx('side-row dest-row dest-row--more', overflowActive && 'side-row--active')}
+              aria-haspopup="menu"
+              aria-expanded={false}
+              aria-current={overflowActive ? 'page' : undefined}
+              onClick={(e) => void overflow(e.currentTarget)}
+              onContextMenu={(e: MouseEvent) => {
+                const items = moveItems(at, rows.length).slice(1)
+                if (items.length === 0) return
+                void showContextMenu(e, items).then((id) => menuMove(slot, id))
+              }}
+            >
+              <span className="side-row__icon">
+                <Ellipsis size={16} aria-hidden />
+              </span>
+              <span className="side-row__title">{overflowActive && current ? DESTINATION_INFO[current].label : t('tabs.destination.more')}</span>
+            </SlotButton>
+          )
+        }
+        const dest = slot
         const { label, icon: Icon } = DESTINATION_INFO[dest]
         return (
-          <button
+          <SlotButton
             key={dest}
-            type="button"
-            data-sidebar-row
+            {...slotProps}
             tabIndex={focusId === `dest:${dest}` ? 0 : -1}
             className={cx('side-row dest-row', current === dest && 'side-row--active')}
             aria-current={current === dest ? 'page' : undefined}
@@ -202,13 +324,16 @@ export function Destinations({ options, current, activeTabId, unread, needsInput
                     void showContextMenu(e, [
                       { id: 'read', label: t('tabs.destination.markAllRead'), enabled: unread > 0 },
                       { id: 'new-tab', label: t('tabs.destination.openInNewTab') },
+                      ...moveItems(at, rows.length),
                     ]).then((id) => {
+                      if (menuMove(slot, id)) return
                       if (id === 'read') void call('chats', 'markAllRead')
                       else if (id === 'new-tab') void call('pages', 'open', 'atelier://chats', { newTab: true })
                     })
                   }
                 : (e) => {
-                    void showContextMenu(e, [{ id: 'new-tab', label: t('tabs.destination.openInNewTab') }]).then((id) => {
+                    void showContextMenu(e, [{ id: 'new-tab', label: t('tabs.destination.openInNewTab') }, ...moveItems(at, rows.length)]).then((id) => {
+                      if (menuMove(slot, id)) return
                       if (id === 'new-tab') void call('pages', 'open', `atelier://${dest}`, { newTab: true })
                     })
                   }
@@ -241,25 +366,10 @@ export function Destinations({ options, current, activeTabId, unread, needsInput
               {/* A dot while a connector needs reconnecting. */}
               {dest === 'connectors' && <ConnectorsBadge />}
             </span>
-          </button>
+          </SlotButton>
         )
       })}
-      {/* DS-89: always the last row of the fixed block, even when nothing is hidden. */}
-      <button
-        type="button"
-        data-sidebar-row
-        tabIndex={focusId === 'dest:more' ? 0 : -1}
-        className={cx('side-row dest-row dest-row--more', overflowActive && 'side-row--active')}
-        aria-haspopup="menu"
-        aria-expanded={false}
-        aria-current={overflowActive ? 'page' : undefined}
-        onClick={(e) => void overflow(e.currentTarget)}
-      >
-        <span className="side-row__icon">
-          <Ellipsis size={16} aria-hidden />
-        </span>
-        <span className="side-row__title">{overflowActive && current ? DESTINATION_INFO[current].label : t('tabs.destination.more')}</span>
-      </button>
+      {drop.gap !== null && drop.gap >= visual && <div className="side-list__end-gap" aria-hidden />}
     </nav>
   )
 }

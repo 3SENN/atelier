@@ -2314,12 +2314,17 @@
   --chat-surface: var(--bg-card);
 }
 
-.chat-panel__seam {
+/* DS-04b: the handle fills the gap before the panel and reaches 6 px into it,
+   with the grip in the middle of the gap. (The frame clips everything but
+   that gap: see .panel-frame.) */
+.chat-panel > .chat-panel__seam {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: -9px;
+  left: calc(-1 * var(--page-inset));
   z-index: 3;
+  width: calc(var(--page-inset) + 6px);
+  --seam-grip-at: calc(var(--page-inset) / 2);
 }
 
 .chat-panel__spacer {
@@ -3350,6 +3355,7 @@ button.chat-step__head:focus-visible {
 .panel-frame[data-dock='left'] {
   order: -1;
   justify-content: flex-start;
+  clip-path: inset(0 calc(-1 * var(--page-inset)) 0 0);
 }
 
 .workspace--inset:has(> .panel-frame[data-dock='left']:not([data-state='closing'])) {
@@ -3357,9 +3363,10 @@ button.chat-step__head:focus-visible {
   padding-left: 0;
 }
 
-.chat-panel[data-dock='left'] .chat-panel__seam {
-  right: -9px;
+.chat-panel[data-dock='left'] > .chat-panel__seam {
+  right: calc(-1 * var(--page-inset));
   left: auto;
+  --seam-grip-at: calc(6px + var(--page-inset) / 2);
 }
 
 @media (prefers-reduced-motion: reduce) {

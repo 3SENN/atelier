@@ -74,6 +74,9 @@ import { core, startCore } from './app'
 import { isWindowScopedEvent } from './windows'
 // Features plug in through ./features, not lines here
 import { commands } from './commands'
+import { AI_COMMANDS } from '@shared/features'
+import { featurePolicy } from './featurePolicy'
+import { organisationPolicy } from './packs/policy'
 import { bindMenuServices, wireMenuSources } from './menuFeature'
 import { mergeServices, missingMethods, startFeatures } from './features'
 import type { ServiceParts, WindowContext } from './features/types'
@@ -196,11 +199,22 @@ void app.whenReady().then(async () => {
   handleAppProtocol(join(__dirname, '../renderer'))
   const webSession = session.fromPartition('persist:atelier-web')
   const settings = new SettingsStore(dataDir)
+  // ST-71: with AI off the commands that open or talk to the companion are unavailable everywhere.
+  // (Only those three read the settings, so a menu rebuild doesn't copy them per command.)
+  commands.setGate((id) => !AI_COMMANDS.has(id) || settings.get().aiEnabled)
   // Experiments' "Google sign-in: present as Firefox", applied live (signInIdentity.ts).
   followIdentityExperiments(settings)
   if (smokeTheme) settings.update({ theme: smokeTheme })
+  // ST-73: meetings start off on a new install; the smoke run's checks of them (call cards, recording) need them on.
+  if (smoke && !settings.get().meetings) settings.update({ meetings: true })
   // ATELIER_SMOKE_LANG=nl runs smoke with Atelier in Dutch (pair it with ATELIER_SMOKE_ONLY=layout: the other checks read English).
   if (smoke && process.env.ATELIER_SMOKE_LANG === 'nl') settings.update({ appLanguage: 'nl' })
+  // ST-76: the organisation's switches (AiEnabled, MeetingsEnabled), from the same read as the packs' policy, in the background.
+  void organisationPolicy(smoke).then(({ raw }) => {
+    const { managed, problems } = featurePolicy(raw)
+    for (const problem of problems) log.warn('settings', 'An organisation policy value was ignored', { problem })
+    if (Object.keys(managed).length > 0) settings.setManaged(managed)
+  })
   const history = new HistoryStore(dataDir)
   const bridge = new PageBridge()
   const bookmarks = new BookmarkStore(dataDir)
@@ -423,6 +437,8 @@ void app.whenReady().then(async () => {
     // ST-62: past the monthly budget scheduled runs wait, with one notice a month for all background work (the host keeps the month).
     budgetReached: () => agent.budgetReached(),
     budgetPaused: (routine) => agent.budgetPaused(routine.name),
+    // ST-71: AI off pauses routines; they keep their times.
+    paused: () => !settings.get().aiEnabled,
     // DC-07: an "Only tell me if…" condition reads the run's closing reply.
     reply: (chatId) => {
       try {
@@ -886,8 +902,8 @@ void app.whenReady().then(async () => {
     onboarding: {
       complete: () => {
         settings.update({ onboarded: true })
-        // The getting-started page opens itself once, right after setup.
-        if (firstWeek.store.setupFinished()) tabManager.openInternal('atelier://first-week', { newTab: true })
+        // The getting-started page opens itself once, right after setup; not after "Just the browser" (ON-19), as its steps are the companion's.
+        if (settings.get().aiEnabled && firstWeek.store.setupFinished()) tabManager.openInternal('atelier://first-week', { newTab: true })
       },
     },
     ...firstWeek.services,

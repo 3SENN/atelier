@@ -202,6 +202,8 @@ export async function profileFromInterview(deps: InterviewDeps & { skills(): rea
 export interface ApplyDeps {
   setDestinations(next: Record<Destination, boolean>): void
   saveRoutine(draft: RoutineDraft): unknown
+  /** ST-77: called when the kept rows include Meetings (you said you have calls), so it isn't a row for a feature that's off. */
+  turnOnMeetings?(): void
 }
 
 /** Applies a reviewed plan: the sidebar rows as chosen and the routines kept (on, as drafted). Returns how many routines it made. */
@@ -210,6 +212,7 @@ export function applyWorkspace(plan: WorkspacePlan, choice: WorkspaceChoice, cur
   // Chats stay: the sidebar's own list of conversations.
   destinations.chats = true
   deps.setDestinations(destinations)
+  if (destinations.meetings) deps.turnOnMeetings?.()
   let routines = 0
   for (const r of plan.routines) {
     if (!choice.routines.includes(r.id)) continue

@@ -57,6 +57,7 @@ import { decisions } from './decisions'
 import { phoneLink } from './phoneLink'
 import { permissionsHub } from './permissionsHub'
 import { pageTools } from './pageTools'
+import { features } from './features'
 // The engines a build adds besides the API key (empty from the public stubs).
 import { engines } from '@engines/i18n/nl'
 
@@ -109,6 +110,7 @@ export const NL_FRAGMENTS = {
   translate,
   permissionsHub,
   pageTools,
+  features,
   decisions,
   phoneLink,
   engines,

@@ -40,6 +40,8 @@ export function StartKeepAwake({ compact = false }: { compact?: boolean }): Reac
 export interface StartCornersProps {
   floorOn: boolean
   onToggleFloor(): void
+  /** ST-71: false while AI is off, when no companions stand on the floor. */
+  floorToggle?: boolean
   /** Extra class on the notifications button (the new tab fades it in last). */
   inboxClassName?: string
 }
@@ -49,12 +51,12 @@ export interface StartCornersProps {
  * notifications (DS-112), 38 px round, 4 px apart and 19 px from the edge;
  * bottom right, keep-awake.
  */
-export function StartCorners({ floorOn, onToggleFloor, inboxClassName }: StartCornersProps): ReactElement {
+export function StartCorners({ floorOn, onToggleFloor, floorToggle = true, inboxClassName }: StartCornersProps): ReactElement {
   const tr = useT()
   return (
     <>
       <div className="nt__corner ss-corner">
-        <IconButton label={tr('tabs.newTab.floor')} icon={<Sofa />} pressed={floorOn} className="nt__round" onClick={onToggleFloor} />
+        {floorToggle && <IconButton label={tr('tabs.newTab.floor')} icon={<Sofa />} pressed={floorOn} className="nt__round" onClick={onToggleFloor} />}
         <InboxButton className={inboxClassName} />
       </div>
       <StartKeepAwake />

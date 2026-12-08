@@ -291,7 +291,13 @@ export function App(): ReactElement {
     : realActiveTab
 
   // ---- panel ----
+  // ST-71: with AI off the panel stays shut (its saved state waits for AI to come back) and nothing opens it.
+  const aiOn = settings.aiEnabled
+  const aiOnRef = useRef(aiOn)
+  aiOnRef.current = aiOn
+  const panelShown = panelOpen && aiOn
   const openPanel = useCallback((chatId?: string | null) => {
+    if (!aiOnRef.current) return
     setPanelOpen(true)
     savePanelOpen(true)
     if (chatId) setPanelRequest(chatId)
@@ -300,6 +306,7 @@ export function App(): ReactElement {
   const heldChats = useHeldChats()
   useEffect(() => pruneHeldChats(allTabs.tabs), [allTabs.tabs])
   const togglePanel = useCallback(() => {
+    if (!aiOnRef.current) return
     // DS-65: while this tab holds a chat beside its page, the toggle moves that chat back into the panel.
     const tabId = snapshot.activeId
     const heldHere = !panelOpen && tabId ? heldChat(tabId) : null
@@ -369,7 +376,7 @@ export function App(): ReactElement {
   const sidebarLayout = settings.layout === 'sidebar'
   const sidebarWidth = liveSidebarWidth ?? settings.sidebarWidth
   useEffect(() => setLiveSidebarWidth(null), [settings.sidebarWidth])
-  const fits = sidebarFits(windowWidth, sidebarWidth, panelOpen ? settings.panelWidth : null)
+  const fits = sidebarFits(windowWidth, sidebarWidth, panelShown ? settings.panelWidth : null)
   useEffect(() => {
     if (fits || !windowState.sidebarOpen) setForceSidebar(false)
   }, [fits, windowState.sidebarOpen])
@@ -396,7 +403,7 @@ export function App(): ReactElement {
 
   const split = snapshot.split
   // The panel stays mounted while it closes, so its frame can fold away on the layout timeline.
-  const panelState = useLayerPresence(panelOpen && !chromeless, MOTION.layout)
+  const panelState = useLayerPresence(panelShown && !chromeless, MOTION.layout)
   // The page is an inset card beside a chat and in split view; flush in the sheet otherwise, unless
   // Appearance › Rounded page keeps it a card all the time (ST-27a).
   const inset = !chromeless && (settings.roundedPage || panelState === 'open' || split !== null)
@@ -590,8 +597,8 @@ export function App(): ReactElement {
                       bookmarked={bookmarked}
                       showFullUrls={settings.showFullUrls}
                       downloads={sidebarLayout ? null : downloads}
-                      panelOpen={panelOpen}
-                      agent={agent}
+                      panelOpen={panelShown}
+                      agent={aiOn ? agent : null}
                       onToggleSidebar={toggleSidebar}
                       onTogglePanel={togglePanel}
                       menu={sidebarLayout ? null : menuDeps}
@@ -661,7 +668,7 @@ export function App(): ReactElement {
           <UiHost toastPlacement="bottom-left" toastsCoverPage={!sidebarShown && activeIsWeb} />
           {/* OV-20 to OV-22: opens the notice, shield and pill in the overlay host */}
           <AtWorkLayer
-            panelOpen={panelOpen}
+            panelOpen={panelShown}
             activeTabId={snapshot.activeId}
             openPanel={openPanel}
             closePanel={() => {

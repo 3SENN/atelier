@@ -62,15 +62,16 @@ export function helpTopicFromItem(itemId: string): HelpTopicId | null {
   return (HELP_TOPIC_IDS as readonly string[]).includes(id) ? (id as HelpTopicId) : null
 }
 
-/** Registers the topics in the app's Help menu and the main menu's Help submenu. */
-export function registerHelpMenus(ask: (topic: HelpTopicId) => void): () => void {
+/** Registers the topics in the app's Help menu and the main menu's Help submenu; `shown` false (AI off, ST-71) leaves them out. */
+export function registerHelpMenus(ask: (topic: HelpTopicId) => void, shown: () => boolean = () => true): () => void {
   const run = (itemId: string): void => {
     const topic = helpTopicFromItem(itemId)
-    if (topic) ask(topic)
+    if (topic && shown()) ask(topic)
   }
+  const build = (): MenuItemModel[] => (shown() ? helpMenuItems() : [])
   const offs = [
-    registerMenuContribution({ id: 'd-help-topics', target: 'help', build: helpMenuItems, run }),
-    registerMenuContribution({ id: 'd-help-topics-main', target: 'main-menu:help', build: helpMenuItems, run }),
+    registerMenuContribution({ id: 'd-help-topics', target: 'help', build, run }),
+    registerMenuContribution({ id: 'd-help-topics-main', target: 'main-menu:help', build, run }),
   ]
   return () => offs.forEach((off) => off())
 }

@@ -9,6 +9,7 @@ import { t, type MessageKey } from '@shared/i18n/core'
 import { OMNIBOX_GROUPS, frecency, matchRanges, textScore, typedForm, type OmniboxProvider, type OmniboxRow, type UniversalFilter } from '@shared/omnibox'
 import { resolveEngine, engineSearchUrl, type SearchEngineDef } from '@shared/searchEngines'
 import { SETTINGS_INDEX, settingsRowUrl } from '@shared/settingsIndex'
+import { pageGone } from '@shared/features'
 import { HOLD_PREFIX, SHORTCUTS, formatKeys } from '@shared/shortcuts'
 import { INTERNAL_PAGES, SETTINGS_PAGES, chatUrl, internalPageTitle, isInternalUrl, looksLikeAddress, omniboxToUrl, parseInternalUrl, settingsPageTitle } from '@shared/url'
 import type { BookmarkStore } from './bookmarks'
@@ -98,10 +99,12 @@ function tabRow(tab: OpenTab, query: string, group: string, currentWindow: numbe
 /** Other words people use for a page: the Packs page is where apps, games and worlds come from. */
 const PAGE_WORDS: Partial<Record<string, readonly string[]>> = { packs: ['apps', 'games', 'worlds', 'extensions', 'add-ons'] }
 
-function pageRows(query: string, group: string): OmniboxRow[] {
+function pageRows(sources: AddressSources, query: string, group: string): OmniboxRow[] {
   const q = query.trim().toLowerCase()
   const alias = (id: string): number => (q.length >= 3 && (PAGE_WORDS[id] ?? []).some((w) => w.startsWith(q)) ? 50 : 0)
-  return PAGE_IDS.filter((id) => Object.hasOwn(INTERNAL_PAGES, id))
+  // ST-71: AI's pages aren't offered while AI is off; an off Meetings stays findable and its page turns it on (ST-77).
+  const settings = sources.settings.get()
+  return PAGE_IDS.filter((id) => Object.hasOwn(INTERNAL_PAGES, id) && !pageGone(id, settings))
     .map((id) => ({ id, title: internalPageTitle(id) }))
     .map((p) => ({ p, score: q ? Math.max(textScore(p.title, `atelier://${p.id}`, q), alias(p.id)) : 1 }))
     .filter((x) => x.score > 0)
@@ -199,6 +202,8 @@ export function createAddressProviders(sources: AddressSources): OmniboxProvider
     maxRows: 1,
     async query(text) {
       const input = text.trim()
+      // ST-71: no Ask row with AI off.
+      if (!sources.settings.get().aiEnabled) return []
       // The chrome names the companion; main only knows the question.
       return input ? [{ id: 'ask', group: OMNIBOX_GROUPS.ask, title: input, icon: ICON.ask, action: { kind: 'ask', text: input } }] : []
     },
@@ -279,7 +284,7 @@ export function createAddressProviders(sources: AddressSources): OmniboxProvider
     async query(text) {
       const q = text.trim()
       if (!q) return []
-      return [...pageRows(q, OMNIBOX_GROUPS.commands), ...commandRows(sources, q, OMNIBOX_GROUPS.commands)]
+      return [...pageRows(sources, q, OMNIBOX_GROUPS.commands), ...commandRows(sources, q, OMNIBOX_GROUPS.commands)]
     },
   }
 
@@ -328,7 +333,8 @@ export function universalSearch(sources: AddressSources, text: string, filter: U
       .map((tab) => tabRow(tab, q, OMNIBOX_GROUPS.tabs, windowId))
     if (tabs.length) groups.push({ group: OMNIBOX_GROUPS.tabs, rows: tabs })
   }
-  if (filter === 'all' || filter === 'chats') {
+  // ST-71: no chats with AI off.
+  if ((filter === 'all' || filter === 'chats') && sources.settings.get().aiEnabled) {
     const store = sources.chats()
     const list = store ? store.query({ ...(q ? { query: q, sort: 'best-match' as const } : {}), limit: 20 }) : []
     const open = new Map(openTabs(sources).filter((tab) => parseInternalUrl(tab.url)?.page === 'chat').map((tab) => [parseInternalUrl(tab.url)?.id ?? '', tab]))
@@ -349,7 +355,7 @@ export function universalSearch(sources: AddressSources, text: string, filter: U
     if (rows.length) groups.push({ group: OMNIBOX_GROUPS.chats, rows })
   }
   if (filter === 'all' || filter === 'pages') {
-    const rows = [...pageRows(q, OMNIBOX_GROUPS.pages), ...commandRows(sources, q, OMNIBOX_GROUPS.pages)].slice(0, 12)
+    const rows = [...pageRows(sources, q, OMNIBOX_GROUPS.pages), ...commandRows(sources, q, OMNIBOX_GROUPS.pages)].slice(0, 12)
     if (rows.length) groups.push({ group: OMNIBOX_GROUPS.pages, rows })
   }
   return groups

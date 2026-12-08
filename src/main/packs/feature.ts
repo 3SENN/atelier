@@ -31,7 +31,7 @@ import { DevLinks } from './devLinks'
 import type { CastSource } from './runtime'
 import { registerPackBuilderTools } from './builder'
 import { PackFileError } from './files'
-import { readPolicy } from './policy'
+import { organisationPolicy, packPolicyFrom } from './policy'
 import { firstPartyPacks } from './firstParty'
 import { PacksRuntime } from './runtime'
 import { createPacksService } from './service'
@@ -247,7 +247,8 @@ export function createPacksFeature(): Feature {
       runtime.sync()
       afterBind = () => runtime.sync()
       // The organisation's policy, read in the background (never in the way of start-up); nothing happens without one.
-      void readPolicy({ smoke: app.smoke })
+      void organisationPolicy(app.smoke)
+        .then(packPolicyFrom)
         .then(async ({ policy, problems }) => {
           for (const p of problems) log.warn('packs', 'An organisation policy value was ignored', { problem: p })
           if (!policy.managed) return

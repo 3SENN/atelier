@@ -46,6 +46,8 @@ interface RoutineRunnerDeps extends Partial<RoutineRunnerExtras> {
   budgetReached?: () => boolean
   /** ST-62: the first scheduled run of the month the budget stopped; AgentHost.budgetPaused gives one notice a month for any background work, naming it. */
   budgetPaused?: (routine: Routine) => void
+  /** ST-71: AI is off, so nothing runs; due routines wait and run once as a catch-up when it's back on. */
+  paused?: () => boolean
   now?: () => number
 }
 
@@ -150,6 +152,7 @@ export class RoutineRunner {
   }
 
   async tick(): Promise<void> {
+    if (this.#deps.paused?.()) return
     const now = this.#now()
     await Promise.all(
       dueRoutines(this.#deps.store.list(), now, this.#running).map((r) => {
@@ -166,7 +169,7 @@ export class RoutineRunner {
 
   async #execute(id: string, trigger: RoutineTrigger, scheduledFor: number): Promise<void> {
     const routine = this.#deps.store.get(id)
-    if (!routine || routine.needsCompanion || this.#running.has(id)) return
+    if (!routine || routine.needsCompanion || this.#running.has(id) || this.#deps.paused?.()) return
     // ST-62: past the monthly budget a scheduled run waits for its next time instead of spending; Run now is yours, so it runs.
     if (trigger !== 'manual' && this.#deps.budgetReached?.()) return this.#skipForBudget(routine)
     this.#running.add(id)

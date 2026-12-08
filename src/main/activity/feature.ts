@@ -330,6 +330,8 @@ export function createMemoryFeatures(): Feature {
 
 /** Whether the engine background chats use can run now; without a status source, only a saved key counts. */
 export function tidyEngineReady(ctx: Pick<AppContext, 'settings' | 'engineStatus'>): boolean {
+  // ST-71: AI off is no engine at all.
+  if (ctx.settings.get().aiEnabled === false) return false
   const engine = ctx.settings.get().engine
   const status = ctx.engineStatus?.()
   if (status) return engineReady(status, engine)

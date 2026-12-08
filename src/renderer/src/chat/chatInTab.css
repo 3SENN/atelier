@@ -38,12 +38,15 @@
   transition: width var(--motion-layout) var(--ease-standard);
 }
 
+/* DS-04b: the handle fills the gap and reaches 6 px into the chat (the page
+   side is the page's own view), with the grip in the middle of the gap. */
 .chat-in-tab__seam > .ui-seam {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 50%;
-  translate: -50% 0;
+  right: 0;
+  width: calc(var(--page-inset) + 6px);
+  --seam-grip-at: calc(6px + var(--page-inset) / 2);
 }
 
 .chat-in-tab__page {

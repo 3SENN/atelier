@@ -5,8 +5,8 @@
 
 import { useEffect, useRef, type ReactElement } from 'react'
 import type { ChatSort, SettingsPatch, SidebarOptions, TabSort } from '@shared/ipc'
-import { DESTINATIONS, type Destination } from '@shared/url'
-import { Clock, LayoutGrid, MessageCircle } from 'lucide-react'
+import { DEFAULT_DESTINATION_ORDER, destinationOrder, type Destination } from '@shared/url'
+import { Clock, LayoutGrid, MessageCircle, RotateCcw } from 'lucide-react'
 import { atelier, errorText } from '../../api'
 import { CheckRow, SegmentedControl, toast, useLatest } from '../../ui'
 import { DESTINATION_INFO } from './Destinations'
@@ -75,7 +75,8 @@ export function SidebarOptionsBody({ options, onClose }: { options: SidebarOptio
       {/* DS-91: no title or close button; a muted label, then round-check rows. */}
       <div className="side-options__group" role="group" aria-labelledby="side-options-show">
         <span className="side-options__label" id="side-options-show">{t('tabs.sidebarOptions.showInTheSidebar')}</span>
-        {DESTINATIONS.map((dest) => {
+        {/* SH-07b: in the order the rows stand in. */}
+        {destinationOrder(options.order).filter((slot): slot is Destination => slot !== 'more').map((dest) => {
           const Icon = DESTINATION_INFO[dest].icon
           return (
             <CheckRow
@@ -87,6 +88,16 @@ export function SidebarOptionsBody({ options, onClose }: { options: SidebarOptio
             />
           )
         })}
+        {/* SH-07b: how to reorder them, and the way back once you have. */}
+        <span className="side-options__hint">{t('tabs.sidebarOptions.orderHint')}</span>
+        {destinationOrder(options.order).join() !== DEFAULT_DESTINATION_ORDER.join() && (
+          <button type="button" className="ui-check-row side-options__link" onClick={() => save({ order: [] })}>
+            <span className="ui-check-row__icon" aria-hidden="true">
+              <RotateCcw />
+            </span>
+            <span className="ui-check-row__label">{t('tabs.sidebarOptions.resetOrder')}</span>
+          </button>
+        )}
         <CheckRow label={t('tabs.sidebarOptions.chatsSection')} icon={<MessageCircle />} checked={both} onChange={(on) => save({ sections: on ? 'tabs-and-chats' : 'tabs-only' })} />
         <CheckRow label={t('tabs.sidebarOptions.whenEachWasLast')} icon={<Clock />} checked={options.showLastUsed} onChange={(showLastUsed) => save({ showLastUsed })} />
       </div>

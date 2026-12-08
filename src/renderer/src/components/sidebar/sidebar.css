@@ -47,14 +47,17 @@
 }
 
 /* Inside the frame: the sheet's shadow falls over the last few pixels. */
-/* DS-04: 8 px wide on the edge, from 8 px below the top to 8 px above the bottom. */
+/* DS-04b: 10 px wide inside the edge (the tab list's own padding, so no row
+   loses its edge), from 8 px below the top to 8 px above the bottom. The
+   frame clips, and the gap beyond the edge is the sheet's, so it can't reach
+   outside. */
 .sidebar > .sidebar__seam {
   position: absolute;
   top: 8px;
   bottom: 8px;
   right: 0;
   z-index: 5;
-  width: 8px;
+  width: 10px;
 }
 
 .sidebar .ui-icon-btn {

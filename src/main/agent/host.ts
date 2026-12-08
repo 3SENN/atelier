@@ -34,6 +34,7 @@ import type { ApprovalResponse } from './localTools'
 import type { RichChatDeps } from './sessionRichChat'
 import { noticeView } from '../migrations/notice'
 import { ChatMigrationError } from '../migrations/runner'
+import { mainT } from '../i18n/mainT'
 
 // Keeps one AgentSession per chat, so several chats run at once. Events go
 // out tagged with their chat and a global sequence number; a surface loads a
@@ -123,6 +124,7 @@ export class AgentHost implements AgentHostApi {
 
   /** A background chat without browser control (routines, tidy, imports); resolves when its run ends. */
   async runBackground(input: BackgroundRunInput): Promise<{ ok: boolean; chatId: string | null; status: ChatStatus }> {
+    this.#aiOn()
     if (!input.userStarted && this.budgetReached()) this.#refuseForBudget()
     if (input.appendTo) {
       // A routine's `append` destination: the run goes into that chat, which must be saved and yours to write.
@@ -146,6 +148,7 @@ export class AgentHost implements AgentHostApi {
 
   /** One model call outside any chat, on the person's own engine, recorded under `kind`. */
   async complete(input: CompleteInput): Promise<string> {
+    this.#aiOn()
     if (input.background && this.budgetReached()) this.#refuseForBudget()
     if (!this.#quick) throw new Error(`${BRAND_NAME} can’t reach a model right now. Check Settings › Model and key.`)
     const who = (input.companionId ? this.#deps.companions.find(input.companionId) : undefined) ?? this.#deps.companions.active()
@@ -162,6 +165,7 @@ export class AgentHost implements AgentHostApi {
   /** Starts a chat with its first message; `context` goes into that message as its own block. */
   startChat(text: string, options: StartChatOptions = {}): string {
     if (!text.trim()) throw new Error('Type a message to start a chat.')
+    this.#aiOn()
     const { context, open, creator, ...chat } = options
     const session = this.#draft(chat, null, true, { ...(context?.trim() ? { context } : {}), ...(creator ? { creator: true } : {}) })
     void this.#track(session.send(text))
@@ -318,6 +322,11 @@ export class AgentHost implements AgentHostApi {
     )
   }
 
+  /** ST-71: with AI off nothing starts or sends; the session refuses as well, for anything that gets past this. */
+  #aiOn(): void {
+    if (this.#deps.settings.get().aiEnabled === false) throw new Error(mainT('chat.mainErrors.aiOff'))
+  }
+
   /** CH-31: an imported transcript is read-only. */
   #writable(id: string): void {
     if (this.#deps.chats.summary(id)?.imported) throw new Error('This is an imported conversation. Continue it in a new chat.')
@@ -337,6 +346,7 @@ export class AgentHost implements AgentHostApi {
 
   /** Starts a run in the background; progress arrives as events. */
   send(id: string, text: string, attachments?: MessageAttachmentInput[]): { queued: boolean } {
+    this.#aiOn()
     this.#writable(id) // CH-31
     const session = this.#session(id)
     const queued = session.running
@@ -348,6 +358,7 @@ export class AgentHost implements AgentHostApi {
   /** Creates a chat and sends its first message. */
   start(text: string, options: NewChatOptions = {}, attachments?: MessageAttachmentInput[]): string {
     if (!text.trim()) throw new Error('Type a message to start a chat.')
+    this.#aiOn()
     const session = this.#draft(options, null, true)
     // See send.
     void this.#track(session.send(text, attachments))

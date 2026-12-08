@@ -932,6 +932,11 @@ field tool, onboarding and training. What a business needs on top:
     same budgets, with the gateway's names for the fast and smart tiers when
     it gives them; the Packs page says apps use the organisation's AI
     service. Atelier's chats are untouched.
+  - `AiEnabled` and `MeetingsEnabled` (Settings › Features, ST-76 in
+    docs/design/feature-spec.md): `false` (or `0`) turns AI, or Meetings,
+    off for the person and keeps it off; `true` keeps it on. The switch in
+    Settings is disabled and says the organisation sets it. With AI off,
+    nothing in Atelier reaches a model, packs included.
 
 **Data and compliance**
 

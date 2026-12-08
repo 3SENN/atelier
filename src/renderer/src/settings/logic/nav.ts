@@ -39,6 +39,7 @@ export interface NavGroup {
  */
 export const BUILT_PAGES: ReadonlySet<SettingsPageId> = new Set<SettingsPageId>([
   'you',
+  'features', // ST-70
   'companions',
   'model',
   'permissions',
@@ -79,7 +80,7 @@ const CONNECTORS_LINK = { kind: 'link', id: 'connectors', url: 'atelier://connec
 
 // Top to bottom, as the settings spec groups them (feature-spec, Settings).
 const GROUPS: ReadonlyArray<{ id: string; label: MessageKey | null; entries: ReadonlyArray<SettingsPageId | typeof CONNECTORS_LINK> }> = [
-  { id: 'top', label: null, entries: ['you', /* the phone link */ 'phone'] },
+  { id: 'top', label: null, entries: ['you', /* ST-70 */ 'features', /* the phone link */ 'phone'] },
   { id: 'companion', label: 'settings.nav.group.companion', entries: ['companions', 'dock-icon'] },
   { id: 'agent', label: 'settings.nav.group.agent', entries: ['model', /* docs/decisions.md */ 'decisions', 'permissions', CONNECTORS_LINK, 'voice', 'transcription'] },
   { id: 'browsing', label: 'settings.nav.group.browsing', entries: ['general', 'appearance', 'search', 'languages', 'default-browser', 'notifications', 'privacy', /* C */ 'profiles', 'extensions'] },
@@ -99,12 +100,19 @@ export function pageAvailable(id: SettingsPageId, built: ReadonlySet<SettingsPag
   return !only || platform === null || only.includes(platform)
 }
 
-/** The nav groups with only available pages; groups left empty are dropped. `platform` null shows every platform's rows. */
-export function settingsNav(built: ReadonlySet<SettingsPageId> = BUILT_PAGES, platform: string | null = null): NavGroup[] {
+/**
+ * ST-71: the pages that only set up the companion; the nav leaves them out while AI is off (their
+ * addresses still open, and Settings › Features turns AI back on).
+ */
+export const AI_SETTINGS_PAGES: ReadonlySet<SettingsPageId | 'connectors'> = new Set<SettingsPageId | 'connectors'>(['companions', 'model', 'decisions', 'permissions', 'connectors', 'voice', 'memory', 'activity'])
+
+/** The nav groups with only available pages; groups left empty are dropped. `platform` null shows every platform's rows; `ai` false leaves out the AI pages. */
+export function settingsNav(built: ReadonlySet<SettingsPageId> = BUILT_PAGES, platform: string | null = null, ai = true): NavGroup[] {
   const groups: NavGroup[] = []
   for (const group of GROUPS) {
     const entries: NavEntry[] = []
     for (const entry of group.entries) {
+      if (!ai && AI_SETTINGS_PAGES.has(typeof entry === 'string' ? entry : entry.id)) continue
       if (typeof entry !== 'string') entries.push({ ...entry, title: t('settings.nav.connectors') })
       else if (pageAvailable(entry, built, platform)) entries.push({ kind: 'page', id: entry, title: pageTitle(entry) })
     }

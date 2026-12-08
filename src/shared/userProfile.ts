@@ -281,7 +281,8 @@ export function habitRoutine(h: ProfileHabit, ctx: Pick<PlanContext, 'skills' | 
 }
 
 /**
- * The workspace a profile asks for. Chats are always there; every other row,
+ * The workspace a profile asks for. Chats and Workspace are always there
+ * (Workspace is part of the browser's core, never tucked away); every other row,
  * routine, skill and app has to come from something you said. Technical
  * setups keep the sidebar to what they use (⌘K reaches the rest), simple ones
  * get the guides. A profile that says nothing keeps today's defaults.
@@ -302,12 +303,12 @@ export function workspacePlan(p: UserProfile, ctx: PlanContext, defaults: Readon
 
   const destinations = Object.fromEntries(DESTINATIONS.map((d) => [d, false])) as Record<Destination, boolean>
   destinations.chats = true
+  destinations.workspace = true
   destinations.routines = routines.length > 0 || has('routines')
   destinations.meetings = has('meetings')
   if (level !== 'technical') {
     // Connectors stays in More: setup connects the apps it offers, and companions already work in open sites.
     destinations.skills = level === 'mixed' && skills.length > 0
-    destinations.workspace = level === 'mixed' && (has('writing') || has('research') || has('projects'))
     destinations.guides = level === 'simple'
   }
 

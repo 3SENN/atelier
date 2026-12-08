@@ -4,7 +4,7 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
-import { CalendarClock, Ellipsis, PhoneCall, ShieldCheck, Timer, Video, X } from 'lucide-react'
+import { CalendarClock, Ellipsis, NotebookPen, PhoneCall, ShieldCheck, Timer, Video, X } from 'lucide-react'
 import { DESKTOP_CALL_APPS } from '@shared/desktopCalls'
 import { cardPermissionBody, formatElapsed, type CardAction, type CardPayload } from '@shared/meetingCapture'
 import { t, type MessageKey } from '../../i18n/useT'
@@ -19,7 +19,7 @@ import { floatInvoke, useFloatPayload } from '../api'
 // back as 'card:action' with the card's id, so a click on a card that has
 // just been replaced does nothing.
 
-const GLYPHS = { site: Video, calendar: CalendarClock, permissions: ShieldCheck, continue: Timer, app: PhoneCall } as const
+const GLYPHS = { site: Video, calendar: CalendarClock, permissions: ShieldCheck, continue: Timer, app: PhoneCall, offer: NotebookPen } as const
 
 const MUTE_KIND_LABEL: Record<'site' | 'calendar' | 'permissions' | 'app', MessageKey> = {
   site: 'capture.card.muteSite',
@@ -51,7 +51,7 @@ function MuteMenu({ card, onPick, onClose }: { card: CardPayload; onPick(action:
   useEffect(() => {
     list.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus()
   }, [])
-  if (card.mode === 'continue') return null
+  if (card.mode === 'continue' || card.mode === 'offer') return null
   const items: Array<{ action: CardAction; label: string }> = [
     // A desktop call: this app first, then every app.
     ...(card.mode === 'app' && card.app ? [{ action: 'mute-app' as const, label: t('capture.card.muteApp', { app: DESKTOP_CALL_APPS[card.app].name }) }] : []),
@@ -145,6 +145,9 @@ export function MeetingCard(): ReactElement | null {
     case 'app':
       body = t(card.audioOnly ? 'capture.card.appAudioBody' : 'capture.card.appBody')
       break
+    case 'offer':
+      body = t('capture.card.offerBody')
+      break
   }
 
   const title =
@@ -180,6 +183,10 @@ export function MeetingCard(): ReactElement | null {
     case 'app':
       actions.push(button('record', t(card.audioOnly ? 'capture.card.record' : 'capture.card.takeNotes'), 'primary'), button('dismiss', t('capture.card.notNow')), button('settings', t('capture.card.settings'), 'ghost'))
       break
+    case 'offer':
+      // ST-77: asked once; No thanks leaves Meetings off (Settings › Features still turns it on).
+      actions.push(button('turn-on', t('capture.card.offerTurnOn'), 'primary'), button('dismiss', t('capture.card.offerNo')))
+      break
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>): void => {
@@ -205,7 +212,7 @@ export function MeetingCard(): ReactElement | null {
             </p>
           )}
         </div>
-        {card.mode !== 'continue' && (
+        {card.mode !== 'continue' && card.mode !== 'offer' && (
           <IconButton
             ref={moreButton}
             size="sm"

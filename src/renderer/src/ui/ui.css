@@ -540,11 +540,52 @@ html.ui-resizing-y * {
   transition-delay: 0ms;
 }
 
-/* Edges that show only the resize cursor (the sidebar, the companion card):
-   no line on hover or drag; keyboard focus still shows one. */
+/* Edges that show only the resize cursor (the companion card): no line on
+   hover or drag; keyboard focus still shows one. */
 .ui-seam--bare:hover::after,
 .ui-seam--bare[data-dragging]::after {
   background: transparent;
+}
+
+/* DS-04b: a grip in the middle of the edge, as split view has, so the handle
+   can be found before the cursor finds it. --seam-grip-at puts it across the
+   seam (the middle of the gap it sits in). It grows and takes the accent on
+   hover, focus and drag. With ui-seam--grip-hover it shows only while the
+   pointer is over what the seam sizes (the sidebar, the rail). */
+.ui-seam--grip.ui-seam--vertical::after {
+  top: 50%;
+  bottom: auto;
+  left: var(--seam-grip-at, 50%);
+  width: 3px;
+  height: 36px;
+  translate: -50% -50%;
+  border-radius: 2px;
+  background: var(--split-grip);
+  transition:
+    background var(--dur-fast) var(--ease-standard),
+    height var(--dur-fast) var(--ease-standard),
+    opacity var(--dur-fast) var(--ease-standard);
+}
+
+.ui-seam--grip-hover::after {
+  opacity: 0;
+}
+
+:hover > .ui-seam--grip-hover::after {
+  opacity: 1;
+}
+
+.ui-seam--grip:hover::after,
+.ui-seam--grip:focus-visible::after,
+.ui-seam--grip[data-dragging]::after {
+  height: 56px;
+  background: var(--split-grip-active);
+  opacity: 1;
+  transition-delay: 0ms;
+}
+
+:root[data-motion='reduced'] .ui-seam--grip::after {
+  transition: none;
 }
 
 .ui-seam--disabled {

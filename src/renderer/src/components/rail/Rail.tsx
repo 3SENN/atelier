@@ -3,8 +3,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import type { ChatSummary } from '@shared/chats'
+import { destinationsGone, destinationsOffered } from '@shared/features'
 import type { SettingsView, TabsSnapshot } from '@shared/ipc'
 import type { Bookmark, Routine } from '@shared/services'
 import { DESTINATIONS, chatUrl, parseInternalUrl, type Destination } from '@shared/url'
@@ -80,7 +81,11 @@ export function Rail({ snapshot, chats, routines, settings, bookmarks }: RailPro
   const railRoute = snapshot.rail ? parseInternalUrl(snapshot.rail.url) : null
   const current = railRoute && (DESTINATIONS as readonly string[]).includes(railRoute.page) ? (railRoute.page as Destination) : null
   const counts = chatCounts(chats ?? [])
-  const recent = recentChats(chats)
+  // ST-71: with AI off the rail has no New Chat and no recent chats, and its rows follow the switches as the sidebar's do.
+  const ai = settings.aiEnabled
+  const recent = ai ? recentChats(chats) : []
+  const gone = useMemo(() => destinationsGone(settings), [settings.aiEnabled])
+  const offered = useMemo(() => destinationsOffered(settings), [settings.meetings])
   const width = collapsed ? RAIL_COLLAPSED_WIDTH : (liveWidth ?? prefs.width)
   const activeTab = snapshot.tabs.find((tab) => tab.id === snapshot.activeId)
   const activeChat = activeTab ? parseInternalUrl(activeTab.url) : null
@@ -88,15 +93,19 @@ export function Rail({ snapshot, chats, routines, settings, bookmarks }: RailPro
   return (
     <nav className={cx('rail', collapsed && 'rail--collapsed', liveWidth !== null && 'rail--resizing')} style={{ width }} aria-label={t('tabs.rail.label')} id="atelier-rail">
       <div className="rail__head">
-        <button type="button" className="rail__new" onClick={() => void startNewChatPage(snapshot, companionId)} title={collapsed ? t('tabs.rail.newChat') : undefined}>
-          <SquarePen size={16} aria-hidden />
-          {!collapsed && <span>{t('tabs.rail.newChat')}</span>}
-        </button>
+        {ai && (
+          <button type="button" className="rail__new" onClick={() => void startNewChatPage(snapshot, companionId)} title={collapsed ? t('tabs.rail.newChat') : undefined}>
+            <SquarePen size={16} aria-hidden />
+            {!collapsed && <span>{t('tabs.rail.newChat')}</span>}
+          </button>
+        )}
         <IconButton size="sm" label={collapsed ? t('tabs.rail.expand') : t('tabs.rail.collapse')} shortcut="CmdOrCtrl+S" icon={collapsed ? <PanelLeftOpen /> : <PanelLeftClose />} aria-expanded={!collapsed} aria-controls="atelier-rail" onClick={toggle} />
       </div>
       <div className="rail__body">
         <Destinations
           options={settings.sidebar}
+          off={gone}
+          offered={offered}
           current={current}
           activeTabId={snapshot.rail ? 'rail' : snapshot.activeId}
           unread={counts.unread}
@@ -135,7 +144,7 @@ export function Rail({ snapshot, chats, routines, settings, bookmarks }: RailPro
       <SidebarFooter deps={{ snapshot, settings, bookmarks, sidebarOpen: false }} />
       {!collapsed && (
         <Seam
-          className="rail__seam ui-seam--bare"
+          className="rail__seam ui-seam--grip ui-seam--grip-hover"
           label={t('tabs.rail.resize')}
           value={liveWidth ?? prefs.width}
           min={RAIL_WIDTH.min}

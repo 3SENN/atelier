@@ -361,6 +361,7 @@ export const chat = {
   'chat.mainChats.youAllowedIt': 'You allowed it.',
   'chat.mainChats.youDeclined': 'You declined.',
   'chat.mainErrors.addYourAnthropicApi': 'Add your Anthropic API key in Settings so your companion can reply.',
+  'chat.mainErrors.aiOff': 'AI is turned off in Settings › Features. Turn it on there to use your companion.',
   'chat.mainErrors.anthropicApiError': 'Anthropic API error{value}: {detail}',
   'chat.mainErrors.anthropicSServersAre': 'Anthropic’s servers are busy right now. {brand} tries again shortly.',
   'chat.mainErrors.atelierCouldnTReach': '{brand} couldn’t reach the Anthropic API. Check your connection.',

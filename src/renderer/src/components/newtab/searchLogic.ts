@@ -48,10 +48,16 @@ export function goAction(text: string, engine: Pick<SearchEngineDef, 'template'>
   return { kind: 'go', url, label: goLabel(url, internal), internal }
 }
 
-export function startPlan(text: string, mode: NewTabMode, engine: Pick<SearchEngineDef, 'name' | 'template'>): StartPlan {
+export function startPlan(text: string, mode: NewTabMode, engine: Pick<SearchEngineDef, 'name' | 'template'>, ai = true): StartPlan {
   const query = text.trim()
   if (!query) return { actions: [], enter: null, alt: null }
   const search: StartAction = { kind: 'search', url: engineSearchUrl(engine, query), engine: engine.name, query }
+  // ST-71: with AI off there's nothing to ask: go to the site or search.
+  if (!ai) {
+    const go = goAction(query, engine)
+    const actions = go ? [go, search] : [search]
+    return { actions, enter: actions[0] ?? null, alt: null }
+  }
   const ask: StartAction = { kind: 'ask', text: query }
   const own = mode === 'web' ? search : ask
   const other = mode === 'web' ? ask : search

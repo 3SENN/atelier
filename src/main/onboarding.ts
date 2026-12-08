@@ -200,6 +200,8 @@ export interface ProfileDeps {
   /** The sidebar rows as they are now. */
   destinations(): Record<Destination, boolean>
   setDestinations(next: Record<Destination, boolean>): void
+  /** ST-77: setup kept the Meetings row, so Meetings itself goes on (it is off on a new install). */
+  turnOnMeetings?(): void
   saveRoutine(draft: RoutineDraft): unknown
   timeZone(): string | null
   /** Writes a shared memory note (the About me note). */
@@ -284,7 +286,7 @@ export function createOnboardingService(deps: OnboardingDeps): OnboardingMethods
     applyPlan(choice) {
       const p = you.store.get()
       if (!p) return { routines: 0 }
-      return applyWorkspace(planFor(p), choice, you.destinations(), { setDestinations: you.setDestinations, saveRoutine: you.saveRoutine })
+      return applyWorkspace(planFor(p), choice, you.destinations(), { setDestinations: you.setDestinations, saveRoutine: you.saveRoutine, turnOnMeetings: you.turnOnMeetings })
     },
   }
 }

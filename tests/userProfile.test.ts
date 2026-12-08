@@ -77,9 +77,10 @@ describe('the workspace your profile asks for', () => {
     expect(plan.connectors).toEqual([])
   })
 
-  it('keeps a technical sidebar to chats and what they do on a rhythm, with no showcase', () => {
+  it('keeps a technical sidebar to chats, Workspace and what they do on a rhythm, with no showcase', () => {
     const plan = workspacePlan(profile({ techLevel: 'technical', interests: ['coding', 'research'], habits: [weekly] }), CTX, DEFAULTS)
-    expect(shown(plan)).toEqual(['chats', 'routines'])
+    // Workspace is core: every plan shows it, as it does Chats.
+    expect(shown(plan)).toEqual(['chats', 'routines', 'workspace'])
     expect(plan.showcase).toEqual([])
     expect(plan.guided).toBe(false)
     expect(plan.connectors).toEqual(['github', 'linear', 'vercel'])
@@ -88,7 +89,7 @@ describe('the workspace your profile asks for', () => {
 
   it('gives a simple setup only what it picked, the guides, and no app it didn’t name', () => {
     const plan = workspacePlan(profile({ techLevel: 'simple', interests: ['meetings', 'shopping', 'design'] }), CTX, DEFAULTS)
-    expect(shown(plan)).toEqual(['chats', 'meetings', 'guides'])
+    expect(shown(plan)).toEqual(['chats', 'meetings', 'workspace', 'guides'])
     expect(plan.guided).toBe(true)
     expect(plan.connectors).toEqual([])
     expect(plan.skills).toEqual(['meeting-prep', 'compare-options', 'price-watch', 'brand-kit'])

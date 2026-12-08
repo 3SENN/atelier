@@ -40,6 +40,8 @@ import {
   ContactRound,
   // The phone link
   Smartphone,
+  // ST-70: Features
+  ToggleRight,
 } from 'lucide-react'
 import { t } from '../i18n/useT'
 import { IconButton, cx } from '../ui'
@@ -48,6 +50,7 @@ import { clampNavWidth, navWidthForKey, NAV_WIDTH, type NavEntry, type NavGroup,
 
 const PAGE_ICONS: Record<SettingsPageId, ReactNode> = {
   you: <CircleUserRound aria-hidden />,
+  features: <ToggleRight aria-hidden />,
   phone: <Smartphone aria-hidden />,
   companions: <UsersRound aria-hidden />,
   model: <KeyRound aria-hidden />,

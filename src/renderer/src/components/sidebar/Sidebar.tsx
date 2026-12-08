@@ -3,6 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { destinationsGone, destinationsOffered } from '@shared/features'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement } from 'react'
 import type { ChatSummary } from '@shared/chats'
 import { chatListRows } from './logic/chatRows' // DS-72b
@@ -134,7 +135,10 @@ export function Sidebar(props: SidebarProps): ReactElement {
   const [placements, setPlacements] = useState<Record<string, Placement>>({})
   // The universal search palette replaced the old inline filter, so rows are never filtered here.
   const filtering = false
-  const chatsShown = options.sections === 'tabs-and-chats'
+  // ST-71: with AI off there's no Chats section; ST-70: switched-off features have no row at all.
+  const chatsShown = options.sections === 'tabs-and-chats' && settings.aiEnabled
+  const featuresGone = useMemo(() => destinationsGone(settings), [settings.aiEnabled])
+  const featuresOffered = useMemo(() => destinationsOffered(settings), [settings.meetings])
 
   // The destination row with the chip comes from the window-level surface, never from a tab.
   const railRoute = rail ? parseInternalUrl(rail.url) : null
@@ -378,6 +382,8 @@ export function Sidebar(props: SidebarProps): ReactElement {
             <NewTabRow focusable={focusId === 'new-tab'} />
             <Destinations
               options={options}
+              off={featuresGone}
+              offered={featuresOffered}
               current={currentDest}
               activeTabId={rail ? 'rail' : snapshot.activeId}
               unread={counts.unread}
@@ -464,7 +470,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
         {!floating && <NumberHints shown={hintsShown && !hidden} entries={orderEntries} root={root} />}
 
         {!floating && <Seam
-          className="sidebar__seam ui-seam--bare"
+          className="sidebar__seam ui-seam--grip ui-seam--grip-hover"
           label={t('tabs.sidebar.resizeSidebar')}
           value={width}
           min={SIDEBAR_WIDTH.min}

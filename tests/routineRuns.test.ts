@@ -120,6 +120,23 @@ describe('the runner', () => {
     expect(notified.length).toBeGreaterThan(0)
   })
 
+  it('with AI off nothing runs, not even Run now, and a due routine runs once AI is back (ST-71)', async () => {
+    const now = { t: Date.parse('2026-11-02T08:00:00Z') }
+    const store = new RoutineStore(dir)
+    const host = new FakeHost()
+    let off = true
+    const runner = new RoutineRunner({ store, run: () => Promise.reject(new Error('legacy path not used')), notify: () => undefined, now: () => now.t, paused: () => off })
+    runner.attach({ host, runs, activeCompanionId: () => 'ava', skillName: () => null, canAppend: () => true, patchChat: () => undefined })
+    const r = store.save({ name: 'Brief', prompt: 'Brief me', schedule: { kind: 'interval', minutes: 60 }, enabled: true }, now.t - 3_600_000)
+    await runner.tick()
+    await runner.runNow(r.id)
+    expect(host.backgroundRuns).toHaveLength(0)
+    expect(runs.list({ routineId: r.id }).total).toBe(0)
+    off = false
+    await runner.tick()
+    expect(host.backgroundRuns).toHaveLength(1)
+  })
+
   it('past the budget, a due one-off task waits without rewriting the store each tick (ST-62)', async () => {
     const now = { t: Date.parse('2026-11-02T08:00:00Z') }
     const store = new RoutineStore(dir)

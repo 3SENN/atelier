@@ -32,7 +32,7 @@ import { log } from '../../log'
 import { notifications } from '../../notifications'
 import { onSessionEnd } from '../../system/sessionEnd'
 import type { Tab } from '../../tabs'
-import { CALENDAR_LEAD_MS, CardQueue, appCardFor, appMutePatch, calendarCardsFor, callKey, continueCard, mutePatch, siteCardFor, type CardEntry } from './cards'
+import { CALENDAR_LEAD_MS, CardQueue, appCardFor, appMutePatch, calendarCardsFor, callKey, continueCard, mutePatch, offerCardFor, siteCardFor, type CardEntry } from './cards'
 import { CALL_EVENT_AHEAD_MS, CALL_TIMING, DesktopCallWatcher, SMOKE_CALL_TIMING, calendarEventForCall, callTitle, type DesktopCall } from './desktopCalls'
 import { quitSaver } from './quitSave'
 import { CONTINUE_COUNTDOWN_MS, Recorder } from './recorder'
@@ -275,6 +275,16 @@ export function setupMeetingCapture(ctx: AppContext, deps: { broker: SpeechBroke
         // Dismissing the question keeps the recording going.
         if (entry.payload.mode === 'continue') recorder.answer('continue')
         return
+      case 'turn-on': {
+        // ST-77: the offer's yes. The call it was offered on then gets the ordinary card (take notes, or what to set up first).
+        close()
+        ctx.settings.update({ meetings: true })
+        for (const win of ctx.windows.all()) {
+          const tab = entry.tabId ? win.tabs.find(entry.tabId) : null
+          if (tab && entry.url) await onNavigated(win, tab, entry.url)
+        }
+        return
+      }
       case 'dont-show-again':
       case 'mute-kind':
       case 'mute-site':
@@ -346,7 +356,7 @@ export function setupMeetingCapture(ctx: AppContext, deps: { broker: SpeechBroke
     }
     // Nothing to suggest while recording, and nothing to continue once it ends.
     if (running) {
-      queue.withdraw((e) => e.payload.mode === 'site' || e.payload.mode === 'calendar' || e.payload.mode === 'permissions' || e.payload.mode === 'app')
+      queue.withdraw((e) => e.payload.mode === 'site' || e.payload.mode === 'calendar' || e.payload.mode === 'permissions' || e.payload.mode === 'app' || e.payload.mode === 'offer')
       clearCallNote()
     } else queue.withdraw((e) => e.payload.mode === 'continue')
     if (status.state === 'idle') recordingCall = null
@@ -418,7 +428,8 @@ export function setupMeetingCapture(ctx: AppContext, deps: { broker: SpeechBroke
 
   const pollCalendar = async (): Promise<void> => {
     const source = calendar
-    if (!source) return
+    // ST-73: with Meetings off in Settings › Features nothing offers notes.
+    if (!source || !ctx.settings.get().meetings) return
     const speech = (() => {
       try {
         return deps.broker.status()
@@ -552,7 +563,8 @@ export function setupMeetingCapture(ctx: AppContext, deps: { broker: SpeechBroke
 
   const desktop = new DesktopCallWatcher({
     broker: deps.broker,
-    enabled: () => (ctx.smoke || process.platform === 'darwin') && ctx.settings.get().transcription.alertDesktopCalls,
+    // ST-73: Meetings off listens for no calls, so the speech helper doesn't start with the app for it.
+    enabled: () => (ctx.smoke || process.platform === 'darwin') && ctx.settings.get().meetings && ctx.settings.get().transcription.alertDesktopCalls,
     own: () => ({ ownPids: ownPids(), ownBundles: [OWN_BUNDLE] }),
     started: (call) => void offerCall(call).catch((err: unknown) => log.warn('meeting-capture', 'Offering notes for a call failed', { error: String(err) })),
     ended: onCallEnded,
@@ -573,13 +585,21 @@ export function setupMeetingCapture(ctx: AppContext, deps: { broker: SpeechBroke
   const onNavigated = async (win: WindowContext, tab: Tab, url: string): Promise<void> => {
     const meeting = detectMeeting(url, { smoke: ctx.smoke })
     // A tab that left its meeting takes its card with it.
-    queue.withdraw((e) => e.tabId === tab.id && e.key !== (meeting?.key ?? null) && (e.payload.mode === 'site' || e.payload.mode === 'permissions'))
+    queue.withdraw((e) => e.tabId === tab.id && e.key !== (meeting?.key ?? null) && (e.payload.mode === 'site' || e.payload.mode === 'permissions' || e.payload.mode === 'offer'))
     if (!meeting || tab.agentControlled || recorder.isLive() || seen.has(meeting.key)) return
     let available = false
     try {
       available = deps.broker.status().available
     } catch {
       available = false
+    }
+    if (!ctx.settings.get().meetings) {
+      // ST-77: Meetings is off, so this call gets the one-time offer to turn it on (nothing else listens).
+      const offer = offerCardFor({ url, agentControlled: tab.agentControlled, recording: recorder.isLive(), available, settings: ctx.settings.get(), smoke: ctx.smoke })
+      if (!offer) return
+      ctx.settings.update({ meetingsOffered: true })
+      queue.offer({ payload: offer.payload, tabId: tab.id, url, key: offer.key })
+      return
     }
     const permissions = available ? await deps.broker.permissions().catch(() => null) : null
     const card = siteCardFor({

@@ -208,7 +208,11 @@ export function createPhoneLinkFeature(): Feature {
           },
         },
         agent: {
-          start: (text) => ctx.agent.start(text, {}),
+          start: (text) => {
+            // ST-71: a phone can't start companion work while AI is off on this computer.
+            if (!ctx.settings.get().aiEnabled) throw new Error(mainT('chat.mainErrors.aiOff'))
+            return ctx.agent.start(text, {})
+          },
           send: (chatId, text) => void ctx.agent.send(chatId, text),
           stop: (chatId) => void ctx.agent.stop(chatId),
           approve: (chatId, approvalId, allowed) => ctx.agent.approve(chatId, approvalId, allowed),

@@ -194,8 +194,8 @@ export interface CaptureStartOptions {
   audioOnly?: boolean
 }
 
-/** 'app': a call started in a desktop app (Zoom, Teams, FaceTime…). */
-export type CardMode = 'site' | 'calendar' | 'permissions' | 'continue' | 'app'
+/** 'app': a call started in a desktop app (Zoom, Teams, FaceTime…). 'offer': Meetings is off, and a call site offers to turn it on (ST-77). */
+export type CardMode = 'site' | 'calendar' | 'permissions' | 'continue' | 'app' | 'offer'
 
 /** The meeting-card float's payload. */
 export interface CardPayload {
@@ -229,6 +229,8 @@ export function cardPermissionBody(card: Pick<CardPayload, 'missing'>): 'capture
 
 export const CARD_ACTIONS = [
   'record', 'join-only', 'settings', 'setup', 'dont-show-again', 'continue', 'stop', 'dismiss', 'mute-kind', 'mute-site', 'mute-all', 'mute-app',
+  // ST-77: the offer card turns Meetings on.
+  'turn-on',
 ] as const
 export type CardAction = (typeof CARD_ACTIONS)[number]
 

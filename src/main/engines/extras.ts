@@ -20,6 +20,8 @@ export type EngineSettings = {
   engine: EngineId
   externalAccess: boolean
   externalTabs: ExternalTabs
+  /** ST-71: AI off refuses the outside route too (Claude Code and other MCP clients). */
+  aiEnabled?: boolean
   /** The app's effort setting, for chats from before per-chat effort. */
   effort?: Effort
 } & ExtraEngineSettings

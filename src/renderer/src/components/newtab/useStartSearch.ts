@@ -60,7 +60,9 @@ export interface StartSearch {
 export function useStartSearch({ tabId, text, settings, bypass, busy, private: isPrivate = false, onAsk, onClear, focusField }: StartSearchOptions): StartSearch {
   const source = settings ?? atelier.initial.settings
   const [pendingMode, setPendingMode] = useState<NewTabMode | null>(null)
-  const stored: NewTabMode = source.newTabMode === 'web' ? 'web' : 'companion'
+  // ST-71: with AI off the new tab always searches the web.
+  const ai = source.aiEnabled !== false
+  const stored: NewTabMode = source.newTabMode === 'web' || !ai ? 'web' : 'companion'
   const mode = pendingMode ?? stored
   useEffect(() => setPendingMode(null), [stored])
   const engine = useMemo(() => resolveEngine(source.searchEngine, source.customSearchEngines), [source.searchEngine, source.customSearchEngines])
@@ -96,7 +98,7 @@ export function useStartSearch({ tabId, text, settings, bypass, busy, private: i
   const [hint, setHint] = useState<{ query: string; mode: NewTabMode; kind: 'search' | 'ask' } | null>(null)
   const [manualFor, setManualFor] = useState<string | null>(null)
   useEffect(() => {
-    if (!query || !focused || bypass || isPrivate || manualFor === query) return
+    if (!query || !focused || bypass || isPrivate || manualFor === query || !ai) return
     const current = mode === 'web' ? 'search' : 'ask'
     const timer = setTimeout(() => {
       call('decisions', 'searchOrAsk', query, current).then(
@@ -105,10 +107,10 @@ export function useStartSearch({ tabId, text, settings, bypass, busy, private: i
       )
     }, HINT_PAUSE_MS)
     return () => clearTimeout(timer)
-  }, [query, focused, bypass, isPrivate, mode, manualFor])
+  }, [query, focused, bypass, isPrivate, mode, manualFor, ai])
   const hinted = hint && !isPrivate && hint.query === query && hint.mode === mode && manualFor !== query ? hint.kind : null
   const planMode: NewTabMode = hinted === null ? mode : hinted === 'search' ? 'web' : 'companion'
-  const plan = useMemo(() => startPlan(text, planMode, engine), [text, planMode, engine])
+  const plan = useMemo(() => startPlan(text, planMode, engine, ai), [text, planMode, engine, ai])
   const go = plan.actions.find((a) => a.kind === 'go') ?? null
   const groups = useMemo(() => startSuggestions(rawGroups, mode, go), [rawGroups, mode, go?.kind === 'go' ? go.url : null])
   const entries = useMemo(() => startEntries(plan, groups), [plan, groups])

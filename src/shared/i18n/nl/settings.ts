@@ -29,6 +29,7 @@ export const settings = {
   'settings.nav.resize': 'Wijzig breedte van instellingenmenu',
   'settings.nav.opens': 'Opent {title}',
   'settings.nav.page.you': 'Jij',
+  'settings.nav.page.features': 'Functies',
   'settings.nav.page.profiles': 'Profielen',
   'settings.nav.page.companions': 'Companions',
   'settings.nav.page.dockIcon': 'Dock-icoon',

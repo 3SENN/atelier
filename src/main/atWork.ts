@@ -42,6 +42,8 @@ export function createAtWork(app: AppContext): AtWork {
     companionName: () => app.agent.companionLook(null).name,
     searchEngine: () => app.settings.get().searchEngine,
     startChat: (text, options) => app.agent.start(text, options),
+    // ST-71: with AI off there's no chip, no Ask in the page menu, and ⌘J does nothing with a selection.
+    aiOff: () => !app.settings.get().aiEnabled,
     platform: process.platform,
   })
   selection.start()
@@ -50,7 +52,7 @@ export function createAtWork(app: AppContext): AtWork {
   const offIntercept = app.commands.intercept('toggle-panel', {
     when: (win) => {
       const tab = win?.tabs.active()
-      return Boolean(tab && selection.held(tab.id) && !control.controls(tab.id))
+      return Boolean(tab && app.settings.get().aiEnabled && selection.held(tab.id) && !control.controls(tab.id))
     },
     run: (win) => {
       selection.quoteActive(win)

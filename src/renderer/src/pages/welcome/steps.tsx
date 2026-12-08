@@ -510,7 +510,7 @@ const LAUNCH_TILES: SceneTile[] = [
   { id: 'peek', icon: <MousePointerClick /> },
 ]
 
-export function LaunchStep({ setup, isMac, tabId, companion, back, ready }: StepProps): ReactElement {
+export function LaunchStep({ setup, settings, isMac, tabId, companion, onSettings, back, ready }: StepProps): ReactElement {
   const t = useT()
   const [state, setState] = useState<'idle' | 'starting' | 'failed'>('idle')
   const [error, setError] = useState<string | null>(null)
@@ -542,6 +542,22 @@ export function LaunchStep({ setup, isMac, tabId, companion, back, ready }: Step
       void atelier.tabs.close(tabId)
     }
   }
+  // ON-19: some people want the browser and nothing else. This turns AI off
+  // (Settings › Features turns it back on) and opens the browser.
+  const hintId = useId()
+  // ST-76: not offered when the organisation sets AI either way.
+  const offerBrowserOnly = settings.managed?.aiEnabled === undefined
+  const browserOnly = async (): Promise<void> => {
+    setError(null)
+    try {
+      onSettings(await atelier.settings.set({ aiEnabled: false }))
+      if (!setup.finishedAt) await finish()
+      void atelier.tabs.close(tabId)
+    } catch (err) {
+      setError(errorText(err))
+      setState('failed')
+    }
+  }
 
   const card = isMac || state === 'failed'
   return (
@@ -551,7 +567,13 @@ export function LaunchStep({ setup, isMac, tabId, companion, back, ready }: Step
       title={t('firstRun.welcomeSteps.youReAllSet')}
       subtitle={t('firstRun.welcomeSteps.yourFirstChatWith', { name, mod, mod2: mod })}
       back={<BackButton onBack={back} />}
-      actions={<Button variant="brand" loading={state === 'starting'} onClick={() => void launch()}>{t('firstRun.welcomeSteps.startMyFirstChat')}</Button>}
+      actions={
+        <>
+          {offerBrowserOnly && <Button variant="ghost" aria-describedby={hintId} disabled={state === 'starting'} onClick={() => void browserOnly()}>{t('features.welcome.justBrowser')}</Button>}
+          <Button variant="brand" loading={state === 'starting'} onClick={() => void launch()}>{t('firstRun.welcomeSteps.startMyFirstChat')}</Button>
+        </>
+      }
+      after={offerBrowserOnly && <span id={hintId} className="wlx__hint wlx__hint--line">{t('features.welcome.justBrowserHint')}</span>}
     >
       {card && (
         <>

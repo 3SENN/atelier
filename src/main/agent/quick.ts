@@ -143,7 +143,12 @@ export interface QuickModelDeps {
   client(apiKey: string): QuickClient
   /** The other engines that answer quick calls, by EngineId (none in builds without them, and in smoke). */
   others: Partial<Record<string, QuickEngine>>
+  /** ST-71: Settings › Features › AI is off: no engine is ready and nothing is called. */
+  aiOff?(): boolean
 }
+
+/** Why a quick call can't run while AI is off (ST-71): callers already skip, queue or fall back on it. */
+export const AI_OFF_REASON = 'AI is turned off in Settings › Features.'
 
 /** The real Messages client for quick calls (non-streaming), under the person's own key. */
 export function anthropicQuickClient(apiKey: string): QuickClient {
@@ -226,6 +231,7 @@ const JSON_RULE = 'Reply with one JSON value only, matching the shape the reques
 
 export function createQuickModel(deps: QuickModelDeps): QuickModel {
   const pick = async (): Promise<{ engine: EngineId; reason?: string } | { engine: null; reason: string }> => {
+    if (deps.aiOff?.()) return { engine: null, reason: AI_OFF_REASON }
     // The chosen engine first, then the key, then any other engine that is set up.
     const order = [...new Set<EngineId>([deps.engine(), 'api-key', ...(Object.keys(deps.others) as EngineId[])])]
     const reasons: string[] = []

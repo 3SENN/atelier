@@ -2,6 +2,20 @@
 
 All notable changes to Atelier. Versions follow [semantic versioning](https://semver.org/); dates are release dates.
 
+## Unreleased
+
+- **Turn AI off.** Settings › Features has one switch for AI. Off, Atelier is just the browser: no side panel, no chats, no Ask in the address bar or on pages, and nothing is sent to a model, by anything. Your chats, routines and settings stay, and turning it back on brings them back. Setup's last step offers the same choice as Just the browser.
+- **Choose what runs.** Settings › Features also turns Meetings on or off, with the reader button, the translate offer, picture-in-picture and the now-playing button beside it. A feature you turn off leaves the sidebar, the command bar and the menus. Meetings is now off for new installs; if you used Atelier before, it stays on.
+- **Offered when it helps.** A feature that's off is never just a switch in Settings. With Meetings off, the first call you open asks once whether you'd like notes of your calls, and saying you have calls in setup turns Meetings on.
+- **Workspace in the sidebar.** Workspace is now a sidebar row for everyone, not tucked into More.
+- **Your order at the top of the sidebar.** Drag All chats, Workspace, Packs, More or any other top row to where you want it, or press Alt+↑ or ↓ on it. Sidebar options can put them back.
+- **Organisations can set it.** The `AiEnabled` and `MeetingsEnabled` policies set these switches for everyone, next to the packs' policies.
+- **The address bar suggests, you choose.** The address bar no longer types the rest of an address for you. A matching address shows in grey after what you typed, and Tab fills it in.
+- **Rounded page.** Settings › Appearance › Rounded page keeps the page a rounded card with a small gap around it all the time.
+- **A calmer edge reveal.** A hidden sidebar now slides out only when the pointer rests at the left edge for a moment, so passing over it no longer opens it. Turn it off in Settings › Appearance.
+- **New tab: ask or search.** Settings › Search › New tab chooses what Enter does on a new tab.
+- **Resize handles you can find.** The edges of the sidebar and the side panel now show a small grip where you can drag to make them wider or narrower, as split view already did, and they're easier to grab. The side panel's edge, which was almost impossible to grab, now has a 14 px handle.
+
 ## 1.9.1 (2026-12-04) — Your phone, linked
 
 - **Your phone, linked.** Pair Atelier on your iPhone in Settings › Your phone: scan the code or type the six digits it shows. Over your own Wi-Fi, with no server in between, the phone can then see your tabs and send pages here, talk to your companion, use your engines, hand tasks over and answer what your companion needs you for. Your companion here can ask the phone for a photo, a scan or where it is, and the phone asks you each time. Each phone has its own switches, a private window's tabs and chats never reach it, and unpairing ends the link on both sides.

@@ -98,6 +98,7 @@ export function TabPaneBody({ tabId, chatId, slotRef, onLayout, children }: TabP
       </div>
       <div className="chat-in-tab__seam">
         <Seam
+          className="ui-seam--grip"
           value={value}
           min={PAGE_SHARE.min}
           max={PAGE_SHARE.max}

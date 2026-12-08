@@ -235,7 +235,11 @@ export function createDecisionsFeature(): Feature {
       })
       const d = new Decisions({
         dataDir: app.dataDir,
-        settings: () => app.settings.get().decisions,
+        // ST-71: with AI off, quick decisions are off too (Atelier's own rules answer); your choices stay.
+        settings: () => {
+          const all = app.settings.get()
+          return all.aiEnabled ? all.decisions : { ...all.decisions, on: false }
+        },
         keys,
         // atelier-device:// is answered on this computer (device.ts), everything else over the network.
         fetch: app.smoke ? smokeFetch : device.route(electronFetch),
@@ -253,7 +257,7 @@ export function createDecisionsFeature(): Feature {
         const all = app.settings.get()
         // Not on battery or while memory is short, with the savers on: the first question then loads it, a second later.
         if (!mayPreload(resourceState(), { memorySaver: all.memorySaver, energySaver: all.energySaver })) return
-        if (s.on && s.models.some((m) => PROVIDER_DEFAULTS[m.provider as keyof typeof PROVIDER_DEFAULTS]?.keyUrl === '')) device.warm()
+        if (all.aiEnabled && s.on && s.models.some((m) => PROVIDER_DEFAULTS[m.provider as keyof typeof PROVIDER_DEFAULTS]?.keyUrl === '')) device.warm()
       }, 10_000)
       warm.unref?.()
       stops.push(() => clearTimeout(warm))

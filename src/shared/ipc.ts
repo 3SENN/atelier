@@ -250,6 +250,8 @@ export interface SidebarOptions {
   showLastUsed: boolean
   /** ST-27b: a hidden sidebar slides out when the pointer rests at the left edge. */
   edgeReveal: boolean
+  /** SH-07b: the top block's rows (destination ids and 'more') in your order; [] is the default order (destinationOrder fills in the rest). */
+  order: string[]
   /** Rows the Chats section shows above the divider; null shows them all. */
   chatRows: number | null
   chatsCollapsed: boolean
@@ -324,6 +326,8 @@ export interface Settings extends ExtraEngineSettings {
   aiEnabled: boolean
   /** ST-73: meetings (call alerts, recording, transcription, meeting cards); off, nothing listens for calls. */
   meetings: boolean
+  /** ST-77: the call-site offer to turn Meetings on was shown once. */
+  meetingsOffered: boolean
   /** The engine new chats use (ST-58): your API key, or another engine the build offers. A companion can override it. */
   engine: EngineId
   /** ST-60: MCP clients outside Atelier (Claude Code in a terminal, say) may use its browser tools. Off by default. */
@@ -463,8 +467,13 @@ export type SettingsPatch = Partial<Omit<Settings, 'sidebar' | NestedSettingsGro
   sidebar?: Partial<Omit<SidebarOptions, 'destinations'>> & { destinations?: Partial<Record<Destination, boolean>> }
 } & { [K in NestedSettingsGroup]?: Partial<Settings[K]> }
 
+/** ST-76: the switches an organisation's policy sets; the person can't change them. */
+export type ManagedSettings = Partial<Pick<Settings, 'aiEnabled' | 'meetings'>>
+
 export interface SettingsView extends Settings {
   hasApiKey: boolean
+  /** What the organisation's policy sets (Settings › Features shows it as managed); absent without a policy. */
+  managed?: ManagedSettings
   apiKeySource: 'saved' | 'environment' | 'none'
   /** The profile of the window that reads it. Optional until the ProfileManager fills it (the default profile). */
   profile?: Profile

@@ -90,6 +90,8 @@ export const SETTINGS = defineSettings({
    * (migrateSettings).
    */
   meetings: { scope: 'app', schema: z.boolean(), default: false },
+  /** ST-77: Meetings was offered on a call site once (while it was off); it isn't offered there again. */
+  meetingsOffered: { scope: 'app', schema: z.boolean(), default: false },
   engine: { scope: 'app', schema: z.enum(ENGINES), default: 'api-key' },
   // The settings of the engines a build adds (src/shared/engine.ts).
   ...EXTRA_ENGINE_SETTINGS,
@@ -206,6 +208,8 @@ export const SETTINGS = defineSettings({
   'sidebar.showLastUsed': { scope: 'profile', schema: z.boolean(), default: true },
   /** ST-27b: a hidden sidebar slides out when the pointer rests at the window's left edge (SH-04). */
   'sidebar.edgeReveal': { scope: 'profile', schema: z.boolean(), default: true },
+  /** SH-07b: the top block's rows (destinations and More) in your order; empty is the order Atelier ships. */
+  'sidebar.order': { scope: 'profile', schema: z.array(z.string().max(32)).max(32), default: [] as string[] },
   'sidebar.chatRows': { scope: 'profile', schema: z.number().int().min(1).max(200).nullable(), default: CHAT_ROWS_DEFAULT as number | null },
   'sidebar.chatsCollapsed': { scope: 'profile', schema: z.boolean(), default: false },
   /** SH-11a: a week by default; a closed chat stays in All chats and comes back with new activity. */
@@ -248,8 +252,9 @@ export const SETTINGS = defineSettings({
   chatTips: { scope: 'app', schema: z.boolean(), default: true },
   /** Atelier://flags values by flag id. */
   flags: { scope: 'app', schema: z.record(z.string().regex(/^[a-z0-9-]{1,64}$/), z.string().max(64)), default: {} },
-  /** The newer destinations start in the overflow dropdown, so the visible block is DS-06's five rows plus More. */
-  'sidebar.destinations.workspace': { scope: 'profile', schema: z.boolean(), default: false },
+  /** Workspace is part of the browser's core, so its row shows (1.10; before, it started in More). */
+  'sidebar.destinations.workspace': { scope: 'profile', schema: z.boolean(), default: true },
+  /** The newer destinations start in the overflow dropdown, so the visible block is DS-06's rows plus More. */
   'sidebar.destinations.guides': { scope: 'profile', schema: z.boolean(), default: false },
   /** AP-02: Packs, in the overflow dropdown until the person shows it. */
   'sidebar.destinations.packs': { scope: 'profile', schema: z.boolean(), default: false },
