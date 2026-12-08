@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { HOLD_PREFIX, SHORTCUTS, formatKeys } from '@shared/shortcuts'
 import { CommandRegistry } from '../src/main/commands'
-import { EDGE_OUTSIDE_PX, EDGE_ZONE_PX, EdgeRevealPoller, KeyStateMachine, NUMBER_HINTS_MS, RECENT_TABS_HOLD_MS, edgeActive, type KeyInput, type KeyTimers } from '../src/main/keyState'
+import { EDGE_DWELL_MS, EDGE_OUTSIDE_PX, EDGE_POLL_MS, EDGE_ZONE_PX, EdgeRevealPoller, KeyStateMachine, NUMBER_HINTS_MS, RECENT_TABS_HOLD_MS, edgeActive, type KeyInput, type KeyTimers } from '../src/main/keyState'
 import { inputAccelerators, matchShortcut, routeShortcut, shortcuts, type RouteContext } from '../src/main/shortcuts'
 
 // The ShortcutRouter's decisions, the key-state machine (⌘ hold,
@@ -173,6 +173,7 @@ describe('edge reveal', () => {
       cursor: () => cursor,
       content: () => content,
       exitWidth: () => 260,
+      dwellMs: 0,
       emit: (a) => emitted.push(a),
       every: (fn) => {
         ticks = fn
@@ -201,6 +202,7 @@ describe('edge reveal', () => {
       cursor: () => cursor,
       content: () => content,
       exitWidth: () => 260,
+      dwellMs: 0,
       emit: (a) => emitted.push(a),
       every: (fn) => {
         ticks = fn
@@ -217,6 +219,39 @@ describe('edge reveal', () => {
     ticks!()
     ticks!()
     expect(emitted).toEqual([true, true])
+  })
+
+  it('waits for the pointer to rest at the edge before it reveals (ST-27b)', () => {
+    let cursor = { x: 102, y: 300 }
+    const emitted: boolean[] = []
+    let ticks: (() => void) | null = null
+    const poller = new EdgeRevealPoller({
+      cursor: () => cursor,
+      content: () => content,
+      exitWidth: () => 260,
+      emit: (a) => emitted.push(a),
+      every: (fn) => {
+        ticks = fn
+        return () => undefined
+      },
+    })
+    poller.setPolling(true)
+    const rest = Math.ceil(EDGE_DWELL_MS / EDGE_POLL_MS)
+    // Passing by: at the edge for less than the rest, then away. Nothing opens.
+    for (let i = 1; i < rest; i++) ticks!()
+    cursor = { x: 500, y: 300 }
+    ticks!()
+    expect(emitted).toEqual([])
+    // Resting there opens it on the poll that reaches the rest.
+    cursor = { x: 102, y: 300 }
+    for (let i = 1; i < rest; i++) ticks!()
+    expect(emitted).toEqual([])
+    ticks!()
+    expect(emitted).toEqual([true])
+    // Leaving closes it at once.
+    cursor = { x: 500, y: 300 }
+    ticks!()
+    expect(emitted).toEqual([true, false])
   })
 })
 

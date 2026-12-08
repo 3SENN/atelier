@@ -125,6 +125,16 @@ export function AppearancePage({ settings, update, companionName, companionAccen
               ]}
             />
           </Row>
+          {/* ST-27b: the hidden sidebar's edge reveal (SH-04). */}
+          {settings.layout === 'sidebar' && (
+            <SwitchRow
+              anchor="sidebar-edge-reveal"
+              label={t('settings.appearance.edgeReveal')}
+              description={withKeys(t('settings.appearance.edgeReveal.description'), 'CmdOrCtrl+S')}
+              checked={settings.sidebar.edgeReveal}
+              onChange={(edgeReveal) => void update({ sidebar: { edgeReveal } })}
+            />
+          )}
         </Card>
       </Section>
       <Section title={t('settings.appearance.text')}>
@@ -183,6 +193,14 @@ export function AppearancePage({ settings, update, companionName, companionAccen
             description={t('settings.appearance.fullUrls.description')}
             checked={settings.showFullUrls}
             onChange={(showFullUrls) => void update({ showFullUrls })}
+          />
+          {/* ST-27a: the page as a rounded card all the time. */}
+          <SwitchRow
+            anchor="rounded-page"
+            label={t('settings.appearance.roundedPage')}
+            description={t('settings.appearance.roundedPage.description')}
+            checked={settings.roundedPage}
+            onChange={(roundedPage) => void update({ roundedPage })}
           />
         </Card>
       </Section>

@@ -248,6 +248,8 @@ export interface SidebarOptions {
   tabSort: TabSort
   /** Show how long ago each chat and tab was used. */
   showLastUsed: boolean
+  /** ST-27b: a hidden sidebar slides out when the pointer rests at the left edge. */
+  edgeReveal: boolean
   /** Rows the Chats section shows above the divider; null shows them all. */
   chatRows: number | null
   chatsCollapsed: boolean
@@ -316,6 +318,12 @@ export interface Settings extends ExtraEngineSettings {
   profileHue: ProfileHue
   /** Atelier's own Reduce Motion, on top of the system setting: either one stills every animation. */
   reduceMotion: boolean
+  /** ST-27a: the page is always a rounded card with a small gap around it. */
+  roundedPage: boolean
+  /** ST-71: the companion and every AI feature; off, nothing reaches a model. */
+  aiEnabled: boolean
+  /** ST-73: meetings (call alerts, recording, transcription, meeting cards); off, nothing listens for calls. */
+  meetings: boolean
   /** The engine new chats use (ST-58): your API key, or another engine the build offers. A companion can override it. */
   engine: EngineId
   /** ST-60: MCP clients outside Atelier (Claude Code in a terminal, say) may use its browser tools. Off by default. */

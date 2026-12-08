@@ -200,7 +200,9 @@ export function startCore(deps: CoreDeps): CoreHandle {
     const syncEdge = (): void => {
       if (win.window.isDestroyed()) return
       const state = win.chromeWindow.state()
-      const hidden = settings.get().layout === 'sidebar' && (!state.sidebarOpen || state.focusMode === true)
+      const now = settings.get()
+      // ST-27b: Appearance › Sidebar can turn the edge reveal off; the sidebar button and ⌘S still show it.
+      const hidden = now.layout === 'sidebar' && now.sidebar.edgeReveal && (!state.sidebarOpen || state.focusMode === true)
       edge.setPolling(hidden && win.window.isFocused() && !win.window.isMinimized() && !state.pageFullScreen)
     }
     syncEdge()

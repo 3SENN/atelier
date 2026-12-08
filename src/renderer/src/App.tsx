@@ -397,8 +397,9 @@ export function App(): ReactElement {
   const split = snapshot.split
   // The panel stays mounted while it closes, so its frame can fold away on the layout timeline.
   const panelState = useLayerPresence(panelOpen && !chromeless, MOTION.layout)
-  // The page is an inset card beside a chat and in split view; flush in the sheet otherwise.
-  const inset = !chromeless && (panelState === 'open' || split !== null)
+  // The page is an inset card beside a chat and in split view; flush in the sheet otherwise, unless
+  // Appearance › Rounded page keeps it a card all the time (ST-27a).
+  const inset = !chromeless && (settings.roundedPage || panelState === 'open' || split !== null)
   const panes: Array<{ slot: Slot; tabId: string }> = split
     ? [{ slot: 'primary', tabId: split.primaryId }, { slot: 'secondary', tabId: split.secondaryId }]
     : snapshot.activeId ? [{ slot: 'primary', tabId: snapshot.activeId }] : []

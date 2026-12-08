@@ -74,6 +74,22 @@ export const SETTINGS = defineSettings({
   shareDetails: { scope: 'app', schema: z.boolean(), default: true },
   userAvatar: { scope: 'app', schema: z.string().max(AVATAR_MAX).regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/).nullable(), default: null },
   reduceMotion: { scope: 'app', schema: z.boolean(), default: false },
+  /** ST-27a: the page is always a rounded card with a small gap around it, not only beside a chat or in split view. */
+  roundedPage: { scope: 'app', schema: z.boolean(), default: false },
+  // ── features ── (ST-70 to ST-75, Settings › Features: what Atelier runs at all)
+  /**
+   * ST-71: the companion and every AI feature. Off, nothing reaches a model:
+   * no panel, chats, ask rows or summaries, routines pause, and the browser
+   * works on its own. Nothing is deleted; on again brings it all back.
+   */
+  aiEnabled: { scope: 'app', schema: z.boolean(), default: true },
+  /**
+   * ST-73: meetings (call alerts, recording, transcription, meeting cards).
+   * Off by default since 1.10: off, nothing listens for calls and the speech
+   * helper doesn't start with the app. Installs from before it keep it on
+   * (migrateSettings).
+   */
+  meetings: { scope: 'app', schema: z.boolean(), default: false },
   engine: { scope: 'app', schema: z.enum(ENGINES), default: 'api-key' },
   // The settings of the engines a build adds (src/shared/engine.ts).
   ...EXTRA_ENGINE_SETTINGS,
@@ -188,6 +204,8 @@ export const SETTINGS = defineSettings({
   'sidebar.tabSort': { scope: 'profile', schema: z.enum(['manual', 'recent']), default: 'manual' },
   /** The stamps show only while the pointer is in the sidebar (DS-14). */
   'sidebar.showLastUsed': { scope: 'profile', schema: z.boolean(), default: true },
+  /** ST-27b: a hidden sidebar slides out when the pointer rests at the window's left edge (SH-04). */
+  'sidebar.edgeReveal': { scope: 'profile', schema: z.boolean(), default: true },
   'sidebar.chatRows': { scope: 'profile', schema: z.number().int().min(1).max(200).nullable(), default: CHAT_ROWS_DEFAULT as number | null },
   'sidebar.chatsCollapsed': { scope: 'profile', schema: z.boolean(), default: false },
   /** SH-11a: a week by default; a closed chat stays in All chats and comes back with new activity. */

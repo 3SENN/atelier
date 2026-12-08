@@ -23,6 +23,12 @@ export const EDGE_ZONE_PX = 6
  * edge, instead of asking for a 6 px strip inside the window.
  */
 export const EDGE_OUTSIDE_PX = 32
+/**
+ * ST-27b: the pointer rests at the edge this long before the sidebar slides
+ * out, so passing by on the way to something else doesn't open it (Firefox
+ * settled on about 200 ms for its expand-on-hover sidebar).
+ */
+export const EDGE_DWELL_MS = 160
 
 export interface KeyTimers {
   set(fn: () => void, ms: number): unknown
@@ -211,6 +217,8 @@ export interface EdgePollDeps {
   exitWidth(): number
   emit(active: boolean): void
   every?(fn: () => void, ms: number): () => void
+  /** How long the pointer rests at the edge before it reveals; EDGE_DWELL_MS unless a test says otherwise. */
+  dwellMs?: number
 }
 
 /** Polls only while `setPolling(true)` (the sidebar is hidden and the window focused). */
@@ -219,6 +227,8 @@ export class EdgeRevealPoller {
   #stop: (() => void) | null = null
   #active = false
   #atEdge = false
+  /** Polls in a row the pointer has been at the edge while nothing showed (ST-27b). */
+  #dwell = 0
 
   constructor(deps: EdgePollDeps) {
     this.#deps = deps
@@ -241,6 +251,7 @@ export class EdgeRevealPoller {
       this.#stop()
       this.#stop = null
       this.#atEdge = false
+      this.#dwell = 0
       this.#set(false)
     }
   }
@@ -249,6 +260,7 @@ export class EdgeRevealPoller {
     const content = this.#deps.content()
     if (!content) {
       this.#atEdge = false
+      this.#dwell = 0
       return this.#set(false)
     }
     const cursor = this.#deps.cursor()
@@ -257,7 +269,13 @@ export class EdgeRevealPoller {
     // page, Escape, the pointer just past the sidebar). One that is still open ignores it.
     if (atEdge && !this.#atEdge && this.#active) this.#deps.emit(true)
     this.#atEdge = atEdge
-    this.#set(edgeActive(cursor, content, this.#active, this.#deps.exitWidth()))
+    const active = edgeActive(cursor, content, this.#active, this.#deps.exitWidth())
+    // ST-27b: a new reveal waits for the pointer to rest at the edge; leaving is at once.
+    if (active && !this.#active) {
+      this.#dwell += 1
+      if (this.#dwell * EDGE_POLL_MS < (this.#deps.dwellMs ?? EDGE_DWELL_MS)) return
+    } else this.#dwell = 0
+    this.#set(active)
   }
 
   dispose(): void {

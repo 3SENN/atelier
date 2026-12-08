@@ -151,6 +151,9 @@ export function migrateSettings(raw: unknown): Settings {
   if (transcription && typeof transcription === 'object' && !Object.hasOwn(transcription, 'recordOnly')) {
     if (merged.transcription.secondaryLocale === null) merged.transcription.secondaryLocale = NO_SECOND_LOCALE
   }
+  // ST-73 (1.10): meetings start off for new installs. An app settings file from before the switch (it
+  // has `onboarded`, every app file does) keeps meetings on, as they were.
+  if (Object.hasOwn(source, 'onboarded') && !Object.hasOwn(source, 'meetings')) merged.meetings = true
   if (!Object.hasOwn(source, 'bookmarksBar') && typeof source.showBookmarksBar === 'boolean') {
     merged.bookmarksBar = source.showBookmarksBar ? 'always' : 'never'
   }

@@ -15,7 +15,7 @@ import type { CustomSearchEngine } from '@shared/ipc'
 import { BUILT_IN_SEARCH_ENGINES, CUSTOM_ENGINES_MAX, CUSTOM_ENGINE_NAME_MAX, CUSTOM_ENGINE_TEMPLATE_MAX, validateCustomEngine, type SearchEngineDef, type TemplateProblem } from '@shared/searchEngines'
 import { errorText } from '../../api'
 import { useT, type MessageKey } from '../../i18n/useT'
-import { Button, IconButton, cx, useConfirm, useToast } from '../../ui'
+import { Button, IconButton, SegmentedControl, cx, useConfirm, useToast } from '../../ui'
 import { Card, Field, PageHeader, Row, Section, SwitchRow, TextInput } from '../kit'
 import type { SettingsPageProps } from '../pageTypes'
 
@@ -149,6 +149,25 @@ export function SearchPage({ settings, update }: Pick<SettingsPageProps, 'settin
           </form>
         </Card>
       </Section>
+      {/* ST-31b: what Enter does on the new tab; the switch in its box changes the same setting. With AI off it always searches. */}
+      {settings.aiEnabled && (
+        <Section title={t('address.search.newTab')}>
+          <Card>
+            <Row anchor="new-tab-mode" title={t('address.search.newTabMode')} description={t('address.search.newTabMode.description')}>
+              <SegmentedControl
+                label={t('address.search.newTabMode')}
+                size="sm"
+                options={[
+                  { value: 'companion', label: t('address.search.newTabMode.ask') },
+                  { value: 'web', label: t('address.search.newTabMode.web') },
+                ]}
+                value={settings.newTabMode}
+                onChange={(newTabMode) => void update({ newTabMode })}
+              />
+            </Row>
+          </Card>
+        </Section>
+      )}
       <Section title={t('address.search.suggestions')}>
         <Card>
           <Row title={t('address.search.suggestions')} description={t('address.search.suggestionsHint')} anchor="search-suggestions">
