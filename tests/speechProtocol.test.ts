@@ -66,6 +66,12 @@ describe('parseHelperLine', () => {
     expect(helperVersionOk(2)).toBe(true)
   })
 
+  it('reads the features a helper offers, and a malformed list as none (MV-19)', () => {
+    expect(parseHelperLine('{"type":"ready","version":2,"features":["local-asr","diarize"]}')).toEqual({ type: 'ready', version: 2, features: ['local-asr', 'diarize'] })
+    expect(parseHelperLine('{"type":"ready","version":2,"features":"local-asr"}')).toEqual({ type: 'ready', version: 2, features: [] })
+    expect(parseHelperLine('{"type":"diarized","id":"d1","turns":[{"startMs":0,"endMs":1200,"speaker":0}]}')).toEqual({ type: 'diarized', id: 'd1', turns: [{ startMs: 0, endMs: 1200, speaker: 0 }] })
+  })
+
   it('ignores unknown lines, bad JSON and malformed known lines', () => {
     expect(parseHelperLine('{"type":"telemetry","x":1}')).toBeNull()
     expect(parseHelperLine('not json')).toBeNull()

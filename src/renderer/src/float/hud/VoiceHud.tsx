@@ -127,7 +127,7 @@ export function VoiceHud(): ReactElement | null {
   const heard = p.state === 'listening' || p.state === 'transcribing' || (p.target === 'field' && p.state !== 'error') || (p.state === 'thinking' && !p.answer?.markdown)
   const fix = p.error ? FIXES[p.error.code] : p.notice && p.target === 'companion' ? NOTICE_FIXES[p.notice] : undefined
   const canSwitch = p.state === 'listening' || p.state === 'transcribing'
-  const canRescue = p.state === 'error' && Boolean(p.error?.text) && (p.error?.code === 'no-field' || p.error?.code === 'insert-failed')
+  const canRescue = p.state === 'error' && Boolean(p.error?.text) && (p.error?.code === 'no-field' || p.error?.code === 'insert-failed' || p.error?.code === 'rewrite-unsure')
   const ringKey = `${p.turn}:${p.state}:${p.countdownMs ?? 'none'}`
 
   return (
@@ -179,6 +179,7 @@ export function VoiceHud(): ReactElement | null {
             </div>
           )}
 
+          {p.state === 'error' && p.error?.hint && <p className="voice-hud__notice">{t(`voice.hint.${p.error.hint}` as MessageKey)}</p>}
           {p.state === 'error' && p.error?.text && <p className="voice-hud__transcript voice-hud__transcript--quoted">{p.error.text}</p>}
           {p.notice && p.target === 'companion' && p.state !== 'error' && <p className="voice-hud__notice">{t(`voice.hud.notice.${p.notice}` as MessageKey)}</p>}
 

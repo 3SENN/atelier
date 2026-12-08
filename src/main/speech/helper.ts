@@ -89,6 +89,8 @@ export class HelperLink extends EventEmitter<{ line: [HelperLine]; exit: [code: 
   #disposed = false
   /** Whether the last exit was one we asked for. */
   #ending = false
+  /** What the running helper added to v2 (`ready`'s features); empty until it answered. */
+  #features: ReadonlySet<string> = new Set()
 
   constructor(options: HelperLinkOptions) {
     super()
@@ -107,6 +109,11 @@ export class HelperLink extends EventEmitter<{ line: [HelperLine]; exit: [code: 
   /** Whether a helper process is up and answered the handshake. */
   get running(): boolean {
     return this.#state === 'ready' && this.#child !== null
+  }
+
+  /** What the helper can do besides v2 ('local-asr', 'diarize'), as its last `ready` said. */
+  get features(): ReadonlySet<string> {
+    return this.#features
   }
 
   /** Starts the helper if needed. Rejects SpeechError('helper-missing' | 'helper-outdated' | 'helper-failed'). */
@@ -194,6 +201,7 @@ export class HelperLink extends EventEmitter<{ line: [HelperLine]; exit: [code: 
         this.#setState('outdated')
         throw new SpeechError('helper-outdated', 'The speech helper is out of date.')
       }
+      this.#features = new Set(ready.features ?? [])
       this.#setState('ready')
     } catch (err) {
       if (this.#state !== 'outdated') {

@@ -39,6 +39,7 @@ const COPY: Record<SpeechNoticeCode, { key: MessageKey; tone: SpeechCopy['tone']
   busy: { key: 'speech.error.busy', tone: 'warning', action: { kind: 'retry' } },
   invalid: { key: 'speech.error.invalid', tone: 'error', action: { kind: 'retry' } },
   failed: { key: 'speech.error.failed', tone: 'error', action: { kind: 'retry' } },
+  'model-failed': { key: 'speech.error.modelFailed', tone: 'warning', action: { kind: 'retry' } },
   'helper-missing': { key: 'speech.error.helperMissing', tone: 'info', action: null },
   'helper-failed': { key: 'speech.error.helperFailed', tone: 'error', action: { kind: 'retry' } },
   'helper-outdated': { key: 'speech.error.helperOutdated', tone: 'error', action: null },

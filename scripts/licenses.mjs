@@ -30,6 +30,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.`
 const mit = (copyright, note = '') => `The MIT License (MIT)\n\n${copyright}\n\n${MIT_TERMS}${note ? `\n\n${note}` : ''}`
 const DOTNET_COPYRIGHT = 'Copyright (c) .NET Foundation and Contributors\n\nAll rights reserved.'
+const APACHE = 'Licensed under the Apache License, Version 2.0 (the "License"); you may not use these files except in compliance with the License. You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0. Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions and limitations under the License.'
 
 /**
  * Third-party code the native helpers compile in (native/): not npm packages
@@ -46,8 +47,10 @@ export const NATIVE_PACKAGES = [
   { name: 'NAudio.Wasapi', version: '2.2.1', license: 'MIT', text: mit('Copyright 2020 Mark Heath') },
   { name: 'System.Speech', version: '8.0.0', license: 'MIT', text: mit(DOTNET_COPYRIGHT) },
   { name: '.NET Runtime', version: '8.0', license: 'MIT', text: mit(DOTNET_COPYRIGHT, 'The .NET runtime\'s third-party notices: https://github.com/dotnet/runtime/blob/main/THIRD-PARTY-NOTICES.TXT') },
+  // And sherpa-onnx (the own engine, MV-19), whose runtime package brings ONNX Runtime's DLL: 1.28.2 in sherpa-onnx 2.0.3.
+  { name: 'org.k2fsa.sherpa.onnx', version: '2.0.3', license: 'Apache-2.0', text: `sherpa-onnx (https://github.com/k2-fsa/sherpa-onnx)\n\nCopyright 2019-2023 Xiaomi Corporation\n\n${APACHE}` },
+  { name: 'ONNX Runtime', version: '1.28.2', license: 'MIT', text: mit('Copyright (c) Microsoft Corporation') },
 ]
-const APACHE = 'Licensed under the Apache License, Version 2.0 (the "License"); you may not use these files except in compliance with the License. You may obtain a copy of the License at https://www.apache.org/licenses/LICENSE-2.0. Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions and limitations under the License.'
 /**
  * Atelier's own decision models (docs/decisions.md › On this computer), from the atelier-decisions project
  * (https://huggingface.co/3SENN/atelier-decisions): atelier-nano ships with Atelier, atelier-mini and atelier-step
@@ -71,6 +74,19 @@ export const MODEL_LICENSES = [
     version: '0.6',
     license: 'Apache-2.0',
     text: `atelier-mini, an optional download in Settings › Quick decisions, from the atelier-decisions project (v0.6). ${APACHE}\n\nBuilt from Qwen3.5-2B (https://huggingface.co/Qwen/Qwen3.5-2B), Alibaba Cloud, Apache License 2.0: attention made non-causal, adapters trained by distillation and merged into the weights, a new readout, converted to GGUF and quantized. Run by llama.cpp's llama-server (https://github.com/ggml-org/llama.cpp, the ggml authors, MIT License), whose licence comes with the download.`,
+  },
+  // The own speech engine's models (MV-19, MV-20): downloads in Settings › Transcription, as sherpa-onnx publishes them (src/main/speech/models.ts).
+  {
+    name: 'On-device speech (Parakeet TDT 0.6B v3, a download)',
+    version: '3',
+    license: 'CC-BY-4.0 AND MIT',
+    text: 'Parakeet TDT 0.6B v3 (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), NVIDIA, under the Creative Commons Attribution 4.0 International License (https://creativecommons.org/licenses/by/4.0/); converted to ONNX and quantized to int8 by the sherpa-onnx project (https://github.com/k2-fsa/sherpa-onnx).\n\nWith silero VAD (https://github.com/snakers4/silero-vad), Silero Team, under the MIT License:\n\n' + mit('Copyright (c) 2020-present Silero Team'),
+  },
+  {
+    name: 'Speaker separation (pyannote and 3D-Speaker, a download)',
+    version: '3.0',
+    license: 'MIT AND Apache-2.0',
+    text: `pyannote segmentation 3.0 (https://huggingface.co/pyannote/segmentation-3.0), under the MIT License; converted to ONNX by the sherpa-onnx project:\n\n${mit('Copyright (c) 2022 CNRS')}\n\nERes2Net speaker embeddings from 3D-Speaker (https://github.com/modelscope/3D-Speaker), Alibaba, Apache License 2.0. ${APACHE}`,
   },
 ]
 

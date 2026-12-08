@@ -6,11 +6,14 @@
 import { app, BrowserWindow, globalShortcut } from 'electron'
 import type { MeetingRecorder } from '@shared/meetingCapture'
 import type { SpeechBroker } from '@shared/speech'
+import { menus, registerMenuContribution } from '@shared/menuModel'
 import { chordAccelerator, type HudPayload, type LauncherPayload, type VoiceServices, type VoiceStatus } from '@shared/voice'
 import type { AppContext } from '../features/types'
 import type { CaptureMasker } from '../features/personalRuntime'
 import type { FloatManager } from '../float/manager'
+import { mainT } from '../i18n/mainT'
 import { errorMessage, log } from '../log'
+import { registerResetStep } from '../reset'
 import { shortcuts } from '../shortcuts'
 import { ChordTracker, tapText } from './keys'
 import { QuickAsk } from './quickAsk'
@@ -85,6 +88,25 @@ export function setupVoice(ctx: AppContext, deps: VoiceDeps): VoiceSetup {
 
   const turns = new VoiceTurns(ctx, rt)
   const launcher = new QuickAsk(ctx, rt)
+
+  // Edit › Paste Last Dictation: the last dictation again, wherever the caret is now.
+  const removePasteLast = registerMenuContribution({
+    id: 'voice:edit',
+    target: 'edit',
+    after: 'paste-match-style',
+    build: () => (ctx.settings.get().voice.holdToTalk ? [{ id: 'voice:paste-last', label: mainT('voice.menu.pasteLast'), enabled: turns.hasLast }] : []),
+    run: (itemId) => {
+      if (itemId === 'voice:paste-last') turns.pasteLast()
+    },
+  })
+  turns.onLastChanged = () => menus.invalidate()
+  // MV-17: Reset Atelier forgets what dictation learned.
+  const removeResetStep = registerResetStep({
+    id: 'voice-learned',
+    order: 31,
+    label: mainT('voice.reset.learned'),
+    run: async ({ dryRun }) => ({ removed: turns.learned().wipe(dryRun) }),
+  })
 
   function status(): VoiceStatus {
     const hud = turns.hud()
@@ -163,7 +185,10 @@ export function setupVoice(ctx: AppContext, deps: VoiceDeps): VoiceSetup {
       else shortcut.reconcile()
     }
     if (!a.holdToTalk && b.holdToTalk) tracker.blur()
-    if (a.holdToTalk !== b.holdToTalk) rt.changed()
+    if (a.holdToTalk !== b.holdToTalk) {
+      rt.changed()
+      menus.invalidate()
+    }
   }
   ctx.settings.on('changed', onSettings)
   if (app.isReady()) reconcile()
@@ -178,10 +203,15 @@ export function setupVoice(ctx: AppContext, deps: VoiceDeps): VoiceSetup {
         launcherToggle: () => launcher.toggle(),
         hudAction: (action) => turns.action(action),
         shortcutStatus: () => shortcut.status(),
+        learned: () => turns.learned().view(),
+        forgetLearned: (what) => turns.learned().forget(what),
       },
     },
     dispose: () => {
       removeInterceptor()
+      removePasteLast()
+      removeResetStep()
+      turns.onLastChanged = null
       app.off('browser-window-focus', reconcile)
       app.off('browser-window-blur', onBlur)
       ctx.settings.off('changed', onSettings)

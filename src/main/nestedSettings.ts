@@ -31,6 +31,8 @@ const VOICE_DEFAULTS: VoiceSettings = {
   target: 'auto',
   rewriteField: false,
   launcherScreenshot: true,
+  tidy: true,
+  learn: false,
 }
 
 const TRANSCRIPTION_DEFAULTS: TranscriptionSettings = {
@@ -49,6 +51,9 @@ const TRANSCRIPTION_DEFAULTS: TranscriptionSettings = {
   setupDismissed: false,
   alertDesktopCalls: true,
   desktopCallsMuted: [],
+  // MV-19, MV-20: the system's engine until you download Atelier's own; speakers once those models are here.
+  engine: 'system',
+  speakers: false,
 }
 
 const AUTOFILL_DEFAULTS: AutofillSettings = {
@@ -91,6 +96,8 @@ const voiceSchema = z
     target: z.enum(['auto', 'companion', 'field']),
     rewriteField: z.boolean(),
     launcherScreenshot: z.boolean(),
+    tidy: z.boolean(),
+    learn: z.boolean(),
   })
   .strict()
 
@@ -112,6 +119,8 @@ const transcriptionSchema = z
     setupDismissed: z.boolean(),
     alertDesktopCalls: z.boolean(),
     desktopCallsMuted: z.array(z.enum(DESKTOP_CALL_APP_IDS as [DesktopCallAppId, ...DesktopCallAppId[]])).max(DESKTOP_CALL_APP_IDS.length * 4),
+    engine: z.enum(['system', 'local']),
+    speakers: z.boolean(),
   })
   .strict()
 

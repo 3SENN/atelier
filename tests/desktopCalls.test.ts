@@ -266,7 +266,7 @@ describe('protocol and broker', () => {
   it('keeps the watch across a helper restart and passes the call’s apps to a meeting start', async () => {
     const spawn = createFakeSpeechHelper()
     const link = new HelperLink({ path: 'fake', assumeExists: true, spawn, handshakeMs: 200, retryAfterMs: 0 })
-    const settings = { mic: 'system', locale: 'en-US', secondaryLocale: null, vocabulary: '', autoSummarize: true, alertCalendar: true, alertMeetingSites: true, micSensitivity: 1, systemSensitivity: 1, recordAudio: false, recordOnly: false, setupDismissed: false, alertDesktopCalls: true, desktopCallsMuted: [] } satisfies TranscriptionSettings
+    const settings = { mic: 'system', locale: 'en-US', secondaryLocale: null, vocabulary: '', autoSummarize: true, alertCalendar: true, alertMeetingSites: true, micSensitivity: 1, systemSensitivity: 1, recordAudio: false, recordOnly: false, setupDismissed: false, alertDesktopCalls: true, desktopCallsMuted: [], engine: 'system', speakers: false } satisfies TranscriptionSettings
     const broker = createSpeechBroker({ link, platform: 'darwin', settings: () => settings, startTimeoutMs: 300, stopTimeoutMs: 300, replyTimeoutMs: 300 })
     const lines: HelperLine[] = []
     broker.onLine((l) => lines.push(l))

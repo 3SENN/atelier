@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { HudPayload, VoiceChord, VoiceErrorCode } from '@shared/voice'
+import type { HudPayload, MicHint, VoiceChord, VoiceErrorCode } from '@shared/voice'
 
 // The voice HUD's state machine (MV-04): listening, transcribing, thinking,
 // answered, speaking and error, plus the countdown that closes it. A pure
@@ -27,7 +27,7 @@ export type HudEvent =
   | { type: 'reply-done' }
   | { type: 'speak' }
   | { type: 'speech-ended' }
-  | { type: 'error'; code: VoiceErrorCode; text?: string }
+  | { type: 'error'; code: VoiceErrorCode; text?: string; hint?: MicHint }
   | { type: 'hover'; on: boolean }
 
 /** How long each settled state stays before the HUD closes by itself. */
@@ -131,7 +131,7 @@ export function reduceHud(p: HudPayload, e: HudEvent, hovered = false): HudPaylo
     case 'speech-ended':
       return p.state === 'speaking' ? withCountdown({ ...p, state: 'answered' }, hovered) : p
     case 'error':
-      return withCountdown({ ...p, state: 'error', error: e.text ? { code: e.code, text: e.text } : { code: e.code }, live: '' }, hovered)
+      return withCountdown({ ...p, state: 'error', error: { code: e.code, ...(e.text ? { text: e.text } : {}), ...(e.hint ? { hint: e.hint } : {}) }, live: '' }, hovered)
     case 'hover':
       return { ...p, countdownMs: countdownFor(p, e.on) }
   }

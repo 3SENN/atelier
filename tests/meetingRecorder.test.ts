@@ -73,7 +73,7 @@ class FakeStore extends EventEmitter implements MeetingStore {
 
 const TRANSCRIPTION: TranscriptionSettings = {
   mic: 'built-in', locale: null, secondaryLocale: null, vocabulary: '', autoSummarize: true, alertCalendar: true, alertMeetingSites: true,
-  micSensitivity: 1, systemSensitivity: 1, recordAudio: false, recordOnly: false, setupDismissed: false, alertDesktopCalls: true, desktopCallsMuted: [],
+  micSensitivity: 1, systemSensitivity: 1, recordAudio: false, recordOnly: false, setupDismissed: false, alertDesktopCalls: true, desktopCallsMuted: [], engine: 'system', speakers: false,
 }
 
 interface Harness {

@@ -28,6 +28,10 @@ export interface VoiceSettings {
   target: VoiceTarget
   rewriteField: boolean
   launcherScreenshot: boolean
+  /** MV-15: dictation is tidied before it's typed (fillers, taken-back words, spoken layout); off types what was heard. */
+  tidy: boolean
+  /** MV-17: learn words and habits from the corrections made right after dictating. Off by default: it keeps what it learns. */
+  learn: boolean
 }
 
 /** The modifiers a chord holds down. */
@@ -56,7 +60,12 @@ export type VoiceErrorCode =
   | 'insert-failed'
   | 'no-engine'
   | 'another-recording'
+  /** MV-15: the model's rewrite didn't look right (it invented a link, a number or a name, or ran out of time), so the field is unchanged. */
+  | 'rewrite-unsure'
   | 'failed'
+
+/** MV-18: what the levels say about a turn that heard nothing: a silent microphone, one that's too loud, or a noisy room. */
+export type MicHint = 'mic-silent' | 'too-loud' | 'noisy'
 
 /** The voice HUD float's payload. */
 export interface HudPayload {
@@ -68,7 +77,7 @@ export interface HudPayload {
   /** The chat's companion; '' while it is the active one (the float follows that). */
   companionId: string
   answer: { markdown: string; citations: { title: string; url: string }[] } | null
-  error: { code: VoiceErrorCode; text?: string } | null
+  error: { code: VoiceErrorCode; text?: string; hint?: MicHint } | null
   queued: number
   countdownMs: number | null
   readAloud: boolean
@@ -125,6 +134,17 @@ export interface VoiceStatus {
 export const IDLE_VOICE: VoiceStatus = { enabled: false, state: 'idle', target: null, chatId: null, queued: 0, launcherOpen: false, speaking: false }
 
 
+/** MV-17: what dictation learned from corrections, for Settings › Voice. */
+export interface LearnedView {
+  /** Fixes in use: `from` as heard is typed as `to`. */
+  words: Array<{ from: string; to: string; seen: number }>
+  /** Sites whose habits hold. */
+  sites: Array<{ host: string; noFinalStop: boolean; lowerStart: boolean }>
+}
+
+/** One learned fix, one site, or null for everything. */
+export type ForgetLearned = { from: string; to: string } | { host: string } | null
+
 export interface VoiceServices {
   voice: {
     status(): VoiceStatus
@@ -132,11 +152,16 @@ export interface VoiceServices {
     hudAction(action: HudAction): void
     /** Whether the launcher's global shortcut is registered (Settings › Voice). */
     shortcutStatus(): { registered: boolean; conflict: boolean }
+    /** MV-17: the learned fixes and site habits. */
+    learned(): LearnedView
+    forgetLearned(what: ForgetLearned): void
   }
 }
 
 export type VoiceAppEvent =
   | { type: 'voice'; status: VoiceStatus }
+  /** MV-17: the learned list changed (Settings › Voice reloads it). */
+  | { type: 'voice-learned' }
   /** Sent to one window's chrome: open the side panel on this chat (a voice command went there). */
   | { type: 'voice-open-chat'; chatId: string }
   /** DS-68: quick ask's composer as a presence input: companions in every window react to it. */

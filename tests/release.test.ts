@@ -520,7 +520,9 @@ describe('the licence list', () => {
     expect(list.map((e) => `${e.name}:${e.license}`)).toEqual(['alpha:MIT', 'beta:ISC', 'react:MIT'])
     // Atelier's own decision models are listed by default, each with what it is built from.
     const withModels = collectLicenses(root, { extra: ['react'], native: [] })
-    expect(withModels.filter((e) => MODEL_LICENSES.some((m) => m.name === e.name)).map((e) => e.license)).toEqual(['Apache-2.0', 'Apache-2.0', 'Apache-2.0'])
+    expect(withModels.filter((e) => MODEL_LICENSES.some((m) => m.name === e.name)).map((e) => e.license)).toEqual(['Apache-2.0', 'Apache-2.0', 'Apache-2.0', 'CC-BY-4.0 AND MIT', 'MIT AND Apache-2.0'])
+    // The speech models credit what they come from; Parakeet's licence asks for it.
+    expect(MODEL_LICENSES.find((m) => m.name.startsWith('On-device speech'))?.text).toMatch(/NVIDIA.*Creative Commons Attribution 4\.0/s)
     expect(MODEL_LICENSES.find((m) => m.name.startsWith('atelier-nano'))?.text).toMatch(/mmBERT-small.*MIT License/s)
     expect(list[0]!.text).toBe('MIT text')
     // The native helpers' packages are added as they are, in name order.
@@ -532,7 +534,7 @@ describe('the licence list', () => {
     const listed = new Map(NATIVE_PACKAGES.map((e) => [e.name, e]))
     for (const entry of NATIVE_PACKAGES) {
       expect(licenseVerdict(entry.license), entry.name).toBe('ok')
-      expect(entry.text, entry.name).toMatch(/Permission is hereby granted/)
+      expect(entry.text, entry.name).toMatch(entry.license === 'Apache-2.0' ? /Licensed under the Apache License, Version 2\.0/ : /Permission is hereby granted/)
     }
     // Every NuGet package the Windows speech helper references (NAudio.Wasapi brings NAudio.Core), and the .NET runtime it bundles.
     const csproj = read('native/speech-win/AtelierSpeech.csproj')

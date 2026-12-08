@@ -82,6 +82,9 @@ function defaults(cmd: HelperCommand, session: string): HelperLine[] {
       return cmd.apps ? [{ type: 'calls', supported: true, audio: [], apps: [] }] : []
     case 'recover':
       return [{ type: 'recovered', id: cmd.id, audio: null, durationMs: 0 }]
+    case 'diarize':
+      // MV-20: two voices taking turns.
+      return [{ type: 'diarized', id: cmd.id, turns: [{ startMs: 0, endMs: 500, speaker: 0 }, { startMs: 500, endMs: 1000, speaker: 1 }] }]
   }
 }
 

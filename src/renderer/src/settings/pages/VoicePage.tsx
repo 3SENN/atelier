@@ -15,6 +15,8 @@ import {
   chordAccelerator,
   effectiveReadAloudModifier,
   freeReadAloudModifiers,
+  type ForgetLearned,
+  type LearnedView,
   type ReadAloudModifier,
   type VoiceChord,
   type VoiceTarget,
@@ -183,6 +185,9 @@ export function VoicePage({ settings, update, onOpenSection }: VoicePageProps): 
             <SegmentedControl label={t('voice.settings.target')} size="sm" options={TARGETS} value={v.target} onChange={(target) => set({ target })} />
           </Row>
           <SwitchRow anchor="voice-rewrite" label={t('voice.settings.rewrite')} description={t('voice.settings.rewriteHint')} checked={v.rewriteField} onChange={(rewriteField) => set({ rewriteField })} />
+          <SwitchRow anchor="voice-tidy" label={t('voice.settings.tidy')} description={t('voice.settings.tidyHint')} checked={v.tidy} onChange={(tidy) => set({ tidy })} />
+          <SwitchRow anchor="voice-learn" label={t('voice.settings.learn')} description={t('voice.settings.learnHint')} checked={v.learn} onChange={(learn) => set({ learn })} />
+          <LearnedRows onError={setError} />
           <SwitchRow anchor="voice-sounds" label={t('voice.settings.sounds')} description={t('voice.settings.soundsHint')} checked={v.sounds} onChange={(sounds) => set({ sounds })} />
         </Card>
       </Section>
@@ -262,6 +267,51 @@ export function VoicePage({ settings, update, onOpenSection }: VoicePageProps): 
         </Card>
       </Section>
     </>
+  )
+}
+
+/** MV-17: what dictation learned, each fix and site with Forget; nothing shows until something is learned. */
+function LearnedRows({ onError }: { onError(message: string): void }): ReactElement | null {
+  const [learned, setLearned] = useState<LearnedView | null>(null)
+  useEffect(() => {
+    const load = (): void => void call('voice', 'learned').then(setLearned, () => setLearned(null))
+    load()
+    return atelier.onAppEvent((e) => {
+      if (e.type === 'voice-learned') load()
+    })
+  }, [])
+  if (!learned || (learned.words.length === 0 && learned.sites.length === 0)) return null
+  const forget = (what: ForgetLearned): void => void call('voice', 'forgetLearned', what).catch((err: unknown) => onError(errorText(err)))
+  const habits = (s: LearnedView['sites'][number]): string =>
+    [s.noFinalStop ? t('voice.settings.habit.noFinalStop') : null, s.lowerStart ? t('voice.settings.habit.lowerStart') : null].filter(Boolean).join(', ')
+  return (
+    <Row anchor="voice-learned" title={t('voice.settings.learned')} stack>
+      <ul className="voice-settings__learned" aria-label={t('voice.settings.learned')}>
+        {learned.words.map((w) => (
+          <li key={`w:${w.from}:${w.to}`}>
+            <span>
+              {w.from} → <strong>{w.to}</strong>
+            </span>
+            <Button size="sm" variant="ghost" aria-label={t('voice.settings.learnedForgetOne', { from: w.from, to: w.to })} onClick={() => forget({ from: w.from, to: w.to })}>
+              {t('voice.settings.learnedForget')}
+            </Button>
+          </li>
+        ))}
+        {learned.sites.map((s) => (
+          <li key={`s:${s.host}`}>
+            <span>
+              <strong>{s.host}</strong> · {habits(s)}
+            </span>
+            <Button size="sm" variant="ghost" aria-label={t('voice.settings.learnedForgetSite', { host: s.host })} onClick={() => forget({ host: s.host })}>
+              {t('voice.settings.learnedForget')}
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <Button size="sm" variant="ghost" onClick={() => forget(null)}>
+        {t('voice.settings.learnedForgetAll')}
+      </Button>
+    </Row>
   )
 }
 

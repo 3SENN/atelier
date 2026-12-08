@@ -92,6 +92,7 @@ export function dictationErrorCopy(code: SpeechErrorCode): ErrorCopy {
     case 'recording-failed':
     case 'helper-failed':
     case 'invalid':
+    case 'model-failed':
     case 'failed':
       return { message: 'meetings.dictation.error.failed', action: { kind: 'retry' } }
   }

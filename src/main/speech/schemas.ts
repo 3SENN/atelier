@@ -10,6 +10,7 @@ import type { SchemaMap } from '../schemas/types'
 // Argument schemas for the speech and transcription services.
 const permissionKind = z.enum(['microphone', 'speech', 'screen'])
 const sessionId = z.string().uuid()
+const modelId = z.enum(['speech', 'speakers'])
 
 export const SPEECH_SCHEMAS: SchemaMap<SpeechServices> = {
   speech: {
@@ -36,5 +37,9 @@ export const SPEECH_SCHEMAS: SchemaMap<SpeechServices> = {
     desktopCalls: z.tuple([]),
     assets: z.tuple([]),
     prepareAssets: z.tuple([]),
+    localEngine: z.tuple([]),
+    downloadModel: z.tuple([modelId]),
+    cancelModel: z.tuple([modelId]),
+    removeModel: z.tuple([modelId]),
   },
 }

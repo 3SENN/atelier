@@ -1,0 +1,33 @@
+{
+  "about": "MV-15 replay set: what a recognizer heard, where it went, and what should be typed. tests/voiceReplay.test.ts scores the clean-up on it. Add a case for every bug found in real use.",
+  "cases": [
+    { "id": "en-fillers", "raw": "um so I think we should uh move the meeting to Friday.", "want": "So I think we should move the meeting to Friday." },
+    { "id": "en-repeat", "raw": "Can you send me the the report by tonight?", "want": "Can you send me the report by tonight?" },
+    { "id": "en-scratch", "raw": "Let's meet at the office. Scratch that. Let's meet online.", "want": "Let's meet online." },
+    { "id": "en-swap-number", "raw": "We need three, no wait, four chairs.", "want": "We need four chairs." },
+    { "id": "en-new-line", "raw": "Hi Anna new line thanks for the notes.", "want": "Hi Anna\nThanks for the notes." },
+    { "id": "en-bullets", "raw": "Shopping list bullet point milk bullet point bread", "want": "Shopping list\n- Milk\n- Bread" },
+    { "id": "en-email", "raw": "My email is jan dot devries at gmail dot com.", "want": "My email is jan.devries@gmail.com." },
+    { "id": "en-percent", "raw": "Sales went up 12 percent this quarter.", "want": "Sales went up 12% this quarter." },
+    { "id": "en-keep-new-line-product", "raw": "Our new line of shoes launches in May.", "want": "Our new line of shoes launches in May." },
+    { "id": "en-keep-dot-com", "raw": "Have a look at google dot com for that.", "want": "Have a look at google dot com for that." },
+    { "id": "en-keep-delete-that-file", "raw": "Please delete that file before Monday.", "want": "Please delete that file before Monday." },
+    { "id": "en-learned", "raw": "We deploy on cooper netties every week.", "want": "We deploy on Kubernetes every week.", "learned": [{ "from": "cooper netties", "to": "Kubernetes" }] },
+    { "id": "en-page-name", "raw": "Thanks Ana for the update.", "want": "Thanks Anna for the update.", "names": ["Anna", "Bram"] },
+    { "id": "en-search-line", "raw": "best pizza in Utrecht.", "want": "Best pizza in Utrecht", "singleLine": true, "noFinalStop": true },
+    { "id": "en-mid-sentence", "raw": "Tomorrow.", "want": " tomorrow", "before": "See you", "after": " at noon." },
+    { "id": "en-after-sentence", "raw": "thanks again.", "want": " Thanks again.", "before": "That works." },
+    { "id": "en-no-fillers-kept-words", "raw": "I like it, like, a lot.", "want": "I like it, like, a lot." },
+    { "id": "en-single-line", "raw": "Subject new line body", "want": "Subject body", "singleLine": true },
+    { "id": "nl-fillers", "raw": "eh ik denk dat we ehm vrijdag moeten afspreken.", "want": "Ik denk dat we vrijdag moeten afspreken.", "language": "nl" },
+    { "id": "nl-schrap", "raw": "We gaan naar Parijs. Schrap dat. We gaan naar Rome.", "want": "We gaan naar Rome.", "language": "nl" },
+    { "id": "nl-swap", "raw": "Om drie, nee wacht, vier uur.", "want": "Om vier uur.", "language": "nl" },
+    { "id": "nl-nieuwe-regel", "raw": "Hoi Bram nieuwe regel bedankt voor je hulp.", "want": "Hoi Bram\nBedankt voor je hulp.", "language": "nl" },
+    { "id": "nl-keep-laat-maar-zien", "raw": "Laat maar zien wat je hebt.", "want": "Laat maar zien wat je hebt.", "language": "nl" },
+    { "id": "nl-repeat", "raw": "Ik heb de de stukken gelezen.", "want": "Ik heb de stukken gelezen.", "language": "nl" },
+    { "id": "en-er-only-english", "raw": "er the plan is fine.", "want": "The plan is fine." },
+    { "id": "nl-er-kept", "raw": "Er is een probleem.", "want": "Er is een probleem.", "language": "nl" },
+    { "id": "en-habit-no-stop", "raw": "Sounds good.", "want": "sounds good", "habits": { "noFinalStop": true, "lowerStart": true } },
+    { "id": "en-plain", "raw": "The quarterly numbers are in the shared folder.", "want": "The quarterly numbers are in the shared folder." }
+  ]
+}

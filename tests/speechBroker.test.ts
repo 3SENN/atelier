@@ -32,6 +32,8 @@ const SETTINGS: TranscriptionSettings = {
   setupDismissed: false,
   alertDesktopCalls: true,
   desktopCallsMuted: [],
+  engine: 'system',
+  speakers: false,
 }
 
 const DEVICES: FakeLine = {

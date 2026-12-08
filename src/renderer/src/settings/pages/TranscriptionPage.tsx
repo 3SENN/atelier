@@ -38,6 +38,7 @@ import { useEvent, useResource } from '../data'
 import { Card, ChoiceTiles, Notice, PageHeader, PageSkeleton, Row, Section, SwitchRow, TextArea } from '../kit'
 import { LidPauseRow } from '../../native/LidPauseRow'
 import { PermissionsLink } from '../permissions/PermissionsLink'
+import { LocalEngineSection } from './LocalEngineSection'
 
 interface TranscriptionPageProps {
   settings: SettingsView
@@ -298,6 +299,9 @@ export function TranscriptionPage({ settings, update }: TranscriptionPageProps):
           )}
         </Card>
       </Section>
+
+      {/* MV-19, MV-20: Atelier's own engine, where the helper can run it. */}
+      <LocalEngineSection tr={tr} set={set} available={available} />
 
       {/* ST-19 */}
       <Section title={t('speech.vocabulary.title')} labelledBy={`${VOCABULARY_ID}-title`}>

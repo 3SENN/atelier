@@ -12,6 +12,23 @@
   gap: var(--space-2, 8px);
 }
 
+/* MV-17: the learned fixes and site habits, one per line with Forget. */
+.voice-settings__learned {
+  list-style: none;
+  margin: 0 0 var(--space-2, 8px);
+  padding: 0;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.voice-settings__learned li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  padding: 2px 0;
+}
+
 .voice-settings__ok {
   color: var(--status-success);
 }

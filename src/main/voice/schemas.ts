@@ -14,5 +14,9 @@ export const VOICE_SCHEMAS: SchemaMap<VoiceServices> = {
     launcherToggle: z.tuple([]),
     hudAction: z.tuple([z.enum(HUD_ACTIONS)]),
     shortcutStatus: z.tuple([]),
+    learned: z.tuple([]),
+    forgetLearned: z.tuple([
+      z.union([z.object({ from: z.string().min(1).max(80), to: z.string().min(1).max(80) }).strict(), z.object({ host: z.string().min(1).max(253) }).strict(), z.null()]),
+    ]),
   },
 }

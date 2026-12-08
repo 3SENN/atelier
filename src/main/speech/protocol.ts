@@ -26,12 +26,19 @@ const path = z.string().min(1).max(4096)
 const pid = z.number().int().positive()
 const bundle = z.string().min(1).max(512)
 // B:transcription engine: an engine or model state a newer helper adds reads as unknown, never as a dropped line.
-const engine = z.enum(['analyzer', 'recognizer']).optional().catch(undefined)
+const engine = z.enum(['analyzer', 'recognizer', 'local']).optional().catch(undefined)
 const locale = z.string().min(1).max(64)
 
 const lineSchema = z.discriminatedUnion('type', [
-  // A v1 helper printed `ready` with no version.
-  z.object({ type: z.literal('ready'), version: z.number().int().positive().default(1) }),
+  // A v1 helper printed `ready` with no version; `features` came later (MV-19), and a malformed list means none.
+  z.object({ type: z.literal('ready'), version: z.number().int().positive().default(1), features: z.array(z.string().max(40)).max(32).optional().catch([]) }),
+  // MV-20: who spoke when, the answer to `diarize`.
+  z.object({
+    type: z.literal('diarized'),
+    id: z.string().min(1).max(100),
+    turns: z.array(z.object({ startMs: ms, endMs: ms, speaker: z.number().int().min(0).max(63) })).max(100_000),
+    error: z.string().max(2000).optional(),
+  }),
   z.object({ type: z.literal('permissions'), microphone: perm, speech: perm, screen: z.enum(['granted', 'denied']), location: perm.optional() }),
   z.object({
     type: z.literal('devices'),

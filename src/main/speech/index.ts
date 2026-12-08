@@ -3,9 +3,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { app, desktopCapturer, shell, systemPreferences } from 'electron'
+import { app, desktopCapturer, net, shell, systemPreferences } from 'electron'
 import {
+  LOCAL_MODEL_IDS,
   NO_SECOND_LOCALE,
   PRIVACY_PANES,
   WINDOWS_PRIVACY_PANES,
@@ -20,8 +22,12 @@ import {
   type SpeechSession,
 } from '@shared/speech'
 import type { AppContext } from '../features/types'
+import { pathSize } from '../coreStorage'
 import { captureSpeechExit } from '../diagnostics/capture'
+import { mainT } from '../i18n/mainT'
 import { log } from '../log'
+import { registerResetStep } from '../reset'
+import { registerStorageCategory } from '../storage'
 import { appRoot } from '../resources'
 import { calendarSource, desktopCallsSupported } from '../meetings/capture'
 import { createSpeechBroker, type SpeechBrokerHost } from './broker'
@@ -29,6 +35,7 @@ import { createSmokeSpeechHelper, smokeSpeechPermissions } from './fake'
 import { fakeM4a } from './fakeAudio'
 import { HelperLink, speechHelperPath } from './helper'
 import { createMicTest } from './micTest'
+import { ModelManager } from './models'
 import { createScreenAccess, screenPromptFile, setScreenAccess } from './screenAccess'
 
 // The speech domain's entry point: the protocol v2 broker over
@@ -85,12 +92,19 @@ export function setupSpeech(ctx: AppContext): SpeechSetup {
   const dir = join(ctx.dataDir, 'speech')
   const screenPrompt = screenPromptFile(join(dir, 'screen-access.json'))
   const platform = ctx.smoke ? 'darwin' : process.platform
+  // MV-19, MV-20: Atelier's own models. Constructing it reads nothing; files are looked at when a session or Settings asks.
+  const models = new ModelManager({
+    dir: join(ctx.dataDir, 'speech-models'),
+    fetch: (url, init) => net.fetch(url, { headers: init.headers, signal: init.signal }),
+    onChange: (model) => ctx.broadcast({ type: 'speech-model', model }),
+  })
   const broker: SpeechBrokerHost = createSpeechBroker({
     link: createLink(ctx),
     platform,
     settings: () => ctx.settings.get().transcription,
     screenPrompt,
     preferredLanguages: () => (ctx.smoke ? [] : app.getPreferredSystemLanguages()),
+    models,
   })
   const screen = createScreenAccess({
     platform,
@@ -147,6 +161,31 @@ export function setupSpeech(ctx: AppContext): SpeechSetup {
     if (assets.state === 'failed') log.warn('speech', 'language model install failed', { locale: assets.locale })
   })
 
+  // The downloaded models show in Settings › Your data, and Reset Atelier deletes them.
+  const modelsDir = join(ctx.dataDir, 'speech-models')
+  const removeModels = async (): Promise<void> => {
+    for (const id of LOCAL_MODEL_IDS) await models.remove(id)
+    const tr = ctx.settings.get().transcription
+    if (tr.engine === 'local' || tr.speakers) ctx.settings.update({ transcription: { engine: 'system', speakers: false } })
+  }
+  const offStorage = registerStorageCategory({
+    id: 'speech-models',
+    label: mainT('speech.storage.models'),
+    order: 65,
+    measure: () => pathSize(modelsDir),
+    clear: { label: mainT('speech.storage.modelsClear'), run: removeModels },
+  })
+  const offReset = registerResetStep({
+    id: 'speech-models',
+    order: 55,
+    label: mainT('speech.storage.models'),
+    run: async ({ dryRun }) => {
+      if (!existsSync(modelsDir)) return { removed: [] }
+      if (!dryRun) await removeModels()
+      return { removed: [modelsDir] }
+    },
+  })
+
   const services: SpeechServices = {
     speech: {
       status: () => broker.status(),
@@ -199,6 +238,27 @@ export function setupSpeech(ctx: AppContext): SpeechSetup {
       desktopCalls: () => ({ supported: desktopCallsSupported() }),
       assets: tagged(() => broker.assets()),
       prepareAssets: tagged(() => broker.assets({ install: true })),
+      localEngine: async () => {
+        const features = await broker.features()
+        return {
+          supported: features.has('local-asr'),
+          diarize: features.has('diarize'),
+          models: await Promise.all(LOCAL_MODEL_IDS.map((id) => models.status(id))),
+        }
+      },
+      downloadModel: async (id) => {
+        // Under smoke nothing leaves the machine.
+        if (ctx.smoke) throw new Error('Downloads are off in the smoke run.')
+        await models.download(id)
+        log.info('speech', 'model downloaded', { id })
+      },
+      cancelModel: (id) => models.cancel(id),
+      removeModel: async (id) => {
+        await models.remove(id)
+        // Without the model the setting would only fall back each time: it goes back too.
+        if (id === 'speech' && ctx.settings.get().transcription.engine === 'local') ctx.settings.update({ transcription: { engine: 'system' } })
+        if (id === 'speakers' && ctx.settings.get().transcription.speakers) ctx.settings.update({ transcription: { speakers: false } })
+      },
     },
   }
 
@@ -214,6 +274,10 @@ export function setupSpeech(ctx: AppContext): SpeechSetup {
       offAssets()
       for (const session of dictations.values()) session.cancel()
       dictations.clear()
+      // A download in flight stops; its .part files resume next time.
+      for (const id of LOCAL_MODEL_IDS) models.cancel(id)
+      offStorage()
+      offReset()
       test.dispose()
       broker.dispose()
     },

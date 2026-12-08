@@ -402,6 +402,13 @@
   font-weight: 500;
 }
 
+/* MV-19: a model download's progress beside its Cancel button. */
+.sk-page__progress {
+  width: 120px;
+  height: 6px;
+  accent-color: var(--accent);
+}
+
 .sk-page__hint {
   margin: 0;
   color: var(--text-secondary);

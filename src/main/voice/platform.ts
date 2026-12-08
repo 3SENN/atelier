@@ -29,6 +29,9 @@ export interface Shot {
 
 export type ShotResult = { ok: true; shot: Shot } | { ok: false; reason: 'screen-missing' | 'no-screenshot' }
 
+/** How much text around the caret the focus read returns. */
+const CARET_CONTEXT = 200
+
 const focusSchema = z
   .object({
     editable: z.boolean(),
@@ -47,6 +50,9 @@ const focusSchema = z
         maxLength: z.number().int().nullable(),
       })
       .nullable(),
+    // MV-15: the text around the caret, so dictation fits in (spacing, capitals); null when the field can't say.
+    before: z.string().max(CARET_CONTEXT).nullable().optional(),
+    after: z.string().max(CARET_CONTEXT).nullable().optional(),
   })
   .nullable()
 
@@ -73,12 +79,41 @@ const FOCUS_SCRIPT = `(() => {
     maxLength: el.maxLength > 0 ? el.maxLength : null,
   } : null
   const locked = Boolean(el.disabled || el.readOnly) || tag === 'select'
-  return { editable: !locked, rich: !field, value: String(field ? el.value || '' : el.innerText || '').slice(0, 20000), attrs }
+  // The text around the caret (or the selection, which the dictation replaces).
+  let before = null
+  let after = null
+  try {
+    if (field && typeof el.selectionStart === 'number') {
+      const v = String(el.value || '')
+      before = v.slice(Math.max(0, el.selectionStart - 200), el.selectionStart)
+      after = v.slice(el.selectionEnd, el.selectionEnd + 200)
+    } else if (!field) {
+      const sel = el.ownerDocument.getSelection()
+      if (sel && sel.rangeCount && el.contains(sel.anchorNode)) {
+        const range = sel.getRangeAt(0)
+        const head = el.ownerDocument.createRange()
+        head.selectNodeContents(el)
+        head.setEnd(range.startContainer, range.startOffset)
+        const tail = el.ownerDocument.createRange()
+        tail.selectNodeContents(el)
+        tail.setStart(range.endContainer, range.endOffset)
+        before = head.toString().slice(-200)
+        after = tail.toString().slice(0, 200)
+      }
+    }
+  } catch (e) {
+    before = null
+    after = null
+  }
+  return { editable: !locked, rich: !field, value: String(field ? el.value || '' : el.innerText || '').slice(0, 20000), attrs, before, after }
 })()`
 
 export interface FocusRead extends FocusInfo {
   /** The field's current text, for the optional rewrite. */
   value: string
+  /** MV-15: the text before and after the caret (or the selection), or null when the field can't say. */
+  before: string | null
+  after: string | null
 }
 
 /** What has focus in `wc` (its focused frame, cross-origin frames included). Null when nothing editable, or on any failure. */
@@ -93,9 +128,134 @@ export async function readFocus(wc: WebContents): Promise<FocusRead | null> {
     const parsed = focusSchema.safeParse(raw)
     if (!parsed.success || !parsed.data) return null
     const { editable, rich, value, attrs } = parsed.data
-    return { editable: editable && (rich || (attrs !== null && isTextInput(attrs))), rich, value, attrs }
+    return { editable: editable && (rich || (attrs !== null && isTextInput(attrs))), rich, value, attrs, before: parsed.data.before ?? null, after: parsed.data.after ?? null }
   } catch (err) {
     log.debug('voice', 'focus read failed', { error: errorMessage(err) })
+    return null
+  }
+}
+
+// ── MV-16, MV-17: names on the page, and corrections after a dictation ──
+
+/** Voice's own isolated world: the page can't see or change these scripts. */
+const VOICE_WORLD = 1109
+const NAMES_TIMEOUT_MS = 400
+/** Names the page offers the clean-up, most frequent first. */
+export const PAGE_NAMES_MAX = 300
+
+// The page's text, up to 200 KB: words written with a capital in the middle
+// of a sentence or in a short label (Anna, Kubernetes, McAllister), or with a
+// capital inside (GitHub, iPhone). Form fields and editors are skipped, so
+// what you are typing never counts.
+const NAMES_SCRIPT = `(() => {
+  const body = document.body
+  if (!body) return []
+  const skip = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'INPUT', 'SELECT', 'TEMPLATE', 'SVG', 'CODE', 'PRE'])
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const parent = node.parentElement
+      if (!parent || skip.has(parent.tagName) || parent.isContentEditable) return NodeFilter.FILTER_REJECT
+      return NodeFilter.FILTER_ACCEPT
+    },
+  })
+  const counts = new Map()
+  const word = /[\\p{L}][\\p{L}'’-]*/gu
+  let budget = 200000
+  for (let node = walker.nextNode(); node && budget > 0; node = walker.nextNode()) {
+    const text = node.nodeValue || ''
+    budget -= text.length
+    for (const m of text.matchAll(word)) {
+      const w = m[0]
+      if (w.length < 3 || w.length > 30) continue
+      const inner = /^\\p{Ll}+\\p{Lu}/u.test(w) || /^\\p{Lu}\\p{Ll}+\\p{Lu}/u.test(w)
+      if (!inner) {
+        if (!/^\\p{Lu}\\p{Ll}/u.test(w)) continue
+        // A sentence's first word is no name, except in a short label (a list of people, a heading).
+        const lead = text.slice(0, m.index)
+        if (lead.trim() === '' ? text.trim().length > 60 : /[.!?:…]\\s*$/.test(lead)) continue
+      }
+      counts.set(w, (counts.get(w) || 0) + 1)
+    }
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, ${PAGE_NAMES_MAX}).map((e) => e[0])
+})()`
+
+const namesSchema = z.array(z.string().min(1).max(30)).max(PAGE_NAMES_MAX)
+
+/** `p`, or null once `ms` have passed; the timer goes either way. */
+function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms)
+  })
+  return Promise.race([p, late]).finally(() => clearTimeout(timer))
+}
+
+/** Names as the page spells them, for the clean-up (MV-16). Main frame only; [] on any failure. */
+export async function readPageNames(wc: WebContents): Promise<string[]> {
+  if (wc.isDestroyed()) return []
+  try {
+    const raw: unknown = await within(wc.executeJavaScriptInIsolatedWorld(VOICE_WORLD, [{ code: NAMES_SCRIPT }]), NAMES_TIMEOUT_MS)
+    const parsed = namesSchema.safeParse(raw)
+    return parsed.success ? parsed.data : []
+  } catch (err) {
+    log.debug('voice', 'page names skipped', { error: errorMessage(err) })
+    return []
+  }
+}
+
+/** How long the watch waits for a first change, for the field to go quiet after one, and in all. */
+export const WATCH_MS = { first: 8000, quiet: 4000, max: 45_000 } as const
+
+// Waits on the focused field after a dictation (MV-17): until it loses focus,
+// stays quiet for a while after a change, or the time is up. Resolves to the
+// field's text at that moment (the last non-empty one, so sending a message,
+// which empties the box, still counts what was sent), or null when nothing
+// changed. Only events are listened to: nothing runs in between.
+const WATCH_SCRIPT = `(() => {
+  let el = document.activeElement
+  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement
+  if (!el || el.tagName === 'IFRAME' || el.tagName === 'FRAME') return null
+  const tag = el.tagName.toLowerCase()
+  const field = tag === 'input' || tag === 'textarea'
+  if (!field && !el.isContentEditable) return null
+  const read = () => String(field ? el.value || '' : el.innerText || '').slice(0, 20000)
+  return new Promise((resolve) => {
+    let last = null
+    let quiet = 0
+    let cap = 0
+    const finish = () => {
+      clearTimeout(quiet)
+      clearTimeout(cap)
+      el.removeEventListener('input', onInput, true)
+      el.removeEventListener('blur', finish, true)
+      window.removeEventListener('pagehide', finish, true)
+      resolve(last)
+    }
+    const onInput = () => {
+      const v = read()
+      if (v.trim()) last = v
+      clearTimeout(quiet)
+      quiet = setTimeout(finish, ${WATCH_MS.quiet})
+    }
+    el.addEventListener('input', onInput, true)
+    el.addEventListener('blur', finish, true)
+    window.addEventListener('pagehide', finish, true)
+    quiet = setTimeout(finish, ${WATCH_MS.first})
+    cap = setTimeout(finish, ${WATCH_MS.max})
+  })
+})()`
+
+/** The focused field's text once the person is done correcting it, or null (no change, a frame, a failure). Main frame only. */
+export async function watchField(wc: WebContents): Promise<string | null> {
+  if (wc.isDestroyed()) return null
+  // A field inside a frame is out of reach of the isolated world.
+  if (wc.focusedFrame && wc.focusedFrame !== wc.mainFrame) return null
+  try {
+    const raw: unknown = await within(wc.executeJavaScriptInIsolatedWorld(VOICE_WORLD, [{ code: WATCH_SCRIPT }]), WATCH_MS.max + 2000)
+    return typeof raw === 'string' ? raw.slice(0, 20_000) : null
+  } catch (err) {
+    log.debug('voice', 'correction watch ended', { error: errorMessage(err) })
     return null
   }
 }

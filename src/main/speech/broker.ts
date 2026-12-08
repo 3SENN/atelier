@@ -17,6 +17,8 @@ import {
   type AudioInputDevice,
   type HelperLine,
   type PermissionKind,
+  type LocalModelPaths,
+  type SpeakerTurn,
   type SpeechAssets,
   type SpeechBeginOptions,
   type SpeechBroker,
@@ -32,6 +34,7 @@ import {
   type TranscriptionSettings,
 } from '@shared/speech'
 import type { HelperLink } from './helper'
+import type { ModelManager } from './models'
 import { lineSession } from './protocol'
 import { BilingualMerger } from './bilingual'
 
@@ -57,6 +60,8 @@ export interface BrokerDeps {
   screenPrompt?: { asked(): boolean; markAsked(): void }
   /** The Mac's preferred languages, in order: bilingual meetings' Automatic second language. */
   preferredLanguages?(): string[]
+  /** MV-19, MV-20: Atelier's own models (./models), when this platform's helper can run them. */
+  models?: Pick<ModelManager, 'speechPaths' | 'speakerPaths' | 'markFailed'>
 }
 
 /** Main-only extras the speech feature uses; other features see the SpeechBroker contract. */
@@ -69,8 +74,15 @@ export interface SpeechBrokerHost extends SpeechBroker {
   assets(o?: { install?: boolean }): Promise<SpeechAssets>
   /** Every model state the helper reports: an install's progress, then installed or failed. */
   onAssets(fn: (assets: SpeechAssets) => void): () => void
+  /** MV-20: who spoke when in a recording; null when this helper or the speaker models can't tell. */
+  diarize(path: string, speakers: number | null): Promise<SpeakerTurn[] | null>
+  /** MV-19: what the running helper can do besides v2 (starts it to find out). */
+  features(): Promise<ReadonlySet<string>>
   dispose(): void
 }
+
+/** Telling speakers apart in a long recording runs on one low-priority thread: give it time. */
+const DIARIZE_TIMEOUT_MS = 30 * 60_000
 
 type Started = Extract<HelperLine, { type: 'started' }>
 
@@ -455,28 +467,40 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
       const mic = resolveMic(settings.mic, devices)
       // Meetings listen in a second language too (Settings › Transcription: Automatic takes the Mac's next language).
       const secondary = meeting && transcribe && bilingual ? (secondLocale(settings.secondaryLocale, locale, await loadLocales())?.id ?? null) : null
-      const started = link.waitFor((l): l is Started | Extract<HelperLine, { type: 'error' }> => (l.type === 'started' || (l.type === 'error' && l.fatal)) && lineSession(l) === s.id, startTimeoutMs)
-      link.send({
-        cmd: 'start',
-        session: s.id,
-        mode: o.mode,
-        locale,
-        deviceId: mic.deviceId,
-        contextualStrings: transcribe ? parseVocabulary(settings.vocabulary) : [],
-        micGain: clampSensitivity(settings.micSensitivity),
-        systemGain: clampSensitivity(settings.systemSensitivity),
-        transcribe,
-        levels: o.levels ?? false,
-        record: o.record ? { path: o.record } : null,
-        ...(o.mode === 'meeting' && o.apps?.length ? { apps: o.apps.slice(0, 32) } : {}),
-        ...(secondary ? { secondaryLocale: secondary } : {}),
+      // MV-19: Atelier's own model, when chosen, downloaded and the helper can run it; it hears one language at a time.
+      const model = transcribe && !secondary ? await localModel(settings) : null
+      const startWith = async (withModel: LocalModelPaths | null): Promise<Started> => {
+        const started = link.waitFor((l): l is Started | Extract<HelperLine, { type: 'error' }> => (l.type === 'started' || (l.type === 'error' && l.fatal)) && lineSession(l) === s.id, startTimeoutMs)
+        link.send({
+          cmd: 'start',
+          session: s.id,
+          mode: o.mode,
+          locale,
+          deviceId: mic.deviceId,
+          contextualStrings: transcribe ? parseVocabulary([settings.vocabulary, ...(o.vocabulary ?? [])].join('\n')) : [],
+          micGain: clampSensitivity(settings.micSensitivity),
+          systemGain: clampSensitivity(settings.systemSensitivity),
+          transcribe,
+          levels: o.levels ?? false,
+          record: o.record ? { path: o.record } : null,
+          ...(o.mode === 'meeting' && o.apps?.length ? { apps: o.apps.slice(0, 32) } : {}),
+          ...(secondary ? { secondaryLocale: secondary } : {}),
+          ...(withModel ? { model: withModel } : {}),
+        })
+        const line = await started.catch((err: unknown) => {
+          // No answer: ask the helper to drop it, so a late start can't hold the mic.
+          send('stop')
+          throw err
+        })
+        if (line.type === 'error') throw new SpeechError(line.code, line.message)
+        return line
+      }
+      const line = await startWith(model).catch((err: unknown) => {
+        // A model that won't load: the system's engine takes over, now and until it's downloaded again.
+        if (!model || !(err instanceof SpeechError) || err.code !== 'model-failed') throw err
+        deps.models?.markFailed('speech', err.message)
+        return startWith(null)
       })
-      const line = await started.catch((err: unknown) => {
-        // No answer: ask the helper to drop it, so a late start can't hold the mic.
-        send('stop')
-        throw err
-      })
-      if (line.type === 'error') throw new SpeechError(line.code, line.message)
       if (line.secondaryLocale) merge(s, locale, normalizeLocaleId(line.secondaryLocale), true)
       s.clock.start()
       if (line.fallbackDevice || mic.fallback) s.emit({ type: 'warning', code: 'device-fallback' })
@@ -491,6 +515,29 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
     }
   }
 
+  /** MV-19: the model's files when the local engine is chosen, downloaded, and this helper can run it. */
+  async function localModel(settings: TranscriptionSettings): Promise<LocalModelPaths | null> {
+    if (settings.engine !== 'local' || !deps.models || !link.features.has('local-asr')) return null
+    return deps.models.speechPaths().catch(() => null)
+  }
+
+  /** MV-20: who spoke when in a recording; null when this helper or the models can't tell. Runs beside any session. */
+  async function diarize(path: string, speakers: number | null): Promise<SpeakerTurn[] | null> {
+    if (unavailable() || !deps.models) return null
+    await link.ensure()
+    if (!link.features.has('diarize')) return null
+    const files = await deps.models.speakerPaths()
+    if (!files) return null
+    const id = randomUUID()
+    const line = await link.request(
+      { cmd: 'diarize', id, path, segmentation: files.segmentation, embedding: files.embedding, speakers },
+      (l): l is Extract<HelperLine, { type: 'diarized' }> => l.type === 'diarized' && l.id === id,
+      DIARIZE_TIMEOUT_MS,
+    )
+    if (line.error) throw new SpeechError('failed', line.error)
+    return line.turns
+  }
+
   async function transcribeFile(path: string, onEvent: (e: SpeechSessionEvent) => void): Promise<void> {
     await claim()
     const s = newSession({ purpose: 'file', mode: 'dictation', record: null })
@@ -502,26 +549,39 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
       const settings = deps.settings()
       const locale = await pickLocale(null, settings)
       const list = await loadLocales()
-      await new Promise<void>((resolve, reject) => {
-        let drain: NodeJS.Timeout | null = null
-        s.on((e) => {
-          onEvent(e)
-          if (e.type === 'error' && e.fatal) reject(new SpeechError(e.code, e.message))
-          if (e.type === 'stopped') resolve()
-          // A helper that reports it is done but never says `stopped` still finishes.
-          if (e.type === 'progress' && e.fraction >= 1 && !drain) {
-            drain = setTimeout(() => {
-              s.finish({ durationMs: s.clock.elapsed(), audio: null })
-              resolve()
-            }, 3_000)
-            drain.unref?.()
-          }
+      // A recording is heard once per language when a second one is set; what fits wins per stretch.
+      const secondary = bilingual ? (secondLocale(settings.secondaryLocale, locale, list)?.id ?? null) : null
+      // MV-19: Atelier's own model hears one language, and says `model-failed` before any line when it can't load.
+      const model = secondary ? null : await localModel(settings)
+      const run = (withModel: LocalModelPaths | null): Promise<void> =>
+        new Promise<void>((resolve, reject) => {
+          let drain: NodeJS.Timeout | null = null
+          const off = s.on((e) => {
+            if (withModel && e.type === 'error' && e.code === 'model-failed') {
+              off()
+              reject(new SpeechError(e.code, e.message))
+              return
+            }
+            onEvent(e)
+            if (e.type === 'error' && e.fatal) reject(new SpeechError(e.code, e.message))
+            if (e.type === 'stopped') resolve()
+            // A helper that reports it is done but never says `stopped` still finishes.
+            if (e.type === 'progress' && e.fraction >= 1 && !drain) {
+              drain = setTimeout(() => {
+                s.finish({ durationMs: s.clock.elapsed(), audio: null })
+                resolve()
+              }, 3_000)
+              drain.unref?.()
+            }
+          })
+          link.send({ cmd: 'transcribe', session: s.id, path, locale, contextualStrings: parseVocabulary(settings.vocabulary), ...(secondary ? { secondaryLocale: secondary } : {}), ...(withModel ? { model: withModel } : {}) })
         })
-        s.clock.start()
-        // A recording is heard once per language when a second one is set; what fits wins per stretch.
-        const secondary = bilingual ? (secondLocale(settings.secondaryLocale, locale, list)?.id ?? null) : null
-        if (secondary) merge(s, locale, secondary, false)
-        link.send({ cmd: 'transcribe', session: s.id, path, locale, contextualStrings: parseVocabulary(settings.vocabulary), ...(secondary ? { secondaryLocale: secondary } : {}) })
+      s.clock.start()
+      if (secondary) merge(s, locale, secondary, false)
+      await run(model).catch((err: unknown) => {
+        if (!model || !(err instanceof SpeechError) || err.code !== 'model-failed') throw err
+        deps.models?.markFailed('speech', err.message)
+        return run(null)
       })
     } catch (err) {
       s.finish({ durationMs: 0, audio: null })
@@ -642,6 +702,12 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
     onAssets: (fn) => {
       assetListeners.add(fn)
       return () => assetListeners.delete(fn)
+    },
+    diarize,
+    features: async () => {
+      if (unavailable()) return new Set<string>()
+      await link.ensure().catch(() => undefined)
+      return link.features
     },
     dispose: () => {
       disposed = true

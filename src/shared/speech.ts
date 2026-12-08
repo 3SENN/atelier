@@ -85,7 +85,51 @@ export interface SpeechLocale {
  * model per language); 'recognizer' is SFSpeechRecognizer, used on older
  * macOS, for the languages the newer one lacks, and until a model is ready.
  */
-export type SpeechEngine = 'analyzer' | 'recognizer'
+export type SpeechEngine = 'analyzer' | 'recognizer' | 'local'
+
+// ── MV-19: Atelier's own on-device engine (native/speech-win: sherpa-onnx with Parakeet) ──
+
+/** Which engine transcribes: the system's (Apple's, Microsoft's), or Atelier's own model on this computer. */
+export type TranscriptionEngine = 'system' | 'local'
+
+/** A downloadable model set: 'speech' turns speech into words, 'speakers' tells voices apart in recordings. */
+export type LocalModelId = 'speech' | 'speakers'
+export const LOCAL_MODEL_IDS: readonly LocalModelId[] = ['speech', 'speakers']
+
+export interface LocalModelStatus {
+  id: LocalModelId
+  state: 'absent' | 'downloading' | 'ready' | 'failed'
+  /** 0 to 1 while downloading. */
+  fraction: number | null
+  /** The download's full size. */
+  bytes: number
+  /** Why the last download or load failed. */
+  error?: string
+}
+
+export interface LocalEngineStatus {
+  /** This computer's helper can run Atelier's own model (Windows today). */
+  supported: boolean
+  /** It can tell speakers apart in a recording. */
+  diarize: boolean
+  models: LocalModelStatus[]
+}
+
+/** The speech model's files, sent with start and transcribe (main has checked each one's SHA-256). */
+export interface LocalModelPaths {
+  encoder: string
+  decoder: string
+  joiner: string
+  tokens: string
+  vad: string
+}
+
+/** One stretch of one voice in a recording, from `diarize`; speakers count from 0 in the order they first speak. */
+export interface SpeakerTurn {
+  startMs: number
+  endMs: number
+  speaker: number
+}
 
 /** The newer engine's model for a language on this Mac. */
 export type SpeechAssetState = 'unavailable' | 'unsupported' | 'supported' | 'downloading' | 'installed' | 'failed'
@@ -111,11 +155,13 @@ export type HelperErrorCode =
   | 'recording-failed'
   | 'busy'
   | 'invalid'
+  /** MV-19: Atelier's own model couldn't load (damaged files, short of memory); the system engine takes over. */
+  | 'model-failed'
   | 'failed'
 
 export const HELPER_ERROR_CODES: readonly HelperErrorCode[] = [
   'mic-denied', 'speech-denied', 'screen-denied', 'mic-busy', 'device-missing', 'locale-unsupported',
-  'no-speech', 'recording-failed', 'busy', 'invalid', 'failed',
+  'no-speech', 'recording-failed', 'busy', 'invalid', 'model-failed', 'failed',
 ]
 
 /** Commands Atelier writes to the helper's stdin, one JSON object per line. */
@@ -139,11 +185,15 @@ export type HelperCommand =
       record: { path: string } | null
       /** Desktop calls: record only these apps' sound as the other side (bundle ids, helpers included). */
       apps?: string[]
+      /** MV-19: transcribe with Atelier's own model (a helper whose `ready` lists 'local-asr'). */
+      model?: LocalModelPaths
     }
   | { cmd: 'pause' }
   | { cmd: 'resume' }
   | { cmd: 'stop' }
-  | { cmd: 'transcribe'; session: string; path: string; locale: string; contextualStrings: string[] }
+  | { cmd: 'transcribe'; session: string; path: string; locale: string; contextualStrings: string[]; model?: LocalModelPaths }
+  /** MV-20: who spoke when in a recording (a helper whose `ready` lists 'diarize'); answered with `diarized`. */
+  | { cmd: 'diarize'; id: string; path: string; segmentation: string; embedding: string; speakers: number | null; threshold?: number }
   | { cmd: 'authenticate'; id: string; reason: string }
   | { cmd: 'frontmost' }
   | { cmd: 'activate'; pid: number }
@@ -156,7 +206,10 @@ export type HelperCommand =
 
 /** Lines the v2 helper prints on stdout. Unknown lines are ignored (`lid` was added without a version bump). */
 export type HelperLine =
-  | { type: 'ready'; version: number }
+  /** `features`: what a helper adds to v2 ('local-asr', 'diarize'); absent from older ones. */
+  | { type: 'ready'; version: number; features?: string[] }
+  /** The answer to `diarize`: the turns in time order, or none and an error. */
+  | { type: 'diarized'; id: string; turns: SpeakerTurn[]; error?: string }
   | ({ type: 'permissions' } & SpeechPermissions)
   | { type: 'devices'; items: AudioInputDevice[] }
   | { type: 'locales'; system: string; items: SpeechLocale[] }
@@ -242,6 +295,8 @@ export interface SpeechBeginOptions {
   levels?: boolean
   /** Meeting mode: record only these apps' sound as the other side (a desktop call). */
   apps?: string[]
+  /** MV-17: words for this session only (learned spellings), after Settings › Transcription's own; the same cap applies. */
+  vocabulary?: string[]
 }
 
 export interface SpeechBroker {
@@ -288,6 +343,10 @@ export interface TranscriptionSettings {
   alertDesktopCalls: boolean
   /** The desktop apps whose calls get no offer. */
   desktopCallsMuted: DesktopCallAppId[]
+  /** MV-19: the system's engine, or Atelier's own model once downloaded (where the helper can run it). */
+  engine: TranscriptionEngine
+  /** MV-20: after a meeting, tell the other voices apart (needs the speaker models). */
+  speakers: boolean
 }
 
 export const VOCABULARY_MAX = 2000
@@ -330,6 +389,12 @@ export interface SpeechServices {
     assets(): Promise<SpeechAssets>
     /** Starts installing that model; progress arrives as 'speech-assets'. */
     prepareAssets(): Promise<SpeechAssets>
+    /** MV-19: whether Atelier's own engine runs here, and its models' state (starts the helper to ask). */
+    localEngine(): Promise<LocalEngineStatus>
+    /** Starts a model's download; progress arrives as 'speech-model'. Resolves when it's done. */
+    downloadModel(id: LocalModelId): Promise<void>
+    cancelModel(id: LocalModelId): void
+    removeModel(id: LocalModelId): Promise<void>
   }
 }
 
@@ -340,6 +405,8 @@ export type SpeechAppEvent =
   | { type: 'speech-permissions'; permissions: SpeechPermissions }
   /** A language model's state changed (an install's progress, or done). */
   | { type: 'speech-assets'; assets: SpeechAssets }
+  /** MV-19: one of Atelier's own models changed state (a download's progress, done, failed, removed). */
+  | { type: 'speech-model'; model: LocalModelStatus }
 
 /** The System Settings panes for each permission. */
 export const PRIVACY_PANES: Record<PermissionKind, string> = {

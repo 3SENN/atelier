@@ -3,31 +3,41 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { clipboard, type WebContents } from 'electron'
+import { app, clipboard, webContents as allWebContents, type WebContents } from 'electron'
 import { z } from 'zod'
 import type { ChatAgentEvent, MessageAttachment, QueuedMessage } from '@shared/chats'
 import { parseInternalUrl } from '@shared/url'
 import { SpeechError, type SpeechSession, type SpeechSessionEvent } from '@shared/speech'
-import { HUD_SPEECH, type HudAction, type HudPayload, type VoiceErrorCode, type VoiceSettings } from '@shared/voice'
+import { HUD_SPEECH, type HudAction, type HudPayload, type MicHint, type VoiceErrorCode, type VoiceSettings } from '@shared/voice'
 import type { AppContext, WindowContext } from '../features/types'
 import { mainT } from '../i18n/mainT'
 import { errorMessage, log } from '../log'
 import { screenAccess } from '../speech/screenAccess'
 import { bringForward, fixMicBlocked, fixScreenBlocked, openInAtelier, targetWindow } from './atelierNav'
 import { voiceChatTap } from './chatTap'
+import { cleanDictation, languageOf, type CleanupContext } from './cleanup'
 import { idleHud, reduceHud, type HudEvent } from './hud'
-import { captureScreen, captureTab, insertText, readFocus, replaceFieldText, type FocusRead, type Shot, type ShotResult } from './platform'
-import { companionChat, hudTarget, joinTranscript, rewritePrompt, routeCommand, voiceErrorFor, type RouteDecision } from './router'
+import { LearnStore } from './learnStore'
+import { observe } from './learning'
+import { captureScreen, captureTab, insertText, readFocus, readPageNames, replaceFieldText, watchField, type FocusRead, type Shot, type ShotResult } from './platform'
+import { checkRewrite, companionChat, fieldShape, hudTarget, joinTranscript, micHint, rewriteBudget, rewritePrompt, routeCommand, voiceErrorFor, type RouteDecision } from './router'
 import type { VoiceRuntime } from './runtime'
 import { dictationOnly, voiceForCompanion } from '../decisions/uses' // DC-09, DC-12
 
 // One hold-to-talk turn at a time (MV-01, MV-04 to MV-06): listen through
 // the broker, route the text to the focused field or the companion, preview
 // the reply in the HUD, read it aloud on request, then close on a countdown.
+// A dictation is cleaned up before it's typed (MV-15, MV-16), a rewrite is
+// checked and timed (MV-15), corrections teach it when learning is on
+// (MV-17), and a turn that heard nothing says what the microphone did (MV-18).
 
 /** Coalesces streamed reply chunks into HUD updates. */
 const REPLY_FLUSH_MS = 120
 const PREVIEW_MAX = 1200
+/** Level samples kept per turn for the microphone hint (about a minute). */
+const LEVEL_SAMPLES_MAX = 600
+/** How long the page's names may still take once the keys are let go. */
+const NAMES_WAIT_MS = 250
 
 export interface KeyContext {
   wc: WebContents
@@ -47,6 +57,10 @@ interface Turn {
   shot: Promise<ShotResult | null>
   /** The settled text, once released. */
   text: string
+  /** MV-16: names on the page, read while you speak into a field. */
+  names: Promise<string[]>
+  /** MV-18: the microphone's levels, for a turn that hears nothing. */
+  levels: Array<{ rms: number; peak: number }>
 }
 
 interface ReplyWatch {
@@ -76,6 +90,14 @@ export class VoiceTurns {
   readonly #waiting = new Map<string, string[]>()
   readonly #queues = new Map<string, QueuedMessage[]>()
   readonly #disposers: Array<() => void> = []
+  /** MV-17: made on first use, so a browser that never dictates never reads the file. */
+  #learned: LearnStore | null = null
+  /** The last dictation (memory only, never from a private window), for Edit › Paste Last Dictation. */
+  #last: string | null = null
+  /** Counts correction watches: only the newest one's result is kept. */
+  #watchSeq = 0
+  /** Called when the last dictation appears or goes (the Edit menu's item). */
+  onLastChanged: (() => void) | null = null
 
   constructor(ctx: AppContext, rt: VoiceRuntime) {
     this.#ctx = ctx
@@ -116,10 +138,11 @@ export class VoiceTurns {
     this.#apply({ type: 'start', target: provisional, readAloud, sounds: v.sounds, chord: v.chord, voiceName: v.voiceName })
     this.#ctx.float.open('voice-hud', this.#hud)
     const win = context.win ?? this.#ctx.windows.fromWebContents(context.wc.id) ?? targetWindow(this.#ctx)
+    const learning = v.learn && win?.kind !== 'private'
     const turn: Turn = {
       id,
       context: { wc: context.wc, win },
-      session: this.#begin(id),
+      session: this.#begin(id, learning ? this.#learnStore().vocabulary() : []),
       finals: [],
       partial: '',
       failed: false,
@@ -128,10 +151,14 @@ export class VoiceTurns {
       focus: null,
       shot: Promise.resolve(null),
       text: '',
+      names: Promise.resolve([]),
+      levels: [],
     }
     turn.route = readFocus(context.wc).then((focus) => {
       turn.focus = focus
       const decision = routeCommand(v.target, focus)
+      // While you speak: the page's names, only when the text is going into one of its fields.
+      if (decision.kind === 'field' && v.tidy && this.#turn === turn) turn.names = readPageNames(context.wc)
       if (this.#turn === turn) this.#apply({ type: 'target', target: hudTarget(decision) })
       return decision
     })
@@ -157,7 +184,10 @@ export class VoiceTurns {
     if (turn.failed) return
     turn.text = joinTranscript(turn.finals, turn.partial)
     this.#released = { id: turn.id, win: turn.context.win, shot: turn.shot }
-    if (!turn.text) return this.#error('no-speech')
+    if (!turn.text) return this.#error('no-speech', undefined, undefined, micHint(turn.levels) ?? undefined)
+    // MV-15: what was said, tidied (fillers, taken-back words); a field gets its own fit below.
+    const said = this.#clean(turn.text, { learned: this.#learning(turn.context.win)?.words() ?? [] }).text || turn.text
+    this.#remember(said, turn.context.win)
     const decision = await turn.route
     if (this.#hud.turn !== turn.id) return
     // DC-12: in auto mode a request for the companion ("open my calendar") leaves the focused field alone when a decision model is sure.
@@ -168,10 +198,53 @@ export class VoiceTurns {
       if (forCompanion && this.#hud.target === 'field') this.#apply({ type: 'target', target: 'companion' })
     }
     if (this.#hud.target === 'field') {
-      if (decision.kind !== 'field') return this.#error('no-field', turn.text)
-      return this.#toField(turn)
+      if (decision.kind !== 'field') return this.#error('no-field', said)
+      return this.#toField(turn, said)
     }
-    return this.#toCompanion(turn.text, turn.context.win, await turn.shot)
+    return this.#toCompanion(said, turn.context.win, await turn.shot)
+  }
+
+  /** Edit › Paste Last Dictation: types the last dictation into whatever has focus. */
+  pasteLast(): void {
+    const text = this.#last
+    if (!text) return
+    const wc = allWebContents.getFocusedWebContents() ?? targetWindow(this.#ctx)?.tabs.active()?.view.webContents ?? null
+    if (!wc || wc.isDestroyed()) return
+    void insertText(wc, text).catch((err: unknown) => log.info('voice', 'paste last dictation failed', { error: errorMessage(err) }))
+  }
+
+  get hasLast(): boolean {
+    return this.#last !== null
+  }
+
+  /** MV-17: the learned list, for Settings › Voice (reads the file the first time). */
+  learned(): LearnStore {
+    return this.#learnStore()
+  }
+
+  #learnStore(): LearnStore {
+    if (!this.#learned) {
+      this.#learned = new LearnStore(this.#ctx.dataDir)
+      this.#learned.onChange(() => this.#ctx.broadcast({ type: 'voice-learned' }))
+    }
+    return this.#learned
+  }
+
+  #remember(text: string, win: WindowContext | null): void {
+    // A private window's words stay there.
+    if (win?.kind === 'private') return
+    const had = this.#last !== null
+    this.#last = text
+    if (!had) this.onLastChanged?.()
+  }
+
+  /** The language listened in, for the clean-up's language rules. */
+  #language(): string {
+    return languageOf(this.#ctx.settings.get().transcription.locale ?? app.getLocale())
+  }
+
+  #clean(text: string, ctx: Partial<CleanupContext>): { text: string; stages: string[] } {
+    return cleanDictation(text, { language: this.#language(), ...ctx }, { tidy: this.#ctx.settings.get().voice.tidy })
   }
 
   /** Esc, a new hold, or dismiss: speech stops at once. */
@@ -234,14 +307,17 @@ export class VoiceTurns {
     this.#cancelTurn()
     this.#clearCountdown()
     if (this.#flush) clearTimeout(this.#flush)
+    this.#watchSeq++
+    this.#learned?.flush()
+    this.#last = null
     for (const off of this.#disposers.splice(0)) off()
   }
 
   // ── listening ──
 
-  async #begin(id: number): Promise<SpeechSession | null> {
+  async #begin(id: number, vocabulary: string[]): Promise<SpeechSession | null> {
     try {
-      const session = await this.#rt.broker().begin({ purpose: 'voice-command', mode: 'dictation', levels: true })
+      const session = await this.#rt.broker().begin({ purpose: 'voice-command', mode: 'dictation', levels: true, ...(vocabulary.length ? { vocabulary } : {}) })
       const turn = this.#turn
       if (!turn || turn.id !== id || turn.cancelled) {
         session.cancel()
@@ -273,6 +349,7 @@ export class VoiceTurns {
         return
       case 'level':
         this.#ctx.float.send('voice-hud', { type: 'level', source: e.source, rms: e.rms, peak: e.peak })
+        if (e.source === 'mic' && turn.levels.length < LEVEL_SAMPLES_MAX) turn.levels.push({ rms: e.rms, peak: e.peak })
         return
       case 'error':
         if (!e.fatal) return
@@ -314,33 +391,89 @@ export class VoiceTurns {
 
   // ── routing ──
 
-  async #toField(turn: Turn): Promise<void> {
+  async #toField(turn: Turn, said: string): Promise<void> {
     const v = this.#ctx.settings.get().voice
     const wc = turn.context.wc
-    let text = turn.text
-    let how: 'typed' | 'rewritten' = 'typed'
-    // DC-09: plain dictation skips the rewrite when a decision model is sure; edit requests still wait on the companion.
-    const dictated = v.rewriteField && turn.focus ? await dictationOnly(turn.text, turn.focus.value, turn.context.win?.kind === 'private') : false
+    const focus = turn.focus
+    const store = this.#learning(turn.context.win)
+    const host = hostOf(wc)
+    // MV-15, MV-16: tidied, with the page's names and what was learned, and fitted to the text around the caret.
+    const names = v.tidy ? await Promise.race([turn.names, new Promise<string[]>((resolve) => setTimeout(() => resolve([]), NAMES_WAIT_MS))]) : []
     if (this.#hud.turn !== turn.id) return
-    if (v.rewriteField && turn.focus && !dictated) {
-      this.#apply({ type: 'rewriting' })
-      try {
-        const { system, prompt } = rewritePrompt(turn.focus.value, turn.text)
-        text = (await this.#ctx.quick.text({ system, prompt, maxTokens: 2000 })).trim()
-        how = 'rewritten'
-      } catch (err) {
-        if (this.#hud.turn === turn.id) this.#error(voiceErrorFor(err), turn.text, err)
+    const cleaned = this.#clean(turn.text, {
+      before: focus?.before ?? null,
+      after: focus?.after ?? null,
+      ...fieldShape(focus),
+      names,
+      learned: store?.words() ?? [],
+      habits: store?.habits(host) ?? null,
+    })
+    if (cleaned.stages.length) log.debug('voice', 'dictation cleaned', { stages: cleaned.stages.join(',') })
+    const typed = cleaned.text || said
+    // DC-09: plain dictation skips the rewrite when a decision model is sure; edit requests still wait on the companion.
+    const dictated = v.rewriteField && focus ? await dictationOnly(turn.text, focus.value, turn.context.win?.kind === 'private') : false
+    if (this.#hud.turn !== turn.id) return
+    if (v.rewriteField && focus && !dictated) return this.#rewrite(turn, focus, said, typed)
+    try {
+      await insertText(wc, typed)
+      this.#apply({ type: 'inserted', how: 'typed', text: typed.trim() })
+      this.#remember(typed.trim(), turn.context.win)
+    } catch (err) {
+      return this.#error('insert-failed', said, err)
+    }
+    if (store && focus) this.#watchCorrections(wc, store, typed, focus.value, host)
+  }
+
+  /** MV-15: the model rewrites the field, within a time budget; a rewrite that adds what wasn't said never reaches it. */
+  async #rewrite(turn: Turn, focus: FocusRead, said: string, typed: string): Promise<void> {
+    const wc = turn.context.wc
+    this.#apply({ type: 'rewriting' })
+    const abort = new AbortController()
+    const timer = setTimeout(() => abort.abort(), rewriteBudget(focus.value.length))
+    let out: string
+    try {
+      const { system, prompt } = rewritePrompt(focus.value, said)
+      out = await this.#ctx.quick.text({ system, prompt, maxTokens: 2000, signal: abort.signal })
+    } catch (err) {
+      if (this.#hud.turn !== turn.id) return
+      // Out of time: the field stays as it was, and what you said can still be copied or sent.
+      if (abort.signal.aborted) return this.#error('rewrite-unsure', said, err)
+      return this.#error(voiceErrorFor(err), said, err)
+    } finally {
+      clearTimeout(timer)
+    }
+    if (this.#hud.turn !== turn.id) return
+    const check = checkRewrite(focus.value, said, out)
+    try {
+      if (check.ok) {
+        await replaceFieldText(wc, check.text)
+        this.#apply({ type: 'inserted', how: 'rewritten', text: check.text })
         return
       }
-    }
-    if (this.#hud.turn !== turn.id) return
-    try {
-      if (how === 'rewritten') await replaceFieldText(wc, text)
-      else await insertText(wc, text)
-      this.#apply({ type: 'inserted', how, text })
+      log.info('voice', 'rewrite set aside', { reason: check.reason })
+      // Dictation the model got wrong is typed as it was said; an edit it got wrong leaves the field alone.
+      if (!check.append) return this.#error('rewrite-unsure', said)
+      await insertText(wc, typed)
+      this.#apply({ type: 'inserted', how: 'typed', text: typed.trim() })
     } catch (err) {
-      this.#error('insert-failed', text, err)
+      this.#error('insert-failed', said, err)
     }
+  }
+
+  /** The learning store when learning is on and the window isn't private; null otherwise. */
+  #learning(win: WindowContext | null): LearnStore | null {
+    return this.#ctx.settings.get().voice.learn && win?.kind !== 'private' ? this.#learnStore() : null
+  }
+
+  /** MV-17: after a dictation, what the person changes in the field (only while learning is on). */
+  #watchCorrections(wc: WebContents, store: LearnStore, typed: string, fieldBefore: string, host: string | null): void {
+    const seq = ++this.#watchSeq
+    void watchField(wc).then((after) => {
+      // A newer dictation's watch has the field now; learning may have been turned off meanwhile.
+      if (seq !== this.#watchSeq || after === null || !this.#ctx.settings.get().voice.learn) return
+      const o = observe(typed, fieldBefore, after)
+      if (o) store.add(o, host)
+    })
   }
 
   async #toCompanion(text: string, win: WindowContext | null, shot: ShotResult | null): Promise<void> {
@@ -497,8 +630,8 @@ export class VoiceTurns {
       this.#apply({ type: 'target', target: p.target === 'field' ? 'companion' : 'field' })
       return
     }
-    // A command that could not be typed (no field, failed insert) can still go to the companion.
-    if (p.state === 'error' && p.error?.text && (p.error.code === 'no-field' || p.error.code === 'insert-failed')) {
+    // A command that could not be typed (no field, failed insert, a rewrite set aside) can still go to the companion.
+    if (p.state === 'error' && p.error?.text && (p.error.code === 'no-field' || p.error.code === 'insert-failed' || p.error.code === 'rewrite-unsure')) {
       const released = this.#released?.id === p.turn ? this.#released : null
       const win = released?.win ?? targetWindow(this.#ctx)
       const text = p.error.text
@@ -527,10 +660,10 @@ export class VoiceTurns {
 
   // ── payload plumbing ──
 
-  #error(code: VoiceErrorCode, text?: string, err?: unknown): void {
+  #error(code: VoiceErrorCode, text?: string, err?: unknown, hint?: MicHint): void {
     if (err) log.info('voice', 'turn failed', { code, error: errorMessage(err) })
     if (err instanceof SpeechError && (err.code === 'mic-denied' || err.code === 'speech-denied')) this.#rt.noteBlocked(err.code)
-    this.#apply({ type: 'error', code, text })
+    this.#apply({ type: 'error', code, text, ...(hint ? { hint } : {}) })
     if (!this.#ctx.float.isOpen('voice-hud')) this.#ctx.float.open('voice-hud', this.#hud)
   }
 
@@ -564,6 +697,16 @@ export class VoiceTurns {
     if (this.#countdown) clearTimeout(this.#countdown)
     this.#countdown = null
     this.#countdownKey = ''
+  }
+}
+
+/** The site a field is on, for its habits (MV-17): http(s) hosts only, never the address. */
+function hostOf(wc: WebContents): string | null {
+  try {
+    const url = new URL(wc.getURL())
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.host : null
+  } catch {
+    return null
   }
 }
 
