@@ -64,8 +64,8 @@ const conversation: SmokeCheck = {
         await press(ctx, 'button', 'Set it up')
         await ctx.chrome.until(`return document.querySelector('.wlx__workspace') ? null : true`, 10_000, 'the next step')
         const rows = ctx.settings.get().sidebar.destinations
-        // Connectors stays in More: companions already work in the sites you have open (1.3.1).
-        assert(rows.chats && rows.meetings && rows.routines && !rows.connectors && !rows.workspace && !rows.guides, `the sidebar rows weren’t set: ${JSON.stringify(rows)}`)
+        // Connectors stays in More: companions already work in the sites you have open (1.3.1). Workspace is core and always shows (ST-77).
+        assert(rows.chats && rows.meetings && rows.routines && !rows.connectors && rows.workspace && !rows.guides, `the sidebar rows weren’t set: ${JSON.stringify(rows)}`)
         const made = (await ctx.chrome.invoke<Array<{ id: string; name: string; enabled: boolean }>>('routines', 'list')).filter((r) => !routinesBefore.has(r.id))
         assert(made.length === 1 && made[0]?.name === 'Plan the week' && made[0].enabled, `the routines made: ${JSON.stringify(made)}`)
       })

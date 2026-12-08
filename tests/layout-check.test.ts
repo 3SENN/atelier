@@ -32,6 +32,7 @@ function node(p: number, box: Box): LayoutNode {
     to: 'clip',
     ws: 'normal',
     clamp: false,
+    fade: false,
     brk: false,
     inter: false,
     fs: 14,
@@ -140,6 +141,9 @@ describe('the layout checker', () => {
     expect(kinds(s)).toEqual(['text-overflow'])
     const ellipsis = snap([root, [0, { x: 0, y: 0, w: 100, h: 20, text: 'A very long title', own: true, sw: 160, ws: 'nowrap', ox: 'hidden', to: 'ellipsis' }]])
     expect(checkLayout(ellipsis)).toEqual([])
+    // DS-08: a sidebar title clips inside a row that fades its last pixels, never an ellipsis.
+    const faded = snap([root, [0, { x: 0, y: 0, w: 100, h: 20, fade: true, ox: 'hidden' }], [1, { x: 0, y: 0, w: 100, h: 20, text: 'A very long chat title', own: true, sw: 160, tw: 160, ws: 'nowrap', ox: 'hidden' }]])
+    expect(checkLayout(faded)).toEqual([])
     const scroller = snap([root, [0, { x: 0, y: 0, w: 100, h: 20, text: 'code', own: true, sw: 160, ox: 'auto' }]])
     expect(checkLayout(scroller)).toEqual([])
   })

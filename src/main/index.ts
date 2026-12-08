@@ -409,6 +409,10 @@ void app.whenReady().then(async () => {
       voiceChatTap.queue(chatId, queued)
     },
   })
+  // ST-71: turning AI off stops what is already running too, so nothing reaches a model after the switch.
+  settings.on('changed', (next, previous) => {
+    if (previous.aiEnabled && !next.aiEnabled) agent.stopAll()
+  })
   // Download events reach the running chats in their next browser_state (a private window's, private chats only).
   downloads.on('stateChange', (change, scope) => agent.stateChange(change, scope))
   const companionService = new CompanionService({ store: companion, skills, routines, connectors, memory, trash: (folder) => electronShell.trashItem(folder) })

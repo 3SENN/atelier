@@ -10,7 +10,8 @@
 // Kinds:
 //  - page-overflow: the document itself scrolls sideways.
 //  - overflow: a container that does not clip lets in-flow content spill out.
-//  - text-overflow: text runs past its box with no ellipsis (or past a clamp).
+//  - text-overflow: text runs past its box with no ellipsis (or past a clamp),
+//    unless a masked fade ends it (DS-08: tab and chat titles fade, never an ellipsis).
 //  - overlap: two in-flow siblings of a flex or grid parent whose text or
 //    controls land on each other.
 //  - offscreen: a control is partly outside the window.
@@ -52,6 +53,8 @@ export interface LayoutNode {
   ws: string
   /** -webkit-line-clamp is set. */
   clamp: boolean
+  /** It has a mask-image: its edge fades (DS-08), so text it clips ends in the fade, not abruptly. */
+  fade: boolean
   /** overflow-wrap / word-break let words break anywhere. */
   brk: boolean
   /** A control: button, link, field, tab, menu item... */
@@ -226,7 +229,10 @@ export function checkLayout(snap: LayoutSnapshot): LayoutIssue[] {
   const vpX: boolean[] = []
   const vpY: boolean[] = []
   const shown: boolean[] = []
+  // Inside a masked fade (DS-08): clipped text there fades out like an ellipsis would end it.
+  const faded: boolean[] = []
   nodes.forEach((n, i) => {
+    faded[i] = n.fade || (n.p >= 0 && faded[n.p] === true)
     if (n.p < 0 || n.pos === 'fixed') {
       clipX[i] = { lo: 0, hi: vw }
       clipY[i] = pageScrollsY ? ALL : { lo: 0, hi: vh }
@@ -255,7 +261,7 @@ export function checkLayout(snap: LayoutSnapshot): LayoutIssue[] {
       let text = false
       if (n.own) {
         // The browser says the content is wider (or taller) than the box, and the text itself is drawn past the box.
-        const overX = n.sw > n.cw + 1 && (n.tx + n.tw > n.x + n.w + 1 || n.tx < n.x - 1) && !scrolls(n.ox) && !(n.to === 'ellipsis' && CLIPS.has(n.ox))
+        const overX = n.sw > n.cw + 1 && (n.tx + n.tw > n.x + n.w + 1 || n.tx < n.x - 1) && !scrolls(n.ox) && !((n.to === 'ellipsis' || faded[i]) && CLIPS.has(n.ox))
         const overY = n.sh > n.ch + 2 && (n.ty + n.th > n.y + n.h + 1 || n.ty < n.y - 1) && !scrolls(n.oy) && !n.clamp
         if (overX || overY) {
           found.push({ kind: 'text-overflow', i, detail: spillText(n, overX, overY) })

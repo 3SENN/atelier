@@ -15,7 +15,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { nativeImage, type WebContents } from 'electron'
-import { NO_PACK_PERMISSIONS, PACK_MANIFEST_FILE, packUrl, type PackManifest } from '@shared/packs'
+import { FEATURED_PACKS, NO_PACK_PERMISSIONS, PACK_MANIFEST_FILE, packUrl, type PackManifest } from '@shared/packs'
 import { sniffImageType } from '@shared/pageTools'
 import { hasExif, hasGps } from '../intake/exif'
 import { sharedPreprocessor } from '../intake/preprocess'
@@ -253,8 +253,10 @@ async function servesTheCompanion(id: string): Promise<void> {
 
 async function featuredAdd(ctx: SmokeContext): Promise<void> {
   const { service, runtime, store } = need()
-  const featured = service.featured()
-  assert(featured.length >= 2, `the featured packs are missing (out/featured): ${featured.map((f) => f.id).join(', ')}`)
+  // The file tools; the SEO pack goes online and has its own check (packs/smoke.ts).
+  const tools = new Set(FEATURED_PACKS.filter((p) => p.category === 'tools').map((p) => p.id))
+  const featured = service.featured().filter((f) => tools.has(f.id))
+  assert(featured.length === tools.size, `the featured file tools are missing (out/featured): ${featured.map((f) => f.id).join(', ')}`)
   for (const f of featured) {
     assert(!f.added && !store.get(f.id), `${f.id} was added before anyone asked`)
     const summary = service.addFeatured(f.id)

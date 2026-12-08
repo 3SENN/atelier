@@ -87,6 +87,7 @@ const walk = (el, p) => {
     pw: (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0),
     ox: cs.overflowX, oy: cs.overflowY, disp: cs.display, pos: cs.position, to: cs.textOverflow, ws: cs.whiteSpace,
     clamp: Boolean(cs.webkitLineClamp && cs.webkitLineClamp !== 'none'),
+    fade: Boolean((cs.maskImage && cs.maskImage !== 'none') || (cs.webkitMaskImage && cs.webkitMaskImage !== 'none')),
     brk: cs.overflowWrap === 'anywhere' || cs.overflowWrap === 'break-word' || cs.wordBreak === 'break-all' || cs.wordBreak === 'break-word',
     inter: el.matches(INTERACTIVE) && el.getAttribute('role') !== 'separator', fs: parseFloat(cs.fontSize) || 0, minc: own ? widestWord(cs, own) : 0,
     tx: tb ? tb.x : round(b.left), ty: tb ? tb.y : round(b.top), tw: tb ? tb.w : round(b.width), th: tb ? tb.h : round(b.height),
