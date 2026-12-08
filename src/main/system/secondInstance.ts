@@ -5,7 +5,7 @@
 
 import { posix, win32 } from 'node:path'
 import { COMPANION_FILE_EXTENSION } from '@shared/companion'
-import { LAUNCH_AT_LOGIN_FLAG, type OsPlatform } from '@shared/system'
+import { LAUNCH_AT_LOGIN_FLAG, NEW_PRIVATE_WINDOW_FLAG, NEW_WINDOW_FLAG, type OsPlatform } from '@shared/system'
 import { isPackArchiveName } from '@shared/packs'
 import { webAppOfLaunchArg } from '@shared/webApps'
 
@@ -13,8 +13,9 @@ import { webAppOfLaunchArg } from '@shared/webApps'
 // starting it again; the single-instance lock turns that into
 // 'second-instance' with the new process's argv. parseLaunchArgs is pure:
 // http(s) and file URLs, web files to open as tabs, .ateliercompanion files for
-// the import review, and (WA-02) the app a pinned app window's taskbar
-// button opens. Other flags and anything else are ignored.
+// the import review, (WA-02) the app a pinned app window's taskbar
+// button opens, and (SH-32c) the window the taskbar's jump list asks for. Other
+// flags and anything else are ignored.
 
 export interface LaunchTargets {
   urls: string[]
@@ -23,6 +24,8 @@ export interface LaunchTargets {
   background: boolean
   /** WA-02: apps to open, by id: a pinned app window's taskbar button starts Atelier with its id. Absent when there are none. */
   webApps?: string[]
+  /** SH-32c: the jump list's New Window or New Private Window. Absent when neither came. */
+  window?: 'normal' | 'private'
 }
 
 /** Files Atelier opens as a tab, matching the file associations it registers. */
@@ -73,6 +76,11 @@ export function parseLaunchArgs(
       out.background = true
       continue
     }
+    if (arg === NEW_WINDOW_FLAG || arg === NEW_PRIVATE_WINDOW_FLAG) {
+      // Both at once asks for the private one: never a normal window where private was meant.
+      if (out.window !== 'private') out.window = arg === NEW_PRIVATE_WINDOW_FLAG ? 'private' : 'normal'
+      continue
+    }
     const webApp = webAppOfLaunchArg(arg)
     if (webApp) {
       if (!out.webApps?.includes(webApp)) out.webApps = [...(out.webApps ?? []), webApp].slice(0, MAX_LAUNCH_TARGETS)
@@ -93,6 +101,11 @@ export function parseLaunchArgs(
     else if (WEB_FILE.test(full)) out.urls.push(fileUrl(full, o.platform))
   }
   return out
+}
+
+/** SH-32c: a cold start from the jump list's New Private Window opens one once start-up's windows are there. Pure. */
+export function coldStartWindow(argv: readonly string[]): 'private' | null {
+  return argv.slice(1).some((arg) => unquote(arg) === NEW_PRIVATE_WINDOW_FLAG) ? 'private' : null
 }
 
 /** The window outside links open in: the front one unless it is private or a chat window, else the first normal one. Pure. */

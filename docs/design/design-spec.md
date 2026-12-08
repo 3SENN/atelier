@@ -433,7 +433,7 @@ The window shell covers the sidebar, the toolbar, the address pill, the bookmark
   - *Files:* new `components/sidebar/HoverCard.tsx`, `TabsSection.tsx`, `ChatsSection.tsx`, `Destinations.tsx`, `src/main/tabs.ts` (`capture`), the overlay layer ([DS-96](#ds-96)).
   - *Refines:* [SH-07](feature-spec.md#sh-07) (the upcoming-runs popover) and [SH-11](feature-spec.md#sh-11) (previewable rows).
 - <a id="ds-93"></a>**DS-93** `shell` **In-window main menu.**
-  - The footer opens a card 236 wide, left-aligned with the footer button, with its bottom 8 px above it. Radius 12, a hairline and a shadow.
+  - The footer opens a card 236 wide (276 on Windows and Linux, whose Ctrl+Shift+… shortcuts are wider than ⌘ glyphs), left-aligned with the footer button, with its bottom 8 px above it. Radius 12, a hairline and a shadow.
   - **Header block:** the profile row, a meter row (the same measure as the [DS-18](#ds-18) gauge), and one 32 px hue-filled button.
   - **Then:** 30 px rows (15 px glyphs 15 px in, labels 40 px in, chevrons or shortcut glyphs right-aligned), hairline groups with about 6 px padding, and an update row washed in the profile hue when an update exists. Submenus open as side cards in the overlay layer ([DS-96](#ds-96)).
   - The contents come from the `mainMenu` data ([SH-54](feature-spec.md#sh-54)). It opens and closes within one frame.

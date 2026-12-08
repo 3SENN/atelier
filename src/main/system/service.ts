@@ -29,7 +29,7 @@ import { linuxTrayAvailable, probeStatusNotifier } from './linuxTray'
 import { ElectronLoginItem, FakeLoginItem, unpackagedLoginItem, type LoginItemBackend } from './loginItem'
 import { firstLaunchEvents, linkWindow, parseLaunchArgs, type LaunchTargets } from './secondInstance'
 import { SystemState } from './state'
-import { Taskbar } from './taskbar'
+import { Taskbar, jumpListTasks } from './taskbar'
 import { recolourTitleBar, type TitleBarLook } from './titleBar'
 import { TRAY_IDS, TrayIcon, trayMenuItems, type TrayStatus } from './tray'
 
@@ -378,6 +378,15 @@ export class SystemRuntime {
       }
     })
     if (apps.length > 0 && targets.urls.length === 0 && targets.companionFiles.length === 0) return
+    // SH-32c: the jump list's New Window or New Private Window, in front.
+    if (targets.window) {
+      try {
+        this.#deps.windows.open(targets.window)
+      } catch (err) {
+        log.warn('system', 'The window the taskbar asked for could not open', { kind: targets.window, error: err instanceof Error ? err.message : String(err) })
+      }
+      if (targets.urls.length === 0 && targets.companionFiles.length === 0) return
+    }
     // A login launch meeting a running Atelier changes nothing.
     if (targets.urls.length === 0 && targets.companionFiles.length === 0) {
       if (!targets.background) void this.openAtelier()
@@ -457,6 +466,8 @@ export class SystemRuntime {
 
     const onSettings = (next: Settings, previous: Settings): void => {
       if (next.runInBackground !== previous.runInBackground) this.syncTray()
+      // The jump list in the new language, once i18n has switched (its own listener may run after this one).
+      if (next.appLanguage !== previous.appLanguage) setImmediate(() => this.#applyJumpList())
       if (next.layout !== previous.layout || next.profileHue !== previous.profileHue || next.theme !== previous.theme) this.#recolourAll()
     }
     this.#deps.settings.on('changed', onSettings)
@@ -496,7 +507,18 @@ export class SystemRuntime {
     }
     this.#recolourAll()
     this.syncTray()
+    this.#applyJumpList()
     this.#firstLaunch()
+  }
+
+  /** SH-32c: Windows' taskbar right-click offers New Window and New Private Window. A dev run's exe is Electron's, so only a packaged one. */
+  #applyJumpList(): void {
+    if (this.platform !== 'win32' || this.#deps.smoke || !app.isPackaged) return
+    try {
+      if (!app.setUserTasks(jumpListTasks(process.execPath, { newWindow: mainT('core.dock.newWindow'), newPrivateWindow: mainT('core.dock.newPrivateWindow') }))) log.warn('system', 'Windows kept the old taskbar tasks')
+    } catch (err) {
+      log.warn('system', 'Could not set the taskbar tasks', { error: err instanceof Error ? err.message : String(err) })
+    }
   }
 
   stop(): void {

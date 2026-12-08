@@ -7,9 +7,9 @@ import type { Bookmark } from '@shared/services'
 import type { SettingsView, TabsSnapshot } from '@shared/ipc'
 import { engineHasOwnAccount } from '@shared/engine'
 import { atelier, call, errorText } from '../../api'
-import { toast } from '../../ui'
+import { showContextMenu, toast } from '../../ui'
 import type { ShellActions } from '../shellContext'
-import { canAutoGroup, isWebUrl, sweepable, type MainMenuContext, type ShellMenuContext } from './logic/menus'
+import { canAutoGroup, isWebUrl, newTabMenu, sweepable, type MainMenuContext, type ShellMenuContext } from './logic/menus'
 import { clearTabs } from './tabActions'
 import { t } from '@shared/i18n/core'
 
@@ -70,6 +70,14 @@ export async function bookmarkAll(snapshot: TabsSnapshot, bookmarks: readonly Bo
 
 const open = (url: string): void => void call('pages', 'open', url)
 
+/** SH-32c: the New Tab row's and the strip's + right-click menu; a new tab opens where that button puts one. */
+export function openNewTabMenu(e: { clientX: number; clientY: number; currentTarget?: EventTarget | null; preventDefault(): void }, position: 'top' | 'end', focusAddress: () => void): void {
+  void showContextMenu(e, newTabMenu()).then((id) => {
+    if (id === 'new-tab') void atelier.tabs.create(undefined, { position }).then(focusAddress)
+    else if (id === 'new-window' || id === 'new-private-window') void call('windows', 'open', id === 'new-window' ? 'normal' : 'private')
+  })
+}
+
 /** Runs a background- or main-menu choice. Returns false for ids it doesn't know. */
 export function runShellMenu(id: string, deps: ShellMenuDeps): boolean {
   const { snapshot, settings, bookmarks, sidebarOpen, shell } = deps
@@ -79,6 +87,10 @@ export function runShellMenu(id: string, deps: ShellMenuDeps): boolean {
     case 'new-tab':
       // Like ⌘T: the new tab opens with the address field ready.
       void atelier.tabs.create(undefined, { position: sidebarLayout ? 'top' : 'end' }).then(shell.focusAddress)
+      return true
+    case 'new-window':
+    case 'new-private-window':
+      void call('windows', 'open', id === 'new-window' ? 'normal' : 'private')
       return true
     case 'reopen':
       void call('tabs', 'reopenClosed')

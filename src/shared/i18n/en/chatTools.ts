@@ -141,7 +141,7 @@ export const chatTools = {
   'chatTools.routineRun.deleted': 'The routine was deleted.',
   'chatTools.routineRun.started': 'Running it again. The result arrives as a new chat.',
   'chatTools.private.detail': 'Not saved anywhere. Memory is off.',
-  'chatTools.private.toggle': 'Private',
+  'chatTools.private.toggle': 'Private chat',
   'chatTools.private.toggleHint': 'A private chat isn’t saved, and memory stays off.',
   'chatTools.private.windowHint': 'Chats in a private window are always private: they aren’t saved, and memory stays off.',
   'chatTools.private.end': 'End and discard',

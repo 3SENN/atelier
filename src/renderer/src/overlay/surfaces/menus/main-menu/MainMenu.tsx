@@ -17,7 +17,7 @@ import { cx } from '../../../../ui/logic/format'
 import { CascadeMenu, MenuScrim, Popover, fromMenuModel, inChromeHost, unionBox, type Box, type KitItem } from '../../../kit'
 import type { SurfaceComponentProps } from '../../../types'
 
-// The main menu (SH-54, SH-16, DS-93): a 236 px card above the sidebar
+// The main menu (SH-54, SH-16, DS-93): a 236 px card (276 on Windows and Linux) above the sidebar
 // footer (or under the toolbar's menu button) with a local profile block,
 // then 30 px rows that cascade into side cards. Theme, accent, layout, ad
 // blocking and zoom change in place; everything else closes the menu and
@@ -86,7 +86,8 @@ export function MainMenu({ instanceId, props, anchor, anchorRect, resolve, close
       side={props.placement}
       align="start"
       gap={8}
-      width={236}
+      // DS-93: 236 on a Mac; Ctrl+Shift+N is far wider than ⇧⌘N, so Windows and Linux get room for New Private Window's whole label.
+      width={mac ? 236 : 276}
       rowHeight={30}
       label={t('menus.main.label')}
       className="mm"

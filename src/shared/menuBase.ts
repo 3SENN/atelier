@@ -510,15 +510,18 @@ export function mainMenuItems(state: MenuState, data: MenuData, owners?: Map<str
   const group = (id: string, items: MenuItemModel[]): MenuItemModel[] => (items.length ? [sep(id), ...items] : [])
   return [
     ...profile,
+    // SH-32c: new tabs and windows first, a private window among them, as in other browsers; not tucked inside Tabs.
+    ...group('main-0', [
+      cmd('new-tab', t('menus.main.newTab'), { icon: 'plus' }),
+      cmd('new-window', t('menus.main.newWindow'), { icon: 'square-plus' }),
+      cmd('new-private-window', t('menus.main.newPrivateWindow'), { icon: 'eye-off' }),
+    ]),
     ...group('main-1', [
       {
         id: 'tabs-menu',
         label: t('menus.main.tabs'),
         icon: 'tabs',
         submenu: [
-          cmd('new-tab', t('menus.main.newTab')),
-          cmd('new-window', t('menus.main.newWindow')),
-          cmd('new-private-window', t('menus.main.newPrivateWindow')),
           cmd('search-tabs-chats', t('menus.main.searchTabsChats')),
           sep('main-tabs-1'),
           cmd('reopen-closed', t('menus.file.reopenClosed')),

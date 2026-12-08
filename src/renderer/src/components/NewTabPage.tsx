@@ -405,6 +405,9 @@ export function NewTabPage({ tabId, onAsk }: NewTabPageProps) {
           {/* The start tray (DS-108) and the ideas card (DS-109); the floor keeps clear of this slot. */}
           <div ref={below} className="nt__below">
             {ai && <ChipTray />}
+            {/* CH-30, SH-32c: Private chat and Private window, under the tray where they're seen, above the ideas.
+                With AI off only Private window stays: it's the browser's own (ST-71). */}
+            <NewTabPrivateToggle on={privateChat} onChange={setPrivateChat} chat={ai} />
             {/* SH-32b: a private window says what private does, in place of ideas and pack cards (packs never run there). */}
             {isPrivateWindow() ? (
               <PrivateWindowCard />
@@ -430,8 +433,6 @@ export function NewTabPage({ tabId, onAsk }: NewTabPageProps) {
               </>
             )}
           </div>
-          {/* CH-30 */}
-          {ai && <NewTabPrivateToggle on={privateChat} onChange={setPrivateChat} />}
           {ai && <Nudges />}
         </StartComposer>
         {slots.length > 1 && <p className="ui-sr-only">{tr('tabs.newTab.switchHint')}</p>}

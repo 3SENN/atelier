@@ -4,7 +4,7 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { ReactNode } from 'react'
-import { AppWindow, Bookmark, CircleArrowUp, CircleHelp, Download, Folder, Globe, History, KeyRound, Menu, Package, Palette, Puzzle, Settings, Share, UserRound, Wrench } from 'lucide-react'
+import { AppWindow, Bookmark, CircleArrowUp, CircleHelp, Download, EyeOff, Folder, Globe, History, KeyRound, Menu, Package, Palette, Plus, Puzzle, Settings, Share, SquarePlus, UserRound, Wrench } from 'lucide-react'
 import type { MenuItemModel } from '@shared/menuModel'
 import { formatShortcut } from '../../ui/logic/shortcut'
 import type { KitItem } from './types'
@@ -14,6 +14,10 @@ import type { KitItem } from './types'
 
 /** Glyphs for the icon names menu models use (lucide, design-spec choices). Unknown names draw no glyph. */
 const ICONS: Record<string, () => ReactNode> = {
+  plus: () => <Plus />,
+  'square-plus': () => <SquarePlus />,
+  // SH-32: the private window's own glyph, as on its Private badge.
+  'eye-off': () => <EyeOff />,
   tabs: () => <AppWindow />,
   bookmark: () => <Bookmark />,
   history: () => <History />,

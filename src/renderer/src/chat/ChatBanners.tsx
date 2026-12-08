@@ -4,7 +4,7 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useState, type ReactElement } from 'react'
-import { CalendarClock, CornerUpLeft, EyeOff, FileInput, Play, ShieldOff } from 'lucide-react'
+import { CalendarClock, CornerUpLeft, EyeOff, FileInput, MessageSquareLock, Play, ShieldOff } from 'lucide-react'
 import type { ApprovalMode } from '@shared/agentTools'
 import type { ChatSummary } from '@shared/chats'
 import { chatUrl, routineUrl } from '@shared/url'
@@ -133,7 +133,7 @@ export function PrivateBanner({ chatId, state, onDiscarded }: { chatId: string; 
   const hasContent = state.log.items.length > 0
   return (
     <section className="cd-banner cd-banner--private" aria-label={t('chatTools.private.label')}>
-      <EyeOff size={16} className="cd-banner__icon" aria-hidden="true" />
+      <MessageSquareLock size={16} className="cd-banner__icon" aria-hidden="true" />
       <div className="cd-banner__text">
         <p className="cd-banner__title">{t('chatTools.private.label')}</p>
         <p className="cd-banner__meta">{t('chatTools.private.detail')}</p>
@@ -267,7 +267,7 @@ export function PrivateToggle({ chatId, state, onChangeChat }: { chatId: string;
   return (
     <div className="cd-private-row">
       <button type="button" className="cd-private-toggle" aria-pressed={on} disabled={busy} title={t('chatTools.private.toggleHint')} onClick={() => void flip()}>
-        <EyeOff size={14} aria-hidden="true" />
+        <MessageSquareLock size={14} aria-hidden="true" />
         {t('chatTools.private.toggle')}
       </button>
     </div>
@@ -280,7 +280,7 @@ export function PrivateHeaderChip({ summary }: { summary: ChatSummary | null }):
   if (!summary?.private) return null
   return (
     <span className="cd-head-chip" title={t('chatTools.private.detail')}>
-      <EyeOff size={12} aria-hidden="true" />
+      <MessageSquareLock size={12} aria-hidden="true" />
       {t('chatTools.private.label')}
     </span>
   )
@@ -292,7 +292,7 @@ function LockedPrivateToggle(): ReactElement {
   return (
     <div className="cd-private-row">
       <button type="button" className="cd-private-toggle" aria-pressed={true} aria-disabled={true} data-locked="true" title={t('chatTools.private.windowHint')}>
-        <EyeOff size={14} aria-hidden="true" />
+        <MessageSquareLock size={14} aria-hidden="true" />
         {t('chatTools.private.toggle')}
       </button>
     </div>
@@ -300,15 +300,22 @@ function LockedPrivateToggle(): ReactElement {
 }
 
 /** CH-30 on the new tab: the same toggle, held by the page until you send. */
-export function NewTabPrivateToggle({ on, onChange }: { on: boolean; onChange(on: boolean): void }): ReactElement | null {
+export function NewTabPrivateToggle({ on, onChange, chat = true }: { on: boolean; onChange(on: boolean): void; /** ST-71: false with AI off: no Private chat, only Private window. */ chat?: boolean }): ReactElement | null {
   const t = useT()
   // SH-32b: a private window's new tab already says its chats are always private (PrivateWindowCard).
   if (isPrivateWindow()) return null
   return (
     <div className="cd-private-row">
-      <button type="button" className="cd-private-toggle" aria-pressed={on} title={t('chatTools.private.toggleHint')} onClick={() => onChange(!on)}>
+      {chat && (
+        <button type="button" className="cd-private-toggle" aria-pressed={on} title={t('chatTools.private.toggleHint')} onClick={() => onChange(!on)}>
+          <MessageSquareLock size={14} aria-hidden="true" />
+          {t('chatTools.private.toggle')}
+        </button>
+      )}
+      {/* SH-32c: private browsing, beside the private chat and never mistaken for it: it opens a private window. */}
+      <button type="button" className="cd-private-window" title={t('core.privateWindow.openHint')} onClick={() => void call('windows', 'open', 'private').catch(fail)}>
         <EyeOff size={14} aria-hidden="true" />
-        {t('chatTools.private.toggle')}
+        {t('core.privateWindow.open')}
       </button>
     </div>
   )

@@ -25,6 +25,7 @@ import { activateTab, clearTabs, openSplitRowMenu, openTabMenu } from './tabActi
 import { RowMark, TabIcon, agentColorVars, cssVars } from './util'
 import { useClosingSoon } from './hooks'
 import { sweepable } from './logic/menus'
+import { openNewTabMenu } from './shellMenu'
 
 interface RowHandlers {
   snapshot: TabsSnapshot
@@ -263,6 +264,7 @@ export function NewTabRow({ focusable }: { focusable: boolean }): ReactElement {
       data-sidebar-row
       tabIndex={focusable ? 0 : -1}
       onClick={() => void atelier.tabs.create(undefined, { position: 'top' }).then(shell.focusAddress)}
+      onContextMenu={(e) => openNewTabMenu(e, 'top', shell.focusAddress)}
       title={t('tabs.sidebarTabs.newTabT')}
     >
       <span className="side-row__icon">

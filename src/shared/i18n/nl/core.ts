@@ -105,6 +105,8 @@ export const core = {
   'core.shortcutGroup.help': 'Help',
   'core.shortcutGroup.runtime': 'Extensies',
   'core.privateWindow.label': 'Privévenster: als je het sluit, wordt vergeten wat je hier deed',
+  'core.privateWindow.open': 'Privévenster',
+  'core.privateWindow.openHint': 'Opent een privévenster. Als je het sluit, wordt vergeten wat je daar deed.',
   'core.quit.detail': '{count, plural, =0 {Er loopt niets.} one {Er is nog een chat of routine bezig.} other {Er zijn nog # chats of routines bezig.}}',
   'core.quit.confirm': 'Stop',
   'core.quit.cancel': 'Annuleer',

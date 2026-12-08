@@ -134,7 +134,7 @@ export const chatTools = {
   'chatTools.routineRun.deleted': 'De routine is verwijderd.',
   'chatTools.routineRun.started': 'Wordt opnieuw uitgevoerd. Het resultaat komt als een nieuwe chat.',
   'chatTools.private.detail': 'Nergens bewaard. Geheugen staat uit.',
-  'chatTools.private.toggle': 'Privé',
+  'chatTools.private.toggle': 'Privéchat',
   'chatTools.private.toggleHint': 'Een privéchat wordt niet bewaard, en het geheugen blijft uit.',
   'chatTools.private.windowHint': 'Chats in een privévenster zijn altijd privé: ze worden niet bewaard, en het geheugen blijft uit.',
   'chatTools.private.end': 'Beëindig en gooi weg',

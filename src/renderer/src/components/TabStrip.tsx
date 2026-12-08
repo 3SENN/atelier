@@ -24,7 +24,7 @@ import { isSelected } from './sidebar/logic/selection'
 import { stripDensity, stripScroll, stripTabWidth } from './sidebar/logic/strip'
 import { NO_FINISHED, stepFinished, unreadTabIds } from './sidebar/logic/stripUnread'
 import { NumberHints } from './sidebar/NumberHints'
-import { runShellMenu, shellMenuContext } from './sidebar/shellMenu'
+import { openNewTabMenu, runShellMenu, shellMenuContext } from './sidebar/shellMenu'
 import { useRecentTabsSwitcher } from './sidebar/switcher'
 import { activateTab, openTabMenu, runTextDrop } from './sidebar/tabActions'
 import { cardEvents, cardFor, keepFromCard, tabMark } from './sidebar/TabsSection'
@@ -332,7 +332,7 @@ export function TabStrip(props: TabStripProps): ReactElement {
           if (item.kind !== 'tab') return null
           return tabEl(item.tab, item.groupId ? (groups.get(item.groupId) ?? null) : null)
         })}
-        <button type="button" className="tabstrip__new" aria-label={t('tabs.strip.newTab')} title={t('tabs.tabStrip.t', { value: t('tabs.strip.newTab') })} onClick={() => void atelier.tabs.create(undefined, { position: 'end' }).then(shell.focusAddress)}>
+        <button type="button" className="tabstrip__new" aria-label={t('tabs.strip.newTab')} title={t('tabs.tabStrip.t', { value: t('tabs.strip.newTab') })} onClick={() => void atelier.tabs.create(undefined, { position: 'end' }).then(shell.focusAddress)} onContextMenu={(e) => openNewTabMenu(e, 'end', shell.focusAddress)}>
           <Plus size={16} aria-hidden />
         </button>
       </div>

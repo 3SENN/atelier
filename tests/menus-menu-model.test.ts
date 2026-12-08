@@ -150,10 +150,19 @@ describe('the main menu', () => {
 
   it('holds the SH-54 sections, with the special rows the popover draws', () => {
     const top = mainMenuItems(state(), data()).filter((i) => i.type !== 'separator').map((i) => i.id)
-    expect(top).toEqual(['tabs-menu', 'bookmarks-menu', 'history-menu', 'open-downloads', 'appearance', 'save-share-menu', 'more-tools-menu', 'default-browser', 'help-menu', 'open-settings'])
+    expect(top).toEqual(['new-tab', 'new-window', 'new-private-window', 'tabs-menu', 'bookmarks-menu', 'history-menu', 'open-downloads', 'appearance', 'save-share-menu', 'more-tools-menu', 'default-browser', 'help-menu', 'open-settings'])
     const tools = flattenMenu(mainMenuItems(state(), data()))
     expect(tools.find((i) => i.id === 'adblock')).toMatchObject({ variant: 'switch', checked: true })
     expect(tools.some((i) => i.id === MAIN_MENU_SPECIAL.zoom)).toBe(true)
+  })
+
+  it('puts New Tab, New Window and New Private Window first, with their shortcuts, and not inside Tabs (SH-32c)', () => {
+    const items = mainMenuItems(state(), data())
+    const first = items.filter((i) => i.type !== 'separator').slice(0, 3)
+    expect(first.map((i) => [i.commandId, i.icon])).toEqual([['new-tab', 'plus'], ['new-window', 'square-plus'], ['new-private-window', 'eye-off']])
+    expect(first.every((i) => typeof i.accelerator === 'string' && i.accelerator.length > 0)).toBe(true)
+    const tabs = items.find((i) => i.id === 'tabs-menu')?.submenu ?? []
+    expect(tabs.some((i) => i.commandId === 'new-private-window' || i.commandId === 'new-tab' || i.commandId === 'new-window')).toBe(false)
   })
 
   it('lists the last eight pages, or an empty state', () => {

@@ -102,6 +102,8 @@ export const core = {
   'core.shortcutGroup.help': 'Help',
   'core.shortcutGroup.runtime': 'Extensions',
   'core.privateWindow.label': 'Private window: when you close it, what you did here is forgotten',
+  'core.privateWindow.open': 'Private window',
+  'core.privateWindow.openHint': 'Opens a private window. When you close it, what you did there is forgotten.',
   'core.quit.detail': '{count, plural, =0 {Nothing is running.} one {A chat or routine is still working.} other {# chats or routines are still working.}}',
   'core.quit.confirm': 'Quit',
   'core.quit.cancel': 'Cancel',

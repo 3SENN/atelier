@@ -89,6 +89,7 @@ import { OverlayHost } from './overlayHost'
 import { uiOriginOf } from '@shared/url'
 import { TabRegistry } from './tabRegistry'
 import { WindowManager } from './windows'
+import { coldStartWindow } from './system/secondInstance'
 import { mainT } from './i18n/mainT'
 import { appRoot } from './resources'
 
@@ -1077,6 +1078,14 @@ void app.whenReady().then(async () => {
     if (!target.window.isDestroyed()) target.window.show()
   }
   for (const url of openedUrls.splice(0)) openExternalUrl(url)
+  // SH-32c: started from the taskbar's New Private Window: the usual windows, then a private one in front.
+  if (!smoke && coldStartWindow(process.argv) === 'private') {
+    try {
+      windowManager.open('private')
+    } catch (err) {
+      log.warn('system', 'The private window the taskbar asked for could not open', { error: err instanceof Error ? err.message : String(err) })
+    }
+  }
 
   if (smoke) {
     const code = await runSmoke({

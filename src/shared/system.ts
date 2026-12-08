@@ -61,6 +61,10 @@ export type SystemEvent = { type: 'login-item'; state: LoginItemState }
 /** The argument a launch at login carries (Windows Run key, Linux autostart), so Atelier can start without a window. */
 export const LAUNCH_AT_LOGIN_FLAG = '--background'
 
+/** SH-32c: what the Windows taskbar's jump list starts Atelier with: New Window, and New Private Window. */
+export const NEW_WINDOW_FLAG = '--atelier-new-window'
+export const NEW_PRIVATE_WINDOW_FLAG = '--atelier-new-private-window'
+
 /** The Linux desktop entry the installer adds (executableName `atelier`); xdg-settings and autostart name it. */
 export const LINUX_DESKTOP_ENTRY = 'atelier.desktop'
 

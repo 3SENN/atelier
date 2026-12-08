@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 import type { ChatSummary } from '../src/shared/chats'
 import type { TabInfo } from '../src/shared/ipc'
 import { fullAddress, middleEllipsis, pillParts } from '../src/renderer/src/components/address'
-import { addressMenu, backgroundMenu, chatCounts, chatMenu, mainMenu, sweepable, tabMenu } from '../src/renderer/src/components/sidebar/logic/menus'
+import { addressMenu, backgroundMenu, chatCounts, chatMenu, mainMenu, newTabMenu, sweepable, tabMenu } from '../src/renderer/src/components/sidebar/logic/menus'
 import { chatLeavesAt, closeChat, closeQuietChats, initialOpenChats, openChat, parseOpenChats, reopenChats, reorderChat, SEED_RECENT, syncOpenChats } from '../src/renderer/src/components/sidebar/logic/openChats'
 import { closingSoonMap } from '../src/renderer/src/components/sidebar/logic/cues'
 import {
@@ -382,6 +382,14 @@ describe('menus', () => {
     expect(many.map((i) => i.id)).not.toContain('close')
   })
 
+  it('offers a tab, a window or a private window on New Tab’s right-click (SH-32c)', () => {
+    expect(newTabMenu().map((i) => [i.id, i.label, i.accelerator])).toEqual([
+      ['new-tab', 'New Tab', 'CmdOrCtrl+T'],
+      ['new-window', 'New Window', 'CmdOrCtrl+N'],
+      ['new-private-window', 'New Private Window', 'CmdOrCtrl+Shift+N'],
+    ])
+  })
+
   it('reflects layout, theme and state in the background and main menus', () => {
     const ctx = { layout: 'sidebar' as const, sidebarOpen: true, theme: 'dark' as const, closedCount: 0, unpinnedCount: 0, bookmarkable: 3 }
     const bg = backgroundMenu(ctx)
@@ -398,6 +406,12 @@ describe('menus', () => {
     expect(main.some((i) => i.id === 'api-key')).toBe(true)
     expect(main.find((i) => i.id === 'bookmark')?.enabled).toBe(false)
     expect(main.find((i) => i.id === 'bookmarks-bar')?.submenu?.find((i) => i.id === 'bar-newtab')?.checked).toBe(true)
+    // SH-32c: a private window right after New Tab, in both.
+    for (const menu of [bg, main]) {
+      const ids = menu.map((i) => i.id)
+      expect(ids[ids.indexOf('new-tab') + 1]).toBe('new-private-window')
+      expect(menu.find((i) => i.id === 'new-private-window')).toMatchObject({ label: 'New Private Window', accelerator: 'CmdOrCtrl+Shift+N' })
+    }
     expect(main.some((i) => i.id === 'first-week')).toBe(true)
     expect(mainMenu({ ...ctx, hasApiKey: true, bookmarksBar: 'newtab', canBookmark: false }).some((i) => i.id === 'api-key')).toBe(false)
     // No account or plan items.

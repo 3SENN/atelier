@@ -458,6 +458,8 @@ export const tabs = {
   'tabs.sidebarMenus.never': 'Never',
   'tabs.sidebarMenus.newChatBesidePage': 'New Chat Beside Page',
   'tabs.sidebarMenus.newTab': 'New Tab',
+  'tabs.sidebarMenus.newWindow': 'New Window',
+  'tabs.sidebarMenus.newPrivateWindow': 'New Private Window',
   'tabs.sidebarMenus.newTabBelow': 'New Tab Below',
   'tabs.sidebarMenus.noOtherTabs': 'No other tabs',
   'tabs.sidebarMenus.onNewTabsOnly': 'On New Tabs Only',

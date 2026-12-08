@@ -4,7 +4,7 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest'
-import { MAX_LAUNCH_TARGETS, fileUrl, firstLaunchEvents, linkWindow, parseLaunchArgs } from '../src/main/system/secondInstance'
+import { MAX_LAUNCH_TARGETS, coldStartWindow, fileUrl, firstLaunchEvents, linkWindow, parseLaunchArgs } from '../src/main/system/secondInstance'
 
 // The second-instance argv parsing: URLs, web files,
 // companion files, quoted paths, and flags ignored.
@@ -31,6 +31,14 @@ describe('parseLaunchArgs', () => {
   it('takes the app a pinned app window relaunches (WA-02), once, and refuses anything that isn’t an app id', () => {
     const out = parseLaunchArgs(['Atelier.exe', '--atelier-web-app=3f2a9c1e-77b0-4c55-9d1a-0c6f1b2e4d10', '--atelier-web-app=3f2a9c1e-77b0-4c55-9d1a-0c6f1b2e4d10', '--atelier-web-app=../../x', '--atelier-web-app='], windows)
     expect(out).toEqual({ urls: [], companionFiles: [], background: false, webApps: ['3f2a9c1e-77b0-4c55-9d1a-0c6f1b2e4d10'] })
+  })
+
+  it('takes the window the taskbar’s jump list asks for, and private wins over normal (SH-32c)', () => {
+    expect(parseLaunchArgs(['C:\\Atelier\\Atelier.exe', '--atelier-new-window'], windows)).toEqual({ urls: [], companionFiles: [], background: false, window: 'normal' })
+    expect(parseLaunchArgs(['C:\\Atelier\\Atelier.exe', '"--atelier-new-private-window"'], windows).window).toBe('private')
+    expect(parseLaunchArgs(['atelier', '--atelier-new-private-window', '--atelier-new-window'], posix).window).toBe('private')
+    expect(parseLaunchArgs(['atelier', '--atelier-new-window', '--atelier-new-private-window'], posix).window).toBe('private')
+    expect(parseLaunchArgs(['atelier', '--new-private-window', 'https://a.test'], posix)).toEqual({ urls: ['https://a.test/'], companionFiles: [], background: false })
   })
 
   it('opens web files as file URLs and sends .ateliercompanion files to the import review', () => {
@@ -97,6 +105,14 @@ describe('a Windows or Linux cold start', () => {
       { event: 'open-url', value: 'https://example.com/' },
       { event: 'open-file', value: 'C:\\me\\Ada.ateliercompanion' },
     ])
+  })
+
+  it('opens a private window after start-up only when the jump list asked for one (SH-32c)', () => {
+    expect(coldStartWindow(['C:\\Atelier\\Atelier.exe', '--atelier-new-private-window'])).toBe('private')
+    expect(coldStartWindow(['C:\\Atelier\\Atelier.exe', '--atelier-new-window'])).toBeNull()
+    expect(coldStartWindow(['C:\\Atelier\\Atelier.exe'])).toBeNull()
+    // argv[0] is the executable, whatever its name.
+    expect(coldStartWindow(['--atelier-new-private-window'])).toBeNull()
   })
 
   it('has nothing to send for a plain start', () => {

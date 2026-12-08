@@ -4,7 +4,7 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest'
-import { pickOverlay, shouldFlash } from '../src/main/system/taskbar'
+import { jumpListTasks, pickOverlay, shouldFlash } from '../src/main/system/taskbar'
 
 // The Windows taskbar overlay priority (ST-09) and the flash rule.
 
@@ -39,5 +39,17 @@ describe('shouldFlash', () => {
     expect(shouldFlash({ needsYou: 0, unread: 0 }, { needsYou: 1, unread: 0 }, true)).toBe(false)
     expect(shouldFlash({ needsYou: 2, unread: 0 }, { needsYou: 1, unread: 0 }, false)).toBe(false)
     expect(shouldFlash({ needsYou: 1, unread: 0 }, { needsYou: 1, unread: 5 }, false)).toBe(false)
+  })
+})
+
+describe('the Windows jump list (SH-32c)', () => {
+  it('offers New Window and New Private Window, each starting Atelier with its flag', () => {
+    const exe = 'C:\\Users\\me\\AppData\\Local\\Programs\\Atelier\\Atelier.exe'
+    const tasks = jumpListTasks(exe, { newWindow: 'New Window', newPrivateWindow: 'New Private Window' })
+    expect(tasks.map((t) => [t.title, t.arguments])).toEqual([
+      ['New Window', '--atelier-new-window'],
+      ['New Private Window', '--atelier-new-private-window'],
+    ])
+    expect(tasks.every((t) => t.program === exe && t.iconPath === exe && t.iconIndex === 0)).toBe(true)
   })
 })

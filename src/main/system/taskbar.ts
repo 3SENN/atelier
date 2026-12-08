@@ -5,7 +5,7 @@
 
 import { BrowserWindow, app, nativeImage } from 'electron'
 import type { AttentionState } from '@shared/notifications'
-import type { OsPlatform, TaskbarOverlayKind } from '@shared/system'
+import { NEW_PRIVATE_WINDOW_FLAG, NEW_WINDOW_FLAG, type OsPlatform, type TaskbarOverlayKind } from '@shared/system'
 import { mainT } from '../i18n/mainT'
 import { log } from '../log'
 
@@ -34,6 +34,16 @@ export function pickOverlay(state: AttentionState, images: OverlayImages): (Over
 /** Flash when a new approval arrives while no Atelier window has focus. Pure. */
 export function shouldFlash(previous: AttentionState, next: AttentionState, focused: boolean): boolean {
   return !focused && next.needsYou > previous.needsYou
+}
+
+/**
+ * SH-32c: the Windows jump list's tasks (the taskbar button's right-click menu), as Chrome and Edge
+ * offer them: New Window and New Private Window. Each starts Atelier again; the single-instance lock
+ * hands it to the running one (secondInstance.ts). Pure.
+ */
+export function jumpListTasks(exe: string, labels: { newWindow: string; newPrivateWindow: string }): Electron.Task[] {
+  const task = (args: string, title: string): Electron.Task => ({ program: exe, arguments: args, title, description: title, iconPath: exe, iconIndex: 0 })
+  return [task(NEW_WINDOW_FLAG, labels.newWindow), task(NEW_PRIVATE_WINDOW_FLAG, labels.newPrivateWindow)]
 }
 
 export class Taskbar {

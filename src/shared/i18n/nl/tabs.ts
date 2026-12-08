@@ -431,6 +431,8 @@ export const tabs = {
   'tabs.sidebarMenus.never': 'Nooit',
   'tabs.sidebarMenus.newChatBesidePage': 'Nieuwe chat naast pagina',
   'tabs.sidebarMenus.newTab': 'Nieuw tabblad',
+  'tabs.sidebarMenus.newWindow': 'Nieuw venster',
+  'tabs.sidebarMenus.newPrivateWindow': 'Nieuw privévenster',
   'tabs.sidebarMenus.newTabBelow': 'Nieuw tabblad eronder',
   'tabs.sidebarMenus.noOtherTabs': 'Geen andere tabbladen',
   'tabs.sidebarMenus.onNewTabsOnly': 'Alleen op nieuwe tabbladen',

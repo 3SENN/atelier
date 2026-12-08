@@ -305,6 +305,8 @@ function themeItems({ theme }: ShellMenuContext): MenuItemSpec[] {
 export function backgroundMenu(ctx: ShellMenuContext): MenuItemSpec[] {
   return [
     { id: 'new-tab', label: t('tabs.sidebarMenus.newTab'), accelerator: 'CmdOrCtrl+T' },
+    // SH-32c: private browsing is one right-click away, next to New Tab.
+    { id: 'new-private-window', label: t('tabs.sidebarMenus.newPrivateWindow'), accelerator: 'CmdOrCtrl+Shift+N' },
     { id: 'reopen', label: t('tabs.sidebarMenus.reopenClosedTab'), accelerator: 'CmdOrCtrl+Shift+T', enabled: ctx.closedCount > 0 },
     { id: 'bookmark-all', label: ctx.bookmarkable > 1 ? t('tabs.sidebarMenus.bookmarkTabs', { bookmarkable: ctx.bookmarkable }) : t('tabs.sidebarMenus.bookmarkAllTabs'), enabled: ctx.bookmarkable > 0 },
     { id: 'close-all', label: t('tabs.sidebarMenus.closeAllTabs'), enabled: ctx.unpinnedCount > 0 },
@@ -335,6 +337,15 @@ export interface MainMenuContext extends ShellMenuContext {
   canBookmark: boolean
 }
 
+/** SH-32c: right-clicking New Tab (the sidebar row or the strip's +): a tab, a window or a private window. */
+export function newTabMenu(): MenuItemSpec[] {
+  return [
+    { id: 'new-tab', label: t('tabs.sidebarMenus.newTab'), accelerator: 'CmdOrCtrl+T' },
+    { id: 'new-window', label: t('tabs.sidebarMenus.newWindow'), accelerator: 'CmdOrCtrl+N' },
+    { id: 'new-private-window', label: t('tabs.sidebarMenus.newPrivateWindow'), accelerator: 'CmdOrCtrl+Shift+N' },
+  ]
+}
+
 /** The profile row's menu as a native menu (the popover is the usual form). No account or plan items. */
 export function mainMenu(ctx: MainMenuContext): MenuItemSpec[] {
   return [
@@ -342,6 +353,7 @@ export function mainMenu(ctx: MainMenuContext): MenuItemSpec[] {
     ...(ctx.hasApiKey ? [] : [{ id: 'api-key', label: t('tabs.sidebarMenus.addYourApiKey') }]),
     sep(1),
     { id: 'new-tab', label: t('tabs.sidebarMenus.newTab'), accelerator: 'CmdOrCtrl+T' },
+    { id: 'new-private-window', label: t('tabs.sidebarMenus.newPrivateWindow'), accelerator: 'CmdOrCtrl+Shift+N' },
     { id: 'new-chat-beside', label: t('tabs.sidebarMenus.newChatBesidePage'), accelerator: 'CmdOrCtrl+Shift+E' },
     { id: 'reopen', label: t('tabs.sidebarMenus.reopenClosedTab'), accelerator: 'CmdOrCtrl+Shift+T', enabled: ctx.closedCount > 0 },
     sep(2),
