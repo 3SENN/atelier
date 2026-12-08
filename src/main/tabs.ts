@@ -108,6 +108,8 @@ export interface TabManagerEvents {
   moved: [tab: Tab, index: number]
   navigated: [tab: Tab, nav: { url: string; mainFrame: boolean; inPage: boolean }]
   'zoom-changed': [tab: Tab, percent: number]
+  /** The chrome's own sheet or dialog covers the pages (they show as stills under it), or stops covering them. */
+  covered: [covered: boolean]
 }
 
 // Merged into TabManagerEvents
@@ -776,9 +778,17 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
 
   /** Hides pages while a chrome overlay or the peek needs to be on top. */
   setHidden(reason: string, hidden: boolean): void {
+    const was = this.#coveredByChrome()
     if (hidden) this.#hiddenReasons.add(reason)
     else this.#hiddenReasons.delete(reason)
     this.#applyLayout()
+    const now = this.#coveredByChrome()
+    if (now !== was) this.emit('covered', now)
+  }
+
+  /** The chrome's own sheet or dialog is over the pages: its cover in the overlay, or the older hide-the-pages channel. */
+  #coveredByChrome(): boolean {
+    return this.#hiddenReasons.has('overlay-cover') || this.#hiddenReasons.has('overlay')
   }
 
   isHidden(): boolean {

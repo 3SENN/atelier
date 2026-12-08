@@ -145,6 +145,10 @@ export type AgentToolsEvent =
   | import('./browserSteps').BrowserStepsCard
   /** propose_pack (docs/packs.md): a draft ready for the person to review; the card opens the review, nothing waits on it. */
   | { type: 'pack-proposed'; id: string; packId: string; name: string; version: string; note: string; permissions: import('./packs').PackPermissionLine[] }
+  /** create_pack (docs/studio.md): a draft exists; the card opens it in the Studio, beside this chat. */
+  | { type: 'pack-draft'; id: string; packId: string; name: string }
+  /** test_pack took pictures (docs/studio.md › Checks): the card shows them, read from the draft's kept run. */
+  | { type: 'pack-tested'; id: string; packId: string; name: string; run: string; ok: boolean; app: string | null; count: number }
 
 /** Which skill a `/skill` message expanded (SK-04), carried on `user-message`. */
 export interface UserMessageSkill {

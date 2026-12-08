@@ -13,7 +13,7 @@
 import { BRAND_NAME } from '@shared/branding'
 import { PACK_DESIGN_NOTES } from '@shared/appDesign'
 
-export const GUIDE_TOPICS = ['apps', 'design', 'kit', 'cast', 'ai', 'servers', 'local-server', 'worlds', 'services', 'files', 'assets', 'notifications', 'sharing'] as const
+export const GUIDE_TOPICS = ['apps', 'design', 'content', 'kit', 'cast', 'ai', 'servers', 'connections', 'local-server', 'worlds', 'services', 'files', 'assets', 'notifications', 'sharing'] as const
 export type GuideTopic = (typeof GUIDE_TOPICS)[number]
 
 /** The largest a part may be: under the point where a long tool result is cut. */
@@ -33,6 +33,15 @@ contributes.apps: [{ id, name, root (folder, default "app"), entry (page in root
 - Files in root may have spaces and & ' ( ) + , ! @ [ ] ~ = in their names. Limits for a pack with an app: 5,000 files, 50 MB each, 300 MB.`,
 
   design: PACK_DESIGN_NOTES,
+
+  content: `CONTENT THE PERSON CHANGES WITHOUT CODE (an app's content; docs: studio.md › Edit mode and notes)
+On the app: content: [{ id: "title", name: "Title", type: "text", default: "Quiz night" }, { id: "accent", name: "Colour", type: "color", default: "#e8573d" }, { id: "rounds", name: "Rounds", type: "number", default: 3, min: 1, max: 10 }, { id: "hero", name: "Picture", type: "image", default: "img/hero.png" }, { id: "questions", name: "Questions", type: "list", default: ["Which planet is red?"] }]
+- Types: text (500 characters), longText, number (min, max, step), switch, choice (options: ["grid", "list"]), color ("#rrggbb"), image (a file under the app's root, or ""), link (https, http, mailto, tel or a path in the app), list (of text). Up to 40 an app; ids lowercase (a-z, 0-9, -) and used once; description? says what a field is for; every default must fit its type (test_pack checks).
+- Make a field of what a person would want to change: titles, words, colours, pictures, questions, rounds, links. Not state the app keeps while it runs (that is atelier.storage).
+- ${BRAND_NAME} fills the page, with nothing to import: <h1 data-atelier-content="title">, <img data-atelier-content="hero" alt="…">, <ul data-atelier-content="questions"> (an li per item), <a data-atelier-content="site">, an input's value; a switch shows or hides its element. Colours, numbers and pictures are CSS variables on <html>: color: var(--content-accent); background-image: var(--content-hero). Switches and choices are attributes: html[data-content-layout="grid"]. Elements added later are filled too.
+- In code: atelier.content.get('rounds'), atelier.content.all(), atelier.content.onChange((values) => …). A change reaches the open page without a reload, so a canvas or game reads the values when it draws, or redraws in onChange.
+- The person changes them in edit mode (Edit in the app; Edit this app on the right-click menu): click text to edit it in place, click a picture to pick another, the rest in the Content sheet. In a draft their edit changes the default in the manifest, as a change by You. Keep the element that shows a field simple (its own text, no children), so it can be edited in place.
+- In the Studio the person can also pin notes on the running draft and send them to you: one message with each note, the element it points at, and pictures with the pins. Change what they ask, then test_pack.`,
 
   kit: `THE ATELIER KIT (kit: 1 on the app)
 Import map names: "three" (0.186.1), "three/addons/…" (loaders/GLTFLoader.js, libs/meshopt_decoder.module.js, utils/BufferGeometryUtils.js, utils/SkeletonUtils.js, controls/OrbitControls.js), "atelier-kit/…".
@@ -84,6 +93,15 @@ Calls run on the person's engine (their API key, or another engine they set up);
 - Developing from a folder (Load a folder…): its .env and .env.local fill env values and secrets with the same names (only those; other lines are never read), and the app may reach localhost and 127.0.0.1 without listing them. Neither file is read into the pack.
 - The person's connectors (Jira, GitHub, Notion…: what they connected in ${BRAND_NAME}): permissions.connectors: ["atlassian", "github"] (directory ids, or a server's name). const { atlassian } = await atelier.connectors.status() → { connected, name }; await atelier.connectors.tools('atlassian') lists the tools they have on; const { text, data, isError } = await atelier.connectors.call('atlassian', 'search', { query }) runs one, as they set it (off refuses; "ask" asks them each time, so call write tools from a click). Not connected: atelier.connectors.connect('atlassian') opens Connectors at it.
 - In test_pack, apps reach localhost and hosts the installed version may already reach, with no keys, sign-ins or connectors.`,
+
+  connections: `SERVERS THE PERSON CHOOSES (connections, manifestVersion 2; docs: studio.md › Connections)
+For a server the pack shouldn't carry the address of: the person's own, one on their company network, a model server such as Ollama, or another pack's server. The pack stays a frontend; the person (or their organisation) says where each one is.
+- connections: [{ id: "api", name: "Orders server", description: "Where the shop keeps its orders.", kind?: "orders-api", sockets?: true, required?: true, suggest?: "http://localhost:8080" }] (up to 10; needs an app, panel, tool or service module that uses it). Each adds "Connects to a server you choose" to the review.
+- kind says what the server speaks, so an installed pack whose contributes.serves lists that kind (with permissions.server) can fill it from its own web server on this computer. required opens the Connect sheet over the app until it is set. suggest is offered with Use it, never used until the person picks it.
+- In the page: const api = await atelier.connections.get('api') → { id, url, via: "local" | "private" | "internet" | "pack", managed } or null while it isn't set or is outside the pack's reach. Use url as the base: fetch(new URL('orders', api.url)), WebSocket (with sockets: true), EventSource; panels, tools and service modules use atelier.fetch. atelier.connections.all(); atelier.connections.onChange((all) => …) when one changes or a pack's server starts or stops.
+- Not set: show what the app needs and a button that calls await atelier.connections.setUp('api') → { set } (opens the Connect sheet over the app). Don't ask for the address in your own UI.
+- Don't list the server in permissions.network too: the connection is the grant. The person also sets how far the pack reaches (this computer, their networks, anywhere), so code for null and handle a failed request with a plain message.
+- In test_pack, connections are never set (get returns null, setUp answers { set: false }): make sure the app shows what it needs and offers setUp.`,
 
   'local-server': `A WEB SERVER OF THE APP'S OWN (permissions.server: {} for this computer, { "lan": true } for phones and computers on the same Wi-Fi)
 For phones as controllers, a second screen, local multiplayer, a tool other devices open. ${BRAND_NAME} runs the server; it lives as long as the app's page that started it (closing, reloading or leaving the page stops it, so does Stop on ${BRAND_NAME}'s bar over the app, and 15 minutes with nobody using it).

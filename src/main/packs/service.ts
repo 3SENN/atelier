@@ -58,6 +58,7 @@ import type { Services } from '@shared/services'
 import { chatUrl } from '@shared/url'
 import { SKILL_MAIN_FILE } from '@shared/skills'
 import { appStoreInstance } from '../apps/feature'
+import { withContent } from './content'
 import { tweakStore } from '../tweaks/feature'
 import { parseCompanionFile } from '../companions'
 import type { AppContext } from '../features/types'
@@ -155,7 +156,7 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
   reviewArchive(archive: Buffer, source: PackSource): PackReview
   /** Developer mode: the review of a folder, which installing links rather than copies. */
   reviewFolder(dir: string): PackReview
-  exportArchive(id: string, from: 'installed' | 'draft', shared?: PackShared | null): { name: string; data: Buffer }
+  exportArchive(id: string, from: 'installed' | 'draft', shared?: PackShared | null, include?: { content?: boolean }): { name: string; data: Buffer }
   /** One of your worlds as an .atelierworld: a signed pack holding just the world (docs/apps.md › Worlds). */
   exportWorld(ref: string): { name: string; data: Buffer }
   /** Installs what the organisation's policy force-installs; the problems, if any. */
@@ -434,8 +435,20 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
     return d.files
   }
 
-  const exportArchive = (id: string, from: 'installed' | 'draft', shared: PackShared | null = null): { name: string; data: Buffer } => {
-    const files = filesFor(id, from)
+  const exportArchive = (id: string, from: 'installed' | 'draft', shared: PackShared | null = null, include: { content?: boolean } = {}): { name: string; data: Buffer } => {
+    let files = filesFor(id, from)
+    // Include my content (docs/studio.md › Edit mode and notes): the person's values become the copy's defaults, their pictures its files.
+    if (include.content && from === 'installed') {
+      files =
+        withContent(
+          files,
+          (appId) => store.content.values(id, appId),
+          (rel) => {
+            const at = store.content.imagePath(id, rel)
+            return at ? readFileSync(at) : null
+          },
+        ) ?? files
+    }
     const secrets = findSecrets(files)
     if (secrets.length > 0) throw new PackFileError(mainT('packs.error.secrets', { files: secrets.map((s) => `${s.path} (${s.what})`).join(', ') }))
     const hash = packHash(files)
@@ -1071,18 +1084,21 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
   }
 
   function startEditChat(id: string, name: string, companionId?: string): string {
-    return deps.app.agent.startChat(mainT('packs.remix.message', { name }), { ...(companionId ? { companionId } : {}), context: `${BUILD_CONTEXT}\n\nThe draft to edit is "${id}". Start with read_pack_file("${id}", "${PACK_MANIFEST_FILE}") and ask what to change if the person hasn't said.`, open: 'page', creator: true })
+    const chatId = deps.app.agent.startChat(mainT('packs.remix.message', { name }), { ...(companionId ? { companionId } : {}), context: `${BUILD_CONTEXT}\n\nThe draft to edit is "${id}". Start with read_pack_file("${id}", "${PACK_MANIFEST_FILE}") and ask what to change if the person hasn't said.`, open: 'page', creator: true })
+    // The Studio and Continue find the draft's chat from here (docs/studio.md).
+    store.setDraftChat(id, chatId)
+    return chatId
   }
 
   return packs
 }
 
 /** An app's HTML with every inline <script> moved to script-<n>.js, for a pack page's CSP. Inline on* handlers stay and won't run. */
-export function moveInlineScripts(html: string): { html: string; scripts: Map<string, string> } {
+export function moveInlineScripts(html: string, nameOf: (n: number) => string = (n) => `script-${n}.js`): { html: string; scripts: Map<string, string> } {
   const scripts = new Map<string, string>()
   const out = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (whole, attrs: string, body: string) => {
     if (/\bsrc\s*=/i.test(attrs) || !body.trim()) return whole
-    const name = `script-${scripts.size + 1}.js`
+    const name = nameOf(scripts.size + 1)
     scripts.set(name, `${body.trim()}\n`)
     return `<script${attrs} src="${name}"></script>`
   })
@@ -1132,7 +1148,7 @@ export const BUILD_CONTEXT = [
   `You are building a pack for ${BRAND_NAME} for the person with the pack tools: create_pack, write_pack_file, read_pack_file, test_pack, propose_pack and list_packs. Call atelier_inspect first: it lists what window.atelier offers now, the surfaces, and the services and events of the packs that are running. Build only on what it lists as available.`,
   'A pack is a folder with atelier-pack.json (format "atelier-pack", manifestVersion 1, or 2 for a pack with apps; id, name, version, description, contributes, permissions) and its files.',
   `What a pack can contribute: skills (folders with SKILL.md: YAML front matter with name and description, then instructions), routines (templates: id, name, prompt, schedule), tweaks (id, match hosts, css and/or js files), themes (id, name, accent #rrggbb), companions (.ateliercompanion JSON, no memory; a companion's own skills go in its file's skills, [{ name, description, instructions, steps?, files? }], so only that companion gets them, while skills in contributes.skills go to every companion), connectors (id, name, and a remote MCP url or a local command), panels (id, title, html file; sidebar: true adds a sidebar row that opens it beside the page; icon: a .png or .svg up to 64 KB), apps (id, name, root: its folder, default "app", entry: its page inside root, default "index.html", build "kit" or "bundled", kind "game" or "tool", optional icon and sidebar: true), cards for the new tab page (id, title, module, open: a run; the module exports async function run() and returns a string or up to 5 short lines, which ${BRAND_NAME} draws), commands (id, title, run) and menus (id, title, context page|selection|link, run). A run is skill:<name>, panel:<id>, app:<id> or tool:<name>.`,
-  `Apps (games and bigger tools in a tab) and packs that work together (services, events) have their own guide parts: call atelier_inspect({ guide: "apps" }) first when the person asks for an app, and "design" for how it should look (${BRAND_NAME} UI), then the parts it needs (kit, cast, ai, servers, local-server for a web server of the app’s own (phones as controllers), worlds, services, files, assets, notifications, sharing). A key never goes in a pack’s files: the servers part says how the person enters theirs. For an app, start from a starter with create_pack({ starter }) and verify it with test_pack({ playtest }) before you propose it.`,
+  `Apps (games and bigger tools in a tab) and packs that work together (services, events) have their own guide parts: call atelier_inspect({ guide: "apps" }) first when the person asks for an app, and "design" for how it should look (${BRAND_NAME} UI), then the parts it needs (content for words, colours and pictures the person changes without code, kit, cast, ai, servers, connections for a server the person chooses (their own, their company’s, another pack’s), local-server for a web server of the app’s own (phones as controllers), worlds, services, files, assets, notifications, sharing). A key never goes in a pack’s files: the servers part says how the person enters theirs, and an address the pack shouldn’t carry is a connection. For an app, start from a starter with create_pack({ starter }) and verify it with test_pack({ playtest }) before you propose it.`,
   'Tools: { name, description, inputSchema (JSON Schema object), module (a .js file) }. The module exports async function run(input, ctx) and returns a string or JSON. Panels and tools run sandboxed with no network of their own; they call window.atelier: atelier.storage.get/set/remove/keys, atelier.page.info() / text() / query(selector) (only on hosts in permissions.sites), atelier.fetch(url, init) (only to hosts in permissions.network), atelier.notify({title, body}) (permissions.notifications), atelier.ask(prompt, {system}) (permissions.model), atelier.clipboard.write(text) (permissions.clipboard), atelier.open(url) and atelier.log(...).',
   'Permissions: { sites: [], network: [], pageScripts: false, notifications: false, model: false, clipboard: false }. Ask for the least the pack needs: every tweak host must be in sites, a tweak with js needs pageScripts, and only panels and tools may use network, model, notifications or clipboard. Reading sites together with any network host is shown to the person as a serious warning, so avoid it unless the pack truly needs it.',
   'Write plain, readable JavaScript modules: no npm packages, no bundlers, no minified code, no TypeScript. Use only relative imports inside the pack. Pack pages run no inline code: put every script in a .js file (<script type="module" src="panel.js">) and attach handlers with addEventListener, never onclick="…". Panels follow prefers-color-scheme for light and dark, work with the keyboard, and label their controls. Scripts, pages and SVG together stay under 1 MB.',

@@ -71,6 +71,9 @@ export type LogItem =
   | { kind: 'file-written'; id: string; turnId: string; ref: FileRef; name: string }
   /** docs/packs.md: a companion's pack draft, ready to review. */
   | { kind: 'pack-proposed'; id: string; packId: string; name: string; version: string; note: string; permissions: import('@shared/packs').PackPermissionLine[] }
+  /** docs/studio.md: a companion started a draft; the card opens it in the Studio. */
+  | { kind: 'pack-draft'; id: string; packId: string; name: string }
+  | { kind: 'pack-tested'; id: string; packId: string; name: string; run: string; ok: boolean; app: string | null; count: number }
 
 export interface AgentLog {
   items: LogItem[]
@@ -240,6 +243,10 @@ export function reduceAgentLog(log: AgentLog, event: AgentEvent): AgentLog {
       return reduceAgentToolsEvent(log, event)
     case 'pack-proposed':
       return { ...log, items: upsert(log.items, event.id, 'pack-proposed', () => ({ kind: 'pack-proposed', id: event.id, packId: event.packId, name: event.name, version: event.version, note: event.note, permissions: event.permissions })) }
+    case 'pack-draft':
+      return { ...log, items: upsert(log.items, event.id, 'pack-draft', () => ({ kind: 'pack-draft', id: event.id, packId: event.packId, name: event.name })) }
+    case 'pack-tested':
+      return { ...log, items: upsert(log.items, event.id, 'pack-tested', () => ({ kind: 'pack-tested', id: event.id, packId: event.packId, name: event.name, run: event.run, ok: event.ok, app: event.app, count: event.count })) }
     default:
       // Events this build doesn't draw (yet) leave the log as it is.
       return log

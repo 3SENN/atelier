@@ -17,6 +17,8 @@ import { isSignInUrl } from '@shared/signInHosts'
 import { pageTweakHost } from '@shared/tweaks'
 import { WORLD_ID_PATTERN, parseWorldRef } from '@shared/worlds'
 import { SERVER_LIMITS, SERVER_REQUEST_ID_PATTERN, SERVER_SOCKET_ID_PATTERN } from '@shared/localServer'
+import { PACK_CONNECTION_ID_PATTERN, type PackConnectionValue } from '@shared/packConnections'
+import { isTrial, type PackMode } from './sandbox'
 import {
   PACK_AUTH_ACCOUNT_PATTERN,
   PACK_AUTH_ID_PATTERN,
@@ -49,8 +51,8 @@ export const PACK_READ_WORLD = 1263
 
 export interface PackContext {
   packId: string
-  /** 'test': a draft running in test_pack's throwaway sandbox. */
-  mode: 'installed' | 'test'
+  /** 'test': a draft running in test_pack's throwaway sandbox; 'draft': a draft running in the Studio, with the same limits. */
+  mode: PackMode
   manifest: PackManifest
   /** Websites the person allowed under optionalPermissions.anyHost: reached only through atelier.fetch and atelier.render. */
   hosts?: readonly string[]
@@ -88,6 +90,21 @@ export interface BridgeDeps {
   audit?(ctx: PackContext, op: string, detail: string): void
   /** A request's headers with the pack's keys for its host, or null when nothing changes (atelier.fetch, hop by hop). */
   requestHeaders?(ctx: PackContext, url: string, headers: Record<string, string>, account?: string): Record<string, string> | null
+  /** Connections (docs/studio.md › Connections): the usable ones, the origins they open, the reach check, and the Connect sheet. */
+  connections?: {
+    values(ctx: PackContext): PackConnectionValue[]
+    origins(ctx: PackContext): string[]
+    /** Why an address is outside the pack's reach (after looking its name up), or null. */
+    refusal(ctx: PackContext, url: string): Promise<string | null>
+    setUp(sender: WebContents, ctx: PackContext, id: string | null): Promise<{ set: boolean }>
+  }
+  /** A pack page just started (its preload asked for its info): an app whose required connection isn't set gets the Connect sheet. */
+  booted?(sender: WebContents, ctx: PackContext): void
+  /** Edit mode (docs/studio.md › Edit mode and notes): what an app's page starts with, and what its edit overlay asks for. */
+  content?: {
+    page(sender: WebContents, ctx: PackContext): { content: unknown; edit: unknown }
+    edit(sender: WebContents, ctx: PackContext, payload: unknown): Promise<{ ok: boolean; error?: string }>
+  }
   /** The plugin model (docs/apps.md › Services, Events): checked against the manifests by the runtime. */
   plugin: {
     call(sender: WebContents, ctx: PackContext, service: string, method: string, input: unknown): Promise<unknown>
@@ -302,6 +319,9 @@ const ARGS = {
   'auth.status': z.tuple([]),
   'auth.signIn': z.tuple([z.string().regex(PACK_AUTH_ID_PATTERN)]),
   'auth.signOut': z.tuple([z.string().regex(PACK_AUTH_ID_PATTERN), z.string().regex(PACK_AUTH_ACCOUNT_PATTERN).optional()]),
+  'connections.get': z.tuple([z.string().regex(PACK_CONNECTION_ID_PATTERN)]),
+  'connections.all': z.tuple([]),
+  'connections.setUp': z.tuple([z.string().regex(PACK_CONNECTION_ID_PATTERN).nullable().optional()]),
   'connectors.status': z.tuple([]),
   'connectors.tools': z.tuple([z.string().regex(PACK_CONNECTOR_REF_PATTERN)]),
   'connectors.call': z.tuple([z.string().regex(PACK_CONNECTOR_REF_PATTERN), z.string().min(1).max(128), z.unknown().optional()]),
@@ -394,9 +414,11 @@ export function createBridge(deps: BridgeDeps): Bridge {
   /** The hosts atelier.fetch may reach: the pack's own list, and in a test only what its installed version may already reach (or this computer). */
   const networkFor = (ctx: PackContext): string[] => {
     const own = ctx.manifest.permissions.network
-    if (ctx.mode !== 'test') return own
+    // The connections the person (or the organisation) filled, as exact origins (docs/studio.md › Connections).
+    const connected = deps.connections?.origins(ctx) ?? []
+    if (!isTrial(ctx.mode)) return [...own, ...connected]
     const granted = deps.installedGrants(ctx.packId)?.network ?? []
-    return own.filter((h) => h === 'localhost' || h === '127.0.0.1' || granted.includes(h))
+    return [...own.filter((h) => h === 'localhost' || h === '127.0.0.1' || granted.includes(h)), ...connected]
   }
 
   /** Every model call of a pack counts, atelier.ask and each round of a session alike: 60 an hour and 500 a day (starting values). */
@@ -490,12 +512,23 @@ export function createBridge(deps: BridgeDeps): Bridge {
         const [url, init] = args as [string, PackFetchInit]
         const network = networkFor(ctx)
         const sites = ctx.mode === 'installed' ? (ctx.hosts ?? []) : []
-        if (network.length === 0 && sites.length === 0) return refuse(ctx, op, ctx.mode === 'test' ? 'In test_pack, atelier.fetch reaches only this computer and hosts an installed version of this pack may already use.' : 'This pack has no network permission.')
-        return packFetch({ url, init, network, sites, siteFetch: deps.siteFetch, doFetch, refuse: (why) => refuse(ctx, op, why), headersFor: deps.requestHeaders ? (at, h) => deps.requestHeaders?.(ctx, at, h, init.account) ?? null : undefined, now })
+        if (network.length === 0 && sites.length === 0) return refuse(ctx, op, isTrial(ctx.mode) ? 'Before it is installed, atelier.fetch reaches only this computer and hosts an installed version of this pack may already use.' : 'This pack has no network permission.')
+        return packFetch({
+          url,
+          init,
+          network,
+          sites,
+          siteFetch: deps.siteFetch,
+          doFetch,
+          refuse: (why) => refuse(ctx, op, why),
+          headersFor: deps.requestHeaders ? (at, h) => deps.requestHeaders?.(ctx, at, h, init.account) ?? null : undefined,
+          refusal: deps.connections ? (at) => deps.connections?.refusal(ctx, at) ?? Promise.resolve(null) : undefined,
+          now,
+        })
       }
       case 'render': {
         if (!p.render || !deps.plugin.render) return refuse(ctx, op, 'This pack has no render permission.')
-        if (ctx.mode === 'test') return refuse(ctx, op, 'atelier.render doesn’t run in test_pack.')
+        if (isTrial(ctx.mode)) return refuse(ctx, op, 'atelier.render doesn’t run before the pack is installed.')
         const [url, options] = args as [string, { timeout?: number; device?: 'desktop' | 'mobile' }]
         // Only pages it may already reach: a host from its list, or a website the person allowed.
         if (!packFetchAllowed(networkFor(ctx), url) && !siteAllowed(ctx.hosts ?? [], url)) return refuse(ctx, op, `${hostOf(url) || 'That address'} is not a host this pack may reach.`)
@@ -507,6 +540,17 @@ export function createBridge(deps: BridgeDeps): Bridge {
         if (id !== null && !ctx.manifest.contributes.jobs?.some((j) => j.id === id)) return refuse(ctx, op, `There is no job "${id}" in contributes.jobs.`)
         return deps.plugin.runJob(ctx, id)
       }
+      case 'connections.get':
+        return deps.connections?.values(ctx).find((c) => c.id === args[0]) ?? null
+      case 'connections.all':
+        return deps.connections?.values(ctx) ?? []
+      case 'connections.setUp': {
+        const want = (args[0] as string | null | undefined) ?? null
+        if (want !== null && !(ctx.manifest.connections ?? []).some((c) => c.id === want)) return refuse(ctx, op, `${want} is not one of this pack’s connections.`)
+        if ((ctx.manifest.connections?.length ?? 0) === 0) return refuse(ctx, op, 'This pack names no connections.')
+        if (!deps.connections || ctx.mode === 'test') return { set: false }
+        return deps.connections.setUp(sender, ctx, want)
+      }
       case 'notify': {
         if (!p.notifications) return refuse(ctx, op, 'This pack has no notifications permission.')
         const n = args[0] as { title: string; body?: string }
@@ -516,7 +560,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
       case 'ask': {
         if (!p.model) return refuse(ctx, op, 'This pack has no model permission.')
         // A test never spends your model account on a pack you haven't allowed to: it gets a stand-in answer.
-        if (ctx.mode === 'test' && !deps.installedGrants(ctx.packId)?.model) return '[test_pack: atelier.ask doesn’t run in a test of a pack you haven’t allowed to ask the model. This stands in for its answer.]'
+        if (isTrial(ctx.mode) && !deps.installedGrants(ctx.packId)?.model) return '[Not installed yet: atelier.ask doesn’t run in a draft of a pack you haven’t allowed to ask the model. This stands in for its answer.]'
         budget(ctx, op)
         const [prompt, options] = args as [string, { system?: string }]
         deps.log(ctx, { level: 'info', source: 'bridge', message: `ask (${prompt.length} characters)` })
@@ -524,7 +568,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
       }
       case 'ai.decide': {
         if (!p.model) return refuse(ctx, op, 'This pack has no model permission.')
-        if (ctx.mode === 'test' && !deps.installedGrants(ctx.packId)?.model) return null
+        if (isTrial(ctx.mode) && !deps.installedGrants(ctx.packId)?.model) return null
         const onModel = deps.plugin.ai.decidesOnModel()
         if (onModel) {
           if (!rate(asks, `${ctx.packId}:decide-hour`, DECISIONS_PER_HOUR, 60 * 60_000)) refuse(ctx, op, `A pack can ask ${DECISIONS_PER_HOUR} quick decisions an hour.`)
@@ -542,7 +586,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
       case 'ai.stream':
       case 'ai.turn': {
         if (!p.model) return refuse(ctx, op, 'This pack has no model permission.')
-        if (ctx.mode === 'test' && !deps.installedGrants(ctx.packId)?.model) return op === 'ai.turn' ? { text: '[test_pack: atelier.ai doesn’t run in a test of a pack you haven’t allowed to use the model.]', history: [] } : op === 'ai.json' ? null : '[test_pack: atelier.ai doesn’t run in a test of a pack you haven’t allowed to use the model. This stands in for its answer.]'
+        if (isTrial(ctx.mode) && !deps.installedGrants(ctx.packId)?.model) return op === 'ai.turn' ? { text: '[Not installed yet: atelier.ai doesn’t run in a draft of a pack you haven’t allowed to use the model.]', history: [] } : op === 'ai.json' ? null : '[Not installed yet: atelier.ai doesn’t run in a draft of a pack you haven’t allowed to use the model. This stands in for its answer.]'
         budget(ctx, op)
         if (op === 'ai.turn') {
           const [def, history, text, sessionId] = args as [{ system?: string; tier?: 'fast' | 'smart'; tools: AiTurn['tools'] }, unknown[], string, string]
@@ -560,7 +604,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
       case 'notify.cancel':
       case 'notify.list':
         if (!p.notifications) return refuse(ctx, op, 'This pack has no notifications permission.')
-        if (ctx.mode === 'test') return op === 'notify.list' ? [] : null
+        if (isTrial(ctx.mode)) return op === 'notify.list' ? [] : null
         return deps.plugin.schedule(ctx, op as 'notify.schedule' | 'notify.cancel' | 'notify.list', args)
       case 'clipboard.write': {
         if (!p.clipboard) return refuse(ctx, op, 'This pack has no clipboard permission.')
@@ -576,8 +620,10 @@ export function createBridge(deps: BridgeDeps): Bridge {
           return refuse(ctx, op, 'That address is not valid.')
         }
         // An address can carry what a pack read, so it opens only where the pack may already send requests.
-        if (!packFetchAllowed(p.network, url)) return refuse(ctx, op, 'A pack opens only addresses on hosts in its network permission.')
-        if (ctx.mode === 'test') return null
+        if (!packFetchAllowed([...p.network, ...(deps.connections?.origins(ctx) ?? [])], url)) return refuse(ctx, op, 'A pack opens only addresses on hosts in its network permission.')
+        const outside = await deps.connections?.refusal(ctx, url)
+        if (outside) return refuse(ctx, op, outside)
+        if (isTrial(ctx.mode)) return null
         if (!rate(opens, ctx.packId, PACK_LIMITS.opensPerMinute, 60_000)) return refuse(ctx, op, `A pack can open ${PACK_LIMITS.opensPerMinute} tabs a minute.`)
         deps.open(url)
         return null
@@ -586,7 +632,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
         // The text only waits in a new chat's composer: the person reads it and sends it, and the pack hears nothing back.
         if (!p.companion) return refuse(ctx, op, 'This pack has no companion permission.')
         if (deps.isToolHost(sender)) return refuse(ctx, op, 'Only an app’s or panel’s page can hand your companion a question.')
-        if (ctx.mode === 'test') return null
+        if (isTrial(ctx.mode)) return null
         if (!deps.draft) return refuse(ctx, op, 'Your companion can’t take a question from here.')
         if (!rate(opens, `${ctx.packId}:draft`, PACK_LIMITS.opensPerMinute, 60_000)) return refuse(ctx, op, `A pack can hand your companion ${PACK_LIMITS.opensPerMinute} questions a minute.`)
         try {
@@ -613,15 +659,15 @@ export function createBridge(deps: BridgeDeps): Bridge {
         deps.plugin.listen(sender, ctx, args[0] as string[])
         return null
       case 'test.ready':
-        if (ctx.mode === 'test') deps.plugin.testState(sender, ctx, args[0])
+        if (ctx.mode === 'test') deps.plugin.testState(sender, ctx, args[0]) // the playtest's state only
         return null
       case 'cast.members':
       case 'cast.pick':
-        if (ctx.mode === 'test') return []
+        if (isTrial(ctx.mode)) return []
         return deps.plugin.cast(sender, ctx, op as 'cast.members' | 'cast.pick' | 'cast.speak', args)
       case 'cast.speak':
         if (!p.model || !p.speak) return refuse(ctx, op, 'This pack has no speak permission (it needs model and speak).')
-        if (ctx.mode === 'test') return '[test_pack: a companion’s line stands in here.]'
+        if (isTrial(ctx.mode)) return '[Not installed yet: a companion’s line stands in here.]'
         budget(ctx, op)
         return deps.plugin.cast(sender, ctx, op as 'cast.members' | 'cast.pick' | 'cast.speak', args)
       case 'files.open':
@@ -633,10 +679,12 @@ export function createBridge(deps: BridgeDeps): Bridge {
       case 'files.own':
         if (!p.files) return refuse(ctx, op, 'This pack has no files permission.')
         if (ctx.mode === 'test') return refuse(ctx, op, 'atelier.files isn’t used in test_pack: nobody is there to pick a file.')
+        // In the Studio the person is there: a draft may ask them for a file, or to save one, but gets no folder of theirs.
+        if (ctx.mode === 'draft' && op !== 'files.open' && op !== 'files.save') return refuse(ctx, op, 'Before it is installed, an app only opens and saves the files the person picks (atelier.files.open and save).')
         return deps.plugin.files(sender, ctx, op as FilesOp, args)
       // PK-19: what the person sent the app. No permission: they chose to send it, and only an app's own page gets it.
       case 'files.opened':
-        if (ctx.mode === 'test') return []
+        if (isTrial(ctx.mode)) return []
         return deps.plugin.opened(sender, ctx)
       // PK-22: a file for a service's or tool's answer. Nothing leaves the pack by it on its own: only the caller of
       // the call it answers gets the file, so it needs no permission.
@@ -649,7 +697,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
       case 'permissions.has':
         return deps.plugin.has?.(ctx, args[0] as PackOptionalPermissions) ?? { granted: false }
       case 'world.context':
-        if (ctx.mode === 'test' || !deps.plugin.worlds) return null
+        if (isTrial(ctx.mode) || !deps.plugin.worlds) return null
         return deps.plugin.worlds(sender, ctx, 'world.context', args)
       case 'worlds.list':
       case 'worlds.get':
@@ -662,7 +710,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
       case 'worlds.find':
         if (!p.worlds || !deps.plugin.worlds) return refuse(ctx, op, 'This pack has no worlds permission.')
         // A test reads worlds but never changes, opens or shares one.
-        if (ctx.mode === 'test' && op !== 'worlds.list' && op !== 'worlds.get' && op !== 'worlds.apps') return refuse(ctx, op, 'In test_pack, atelier.worlds only reads.')
+        if (isTrial(ctx.mode) && op !== 'worlds.list' && op !== 'worlds.get' && op !== 'worlds.apps') return refuse(ctx, op, 'Before it is installed, atelier.worlds only reads.')
         if (op === 'worlds.speak') {
           if (!p.model || !p.speak) return refuse(ctx, op, 'Residents speak through the model: this pack needs model and speak.')
           budget(ctx, op)
@@ -678,11 +726,11 @@ export function createBridge(deps: BridgeDeps): Bridge {
       case 'connectors.call':
       case 'connectors.connect': {
         const refs = ctx.manifest.permissions.connectors ?? []
-        if (op === 'connectors.status') return ctx.mode === 'test' || !deps.plugin.connectors ? Object.fromEntries(refs.map((r) => [r, { connected: false, name: null }])) : deps.plugin.connectors.status(ctx)
+        if (op === 'connectors.status') return isTrial(ctx.mode) || !deps.plugin.connectors ? Object.fromEntries(refs.map((r) => [r, { connected: false, name: null }])) : deps.plugin.connectors.status(ctx)
         const ref = args[0] as string
         if (!refs.includes(ref)) return refuse(ctx, op, `${ref} is not in this pack’s permissions.connectors.`)
         if (!deps.plugin.connectors) return refuse(ctx, op, 'Connectors aren’t available here.')
-        if (ctx.mode === 'test') return op === 'connectors.tools' ? [] : refuse(ctx, op, 'In test_pack, apps use no connectors: atelier.connectors.status() says none is connected.')
+        if (isTrial(ctx.mode)) return op === 'connectors.tools' ? [] : refuse(ctx, op, 'Before it is installed, apps use no connectors: atelier.connectors.status() says none is connected.')
         if (op === 'connectors.tools') return deps.plugin.connectors.tools(ctx, ref)
         if (op === 'connectors.connect') return deps.plugin.connectors.connect(sender, ctx, ref)
         return deps.plugin.connectors.call(sender, ctx, ref, args[1] as string, args[2] ?? {})
@@ -692,7 +740,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
       case 'auth.signIn':
       case 'auth.signOut': {
         if (!deps.plugin.auth) return refuse(ctx, op, 'Sign-ins aren’t available here.')
-        if (ctx.mode === 'test') return refuse(ctx, op, 'In test_pack, nobody signs in: atelier.auth.status() says signed out.')
+        if (isTrial(ctx.mode)) return refuse(ctx, op, 'Before it is installed, nobody signs in: atelier.auth.status() says signed out.')
         const id = args[0] as string
         if (!(ctx.manifest.auth ?? []).some((a) => a.id === id)) return refuse(ctx, op, `${id} is not in this pack’s auth.`)
         return op === 'auth.signIn' ? deps.plugin.auth.signIn(sender, ctx, id) : deps.plugin.auth.signOut(ctx, id, args[1] as string | undefined)
@@ -706,7 +754,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
         const server = p.server
         if (!server) return refuse(ctx, op, 'This pack has no server permission: add "server": {} to permissions.')
         if (op === 'server.start' && (args[0] as { lan?: boolean }).lan === true && !server.lan) return refuse(ctx, op, 'This pack may only serve this computer: permissions.server has no "lan": true.')
-        if (op === 'server.start' && (args[0] as { lan?: boolean }).lan === true && ctx.mode === 'test') return refuse(ctx, op, 'In test_pack, a server runs on this computer only.')
+        if (op === 'server.start' && (args[0] as { lan?: boolean }).lan === true && isTrial(ctx.mode)) return refuse(ctx, op, 'Before it is installed, a server runs on this computer only.')
         if (!deps.plugin.server) return refuse(ctx, op, 'Web servers aren’t available here.')
         return deps.plugin.server(sender, ctx, op as ServerOp, args)
       }
@@ -736,15 +784,38 @@ export function createBridge(deps: BridgeDeps): Bridge {
 
   const onInfo = (event: IpcMainEvent): void => {
     const ctx = checkSender(event, deps)
-    event.returnValue = ctx ? { id: ctx.packId, name: ctx.manifest.name, version: ctx.manifest.version, env: deps.env?.(ctx) ?? {}, ...(deps.theme ? { theme: deps.theme() } : {}) } : null
+    let content: { content: unknown; edit: unknown } | null = null
+    if (ctx && deps.content) {
+      try {
+        content = deps.content.page(event.sender, ctx)
+      } catch (err) {
+        deps.log(ctx, { level: 'warn', source: 'bridge', message: `content: ${err instanceof Error ? err.message : String(err)}` })
+      }
+    }
+    event.returnValue = ctx ? { id: ctx.packId, name: ctx.manifest.name, version: ctx.manifest.version, env: deps.env?.(ctx) ?? {}, ...(deps.theme ? { theme: deps.theme() } : {}), ...(content ?? {}) } : null
+    if (ctx && deps.booted) {
+      const sender = event.sender
+      setTimeout(() => {
+        if (!sender.isDestroyed()) deps.booted?.(sender, ctx)
+      }, 0)
+    }
+  }
+
+  // Edit mode's overlay: only the top frame of an app's own page, and only while edit mode is on for it (the editor checks).
+  const onEdit = async (event: IpcMainInvokeEvent, payload: unknown): Promise<{ ok: boolean; error?: string }> => {
+    const ctx = checkSender(event, deps)
+    if (!ctx || !deps.content) return { ok: false }
+    return deps.content.edit(event.sender, ctx, payload)
   }
 
   ipcMain.handle(PACK_IPC.bridge, onInvoke)
+  ipcMain.handle(PACK_IPC.edit, onEdit)
   ipcMain.on(PACK_IPC.info, onInfo)
   return {
     run,
     dispose() {
       ipcMain.removeHandler(PACK_IPC.bridge)
+      ipcMain.removeHandler(PACK_IPC.edit)
       ipcMain.off(PACK_IPC.info, onInfo)
     },
   }
@@ -803,6 +874,8 @@ export async function packFetch(input: {
   /** The headers to send to one address: the pack's keys added for their hosts (docs/apps.md › Keys); null when unchanged. */
   headersFor?(url: string, headers: Record<string, string>): Record<string, string> | null
   now?: () => number
+  /** Why an address is outside the pack's reach (docs/studio.md › Connections), or null: checked hop by hop, after its name is looked up. */
+  refusal?(url: string): Promise<string | null>
 }): Promise<{ status: number; statusText: string; headers: Record<string, string>; body: string; url: string; ms: number }> {
   const now = input.now ?? Date.now
   const started = now()
@@ -825,6 +898,8 @@ export async function packFetch(input: {
       }
       return input.refuse(`${host} is not in this pack’s network permission (https only, or http on localhost).`)
     }
+    const outside = await input.refusal?.(url)
+    if (outside) return input.refuse(outside)
     const send = body !== undefined && method !== 'GET' && method !== 'HEAD' ? body : undefined
     const res = site
       ? await (input.siteFetch as NonNullable<typeof input.siteFetch>)(url, { method, headers, body: send, signal })

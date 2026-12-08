@@ -1,0 +1,128 @@
+/* Copyright (c) 2026 The Atelier Authors. All rights reserved.
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
+ * You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+// The Studio sheet (docs/studio.md › The Studio): a draft's Files, Changes
+// and Checks beside its Creator chat, with Show the app, Install… and the
+// rest in ⋯. It reads the draft again on each 'studio' event, so what the
+// companion writes shows as it lands.
+import type { ReactElement } from 'react'
+import { AppWindow, MoreHorizontal, PackageCheck } from 'lucide-react'
+import { packsPageUrl } from '@shared/packs'
+import type { StudioDraftView } from '@shared/studio'
+import { call, errorText } from '../api'
+import { useT } from '../i18n/useT'
+import { Button, IconButton, Sheet, TabList, TabPanel, showMenu, toast, useConfirm } from '../ui'
+import { StudioChanges } from './StudioChanges'
+import { StudioChecks } from './StudioChecks'
+import { StudioFiles } from './StudioFiles'
+import { StudioState } from './StudioPill'
+import { closeStudioSheet, openStudio, setStudioSection, useStudioSheet, type StudioSection } from './useStudio'
+import { PackConnections } from '../packs/connect/PackConnections'
+import { StudioContent } from '../packs/content/PackContent'
+import { useNotes } from '../packs/content/useContent'
+import './studio.css'
+
+const ID_PREFIX = 'studio-sheet'
+
+/** The sheet for `chatId`'s draft; open while the Studio store says so. `held`: the app already shows beside the chat. */
+export function StudioSheet({ chatId, view, held }: { chatId: string; view: StudioDraftView | null; held: boolean }): ReactElement | null {
+  const t = useT()
+  const confirm = useConfirm()
+  const sheet = useStudioSheet()
+  const { notes } = useNotes(view?.id ?? null)
+  const open = sheet.chatId === chatId && view !== null
+  if (!view) return null
+  const openNotes = notes.filter((n) => n.state === 'open').length
+
+  const fail = (err: unknown): void => void toast.show({ tone: 'error', message: errorText(err) })
+  const install = (): void => {
+    closeStudioSheet()
+    // A fresh address each time, so the review opens again after it was closed.
+    void call('pages', 'open', `${packsPageUrl({ draft: view.id, review: true })}&at=${Date.now()}`).catch(fail)
+  }
+  const more = async (anchor: HTMLElement): Promise<void> => {
+    const broken = view.problems.length > 0
+    const choice = await showMenu(
+      [
+        { id: 'export', label: t('studio.bar.export'), enabled: !broken },
+        { id: 'reveal', label: t('studio.bar.reveal') },
+        { id: 'packs', label: t('studio.bar.packsPage') },
+        { id: 'sep', label: '', type: 'separator' },
+        { id: 'delete', label: t('studio.bar.delete'), danger: true },
+      ],
+      anchor,
+    )
+    try {
+      if (choice === 'export') {
+        if (await call('packs', 'exportPack', view.id, 'draft')) toast.show({ message: t('packs.exported') })
+      } else if (choice === 'reveal') await call('packs', 'revealDraft', view.id)
+      else if (choice === 'packs') {
+        closeStudioSheet()
+        await call('pages', 'open', packsPageUrl({ draft: view.id }))
+      } else if (choice === 'delete' && (await confirm({ title: t('packs.drafts.deleteTitle', { name: view.name }), message: t('packs.drafts.deleteMessage'), destructive: true }))) {
+        closeStudioSheet()
+        await call('packs', 'removeDraft', view.id)
+      }
+    } catch (err) {
+      fail(err)
+    }
+  }
+
+  const tabs = [
+    { id: 'files', label: t('studio.bar.files') },
+    { id: 'changes', label: t('studio.bar.changes'), badge: view.changes > 0 ? <span className="studio-count">{view.changes}</span> : undefined },
+    { id: 'checks', label: t('studio.bar.checks'), badge: view.lastCheck && !view.lastCheck.ok ? <span className="studio-count studio-count--bad">!</span> : undefined },
+    // Edit mode and notes (docs/studio.md › Edit mode and notes): its content fields, Edit in the app, Leave notes.
+    { id: 'content', label: t('content.studio.tab'), badge: openNotes > 0 ? <span className="studio-count">{openNotes}</span> : undefined },
+    // Connections (docs/studio.md › Connections): where its servers are and how far it reaches, once it reaches anything.
+    ...(view.connects.connections > 0 || view.connects.hosts > 0 ? [{ id: 'connect', label: t('studio.bar.connect'), badge: view.connects.missing > 0 ? <span className="studio-count studio-count--bad">{view.connects.missing}</span> : undefined }] : []),
+  ]
+  const section = sheet.section === 'connect' && !tabs.some((tab) => tab.id === 'connect') ? 'files' : sheet.section
+
+  return (
+    <Sheet
+      open={open}
+      onClose={closeStudioSheet}
+      size="lg"
+      className="studio-sheet"
+      title={
+        <span className="studio-sheet__title">
+          <span className="studio-sheet__name">{view.name}</span>
+          {view.version && <span className="studio-sheet__version">{view.version}</span>}
+          <StudioState view={view} />
+        </span>
+      }
+      description={view.description ?? t('studio.sheet.description')}
+    >
+      <div className="studio-sheet__actions">
+        {!held && view.showable && (
+          <Button size="sm" variant="secondary" icon={<AppWindow />} title={t('studio.bar.showAppHint')} onClick={() => void openStudio(view.id).then(closeStudioSheet, fail)}>
+            {t('studio.bar.showApp')}
+          </Button>
+        )}
+        <Button size="sm" variant="primary" icon={<PackageCheck />} disabled={view.problems.length > 0} onClick={install}>
+          {view.installed ? t('studio.bar.update') : t('studio.bar.install')}
+        </Button>
+        <IconButton size="sm" label={t('studio.bar.more', { name: view.name })} icon={<MoreHorizontal />} aria-haspopup="menu" onClick={(e) => void more(e.currentTarget)} />
+      </div>
+      <TabList tabs={tabs} value={section} onChange={(id) => setStudioSection(id as StudioSection)} label={t('studio.sheet.sections')} idPrefix={ID_PREFIX} />
+      <TabPanel idPrefix={ID_PREFIX} tabId={section} className="studio-sheet__panel">
+        {section === 'files' ? (
+          <StudioFiles view={view} focus={sheet.focus} />
+        ) : section === 'changes' ? (
+          <StudioChanges view={view} focus={sheet.focus} />
+        ) : section === 'content' ? (
+          <StudioContent packId={view.id} showable={view.showable} />
+        ) : section === 'connect' ? (
+          <div className="studio-connect">
+            <PackConnections packId={view.id} draft showEmpty />
+          </div>
+        ) : (
+          <StudioChecks view={view} />
+        )}
+      </TabPanel>
+    </Sheet>
+  )
+}

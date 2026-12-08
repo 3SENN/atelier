@@ -15,7 +15,7 @@
 import { BRAND_NAME } from '@shared/branding'
 import { createHash } from 'node:crypto'
 import Ajv, { type ValidateFunction } from 'ajv'
-import { BrowserWindow, clipboard, dialog, nativeTheme, type ContextMenuParams, type MenuItemConstructorOptions, type WebContents } from 'electron'
+import { BrowserWindow, clipboard, dialog, nativeTheme, webContents, type ContextMenuParams, type MenuItemConstructorOptions, type WebContents } from 'electron'
 import { z } from 'zod'
 import { tweakHostAllowed, pageTweakHost, sanitizeCss, wrapScript, type PageTweakRules } from '@shared/tweaks'
 import { hasSignInPages } from '@shared/signInHosts'
@@ -96,7 +96,7 @@ import { languageName } from '../translate/engines'
 import { createBridge, type AiRequest, type AiTurn, type Bridge, type FilesOp, type PackContext, type ServerOp, type WorldsOp } from './bridge'
 import { LocalServers, type ServerIndicator } from './localServers'
 import { compileReleased, type PackFiles } from './manifest'
-import { createPackSandbox, toolHostHtml, toolHostScript, type PackMode, type PackSandbox } from './sandbox'
+import { createPackSandbox, isTrial, toolHostHtml, toolHostScript, type PackMode, type PackSandbox } from './sandbox'
 import { DevEnv, packEnv, withSecretHeaders } from './secrets'
 import { INDEX_SIGNINS, PackSignIns, effectiveAuth, withSignInHeaders, type EffectiveAuth, type PersonClient } from './signIns'
 import { PackJobs } from './jobs'
@@ -115,6 +115,21 @@ import { Outbox, findFileRefs, outputName, swapFileRefs, unmarkedFileRef, type O
 import { companionHandoff } from './companionFiles'
 import { packResultBlock } from './toolResult'
 import { packTheme, watchPackTheme } from './theme'
+import { ReachResolver, connectionAllowance, connectionStates, connectionValues, hostsWithinReach, requestAllowed, requestRefusal, type ConnectionChoice } from './connections'
+import { policyReach } from './policy'
+import {
+  PACK_CONNECTION_LIMITS,
+  narrowerReach,
+  parseConnectionUrl,
+  type PackConnectEvent,
+  type PackConnectionState,
+  type PackConnectionTest,
+  type PackConnectionsView,
+  type PackConnectionValue,
+  type PackReach,
+  type PackServerOption,
+} from '@shared/packConnections'
+import { lookup as dnsLookup } from 'node:dns/promises'
 import { registerOpenWith, type OpenWithFile } from '../openWith'
 import { mediaTypeOf } from '@shared/fileKinds'
 
@@ -142,6 +157,8 @@ export interface PacksRuntimeDeps {
   serverIndicator?: ServerIndicator
   /** Whether the memory or energy saver asks Atelier to stay light right now (resourceSaver.ts); never in tests. */
   lighter?(): boolean
+  /** Looks a name up for the reach (docs/studio.md › Connections): its addresses (tests pass a fake). */
+  lookup?(host: string): Promise<string[]>
 }
 
 /** The person's companions as the cast sees them: never memory, chats or settings. */
@@ -161,6 +178,20 @@ interface TestRun {
 }
 
 const isWebUrl = (url: string): boolean => /^https?:\/\//i.test(url)
+
+/** Why atelier.fetch or atelier.open may not go to an address under a pack's reach, in words (docs/studio.md › Connections); null when it may. */
+function reachRefusalText(why: 'reach' | 'insecure' | 'unknown' | null, url: string, reach: PackReach): string | null {
+  if (!why) return null
+  let host = url
+  try {
+    host = new URL(url).host
+  } catch {
+    // Keep the raw text.
+  }
+  if (why === 'unknown') return `${host} can’t be looked up, so ${BRAND_NAME} can’t tell where it is.`
+  if (why === 'insecure') return `${host} is on the internet: plain http and ws only reach this computer or a private network.`
+  return reach === 'local' ? `${host} isn’t on this computer, and this pack may reach only this computer.` : `${host} is on the internet, and this pack may reach only this computer and private networks.`
+}
 /** The largest file Open this page in fetches from a tab (PT-05). */
 const OPEN_PAGE_MAX_BYTES = 200 * 1024 * 1024
 /** A pack's answer as the model reads it, capped before it's wrapped so the wrapper always survives. */
@@ -268,6 +299,8 @@ export class PacksRuntime {
   readonly #app: AppContext
   readonly #deps: PacksRuntimeDeps
   readonly #testRuns = new Map<string, TestRun>()
+  /** Drafts running in the Studio (docs/studio.md): the last version of each that was valid. */
+  readonly #draftRuns = new Map<string, TestRun>()
   /** Each pack's registered tool names. */
   readonly #toolNames = new Map<string, string[]>()
   /**
@@ -308,9 +341,15 @@ export class PacksRuntime {
     this.#deps = deps
     this.#store = deps.store
     this.#app = deps.app
+    // Connections (docs/studio.md › Connections): where names are, and what the person set for each pack.
+    this.reach = new ReachResolver({
+      lookup: deps.lookup ?? (async (host) => (await dnsLookup(host, { all: true, verbatim: true })).map((a) => a.address)),
+      changed: () => this.#reachChanged(),
+    })
+    this.#store.connections.on('changed', (packId) => this.#connectionsChanged(packId))
     this.sandbox = createPackSandbox({
       source: {
-        file: (packId, path, mode) => (mode === 'test' ? (this.#testRuns.get(packId)?.files.get(path) ?? null) : this.isRunning(packId) ? this.#store.file(packId, path) : null),
+        file: (packId, path, mode) => (isTrial(mode) ? (this.#trialRun(packId, mode)?.files.get(path) ?? null) : this.isRunning(packId) ? this.#store.file(packId, path) : null),
         disk: (packId, path, mode) => (mode === 'installed' && this.isRunning(packId) ? this.#store.diskPath(packId, path) : null),
         // Its own files, and those of the asset packs filling its slots, which are served inside its origin.
         verified: (packId) => {
@@ -345,6 +384,7 @@ export class PacksRuntime {
           const rel = safeRelativePath(path)
           return rel ? join(this.#store.ownDir(packId), ...rel.split('/')) : null
         },
+        content: (packId, path, mode) => (mode === 'installed' && this.isRunning(packId) ? this.#store.content.imagePath(packId, path) : null),
         toolHost: (packId, mode) => {
           const manifest = this.#manifestFor(packId, mode)
           // Tools under their names, new-tab cards under card:<id>.
@@ -359,6 +399,8 @@ export class PacksRuntime {
           return entries.length > 0 ? { html: toolHostHtml(), script: toolHostScript(entries) } : null
         },
         network: (packId, mode) => this.networkOf(packId, mode),
+        withinReach: (packId, _mode, url) => requestAllowed(url, this.reachOf(packId), (h) => this.reach.peek(h)),
+        reachReady: (packId, mode) => this.#reachReady(packId, mode),
         connected: (packId, mode, url) => this.#auditConnection(packId, mode, url, 'connect'),
         requestHeaders: (packId, mode, url, headers) => this.requestHeaders(packId, mode, url, headers),
       },
@@ -370,8 +412,8 @@ export class PacksRuntime {
     this.servers = new LocalServers({
       dir: join(deps.app.dataDir, 'local-server'),
       file: (packId, mode, path) => {
-        if (mode === 'test') {
-          const data = this.#testRuns.get(packId)?.files.get(path)
+        if (isTrial(mode)) {
+          const data = this.#trialRun(packId, mode)?.files.get(path)
           return data ? { data } : null
         }
         if (!this.isRunning(packId)) return null
@@ -381,7 +423,7 @@ export class PacksRuntime {
         return disk ? { path: disk } : null
       },
       hasFolder: (packId, mode, root) => {
-        const paths = mode === 'test' ? [...(this.#testRuns.get(packId)?.files.keys() ?? [])] : this.#store.fileSizes(packId).map((f) => f.path)
+        const paths = isTrial(mode) ? [...(this.#trialRun(packId, mode)?.files.keys() ?? [])] : this.#store.fileSizes(packId).map((f) => f.path)
         return paths.some((p) => p.startsWith(`${root}/`))
       },
       kitFile: (rel) => {
@@ -391,10 +433,15 @@ export class PacksRuntime {
         return full.startsWith(resolve(kitRoot()) + sep) && existsSync(full) && statSync(full).isFile() ? full : null
       },
       ...(deps.serverIndicator ? { indicator: deps.serverIndicator } : {}),
-      log: (ctx, level, message) => this.#store.log(ctx.packId, { level, source: ctx.mode === 'test' ? 'test server' : 'server', message }),
+      log: (ctx, level, message) => this.#store.log(ctx.packId, { level, source: isTrial(ctx.mode) ? `${ctx.mode} server` : 'server', message }),
+      // A pack's server fills other packs' connections (docs/studio.md › Connections): their pages may call it, and they hear when it starts or stops.
+      callers: (packId) => this.#store.connections.usersOf(packId).map((id) => `${PACK_SCHEME}://${id}`),
+      servingChanged: (packId) => {
+        for (const id of this.#store.connections.usersOf(packId)) this.#connectionsChanged(id)
+      },
     })
     this.signIns = new PackSignIns(deps.store.signInFile, deps.fetchFn ?? ((url, init) => fetch(url, init)))
-    this.tools = new PackToolHost({ sandbox: this.sandbox, log: (ctx, line) => this.#store.log(ctx.packId, { ...line, source: ctx.mode === 'test' ? `test ${line.source}` : line.source }), lighter: () => deps.lighter?.() ?? false })
+    this.tools = new PackToolHost({ sandbox: this.sandbox, log: (ctx, line) => this.#store.log(ctx.packId, { ...line, source: isTrial(ctx.mode) ? `${ctx.mode} ${line.source}` : line.source }), lighter: () => deps.lighter?.() ?? false })
     this.jobs = new PackJobs({
       packs: () => this.#running().flatMap((p) => ((p.manifest.contributes.jobs?.length ?? 0) > 0 ? [{ packId: p.manifest.id, jobs: p.manifest.contributes.jobs ?? [] }] : [])),
       run: (packId, jobId) => {
@@ -412,16 +459,16 @@ export class PacksRuntime {
       targetFor: (sender, ctx) => this.#targetFor(sender, ctx),
       isToolHost: (sender) => this.tools.isHost(sender),
       storage: {
-        read: (ctx) => (ctx.mode === 'test' ? (this.#testStorage.get(ctx.packId) ?? {}) : this.#store.storage(ctx.packId)),
+        read: (ctx) => (isTrial(ctx.mode) ? (this.#testStorage.get(`${ctx.mode}:${ctx.packId}`) ?? {}) : this.#store.storage(ctx.packId)),
         write: (ctx, data) => {
-          if (ctx.mode !== 'test') return this.#store.writeStorage(ctx.packId, data)
+          if (!isTrial(ctx.mode)) return this.#store.writeStorage(ctx.packId, data)
           if (Buffer.byteLength(JSON.stringify(data)) > PACK_LIMITS.storageBytes) throw new Error('This pack’s storage is full (1 MB).')
-          this.#testStorage.set(ctx.packId, data)
+          this.#testStorage.set(`${ctx.mode}:${ctx.packId}`, data)
         },
       },
-      log: (ctx, line) => this.#store.log(ctx.packId, { ...line, source: ctx.mode === 'test' ? `test ${line.source}` : line.source }),
+      log: (ctx, line) => this.#store.log(ctx.packId, { ...line, source: isTrial(ctx.mode) ? `${ctx.mode} ${line.source}` : line.source }),
       notify: (ctx, n) => {
-        if (ctx.mode === 'test') return
+        if (isTrial(ctx.mode)) return
         notifications.notify({ category: 'packs', title: `${ctx.manifest.name}: ${n.title}`, body: n.body, target: this.#notifyTarget(ctx.packId, ctx.manifest) })
       },
       ask: (ctx, prompt, system) =>
@@ -440,6 +487,17 @@ export class PacksRuntime {
       },
       requestHeaders: (ctx, url, headers, account) => this.requestHeaders(ctx.packId, ctx.mode, url, headers, account),
       siteFetch,
+      connections: {
+        values: (ctx) => connectionValues(this.connectionStatesOf(ctx.packId, ctx.mode, ctx.manifest)),
+        origins: (ctx) => connectionAllowance(this.connectionStatesOf(ctx.packId, ctx.mode, ctx.manifest)),
+        refusal: async (ctx, url) => reachRefusalText(await requestRefusal(url, this.reachOf(ctx.packId), (h) => this.reach.where(h)), url, this.reachOf(ctx.packId)),
+        setUp: (sender, ctx, id) => this.#requestConnection(sender, ctx, id),
+      },
+      booted: (sender, ctx) => this.#bootedPage(sender, ctx),
+      content: {
+        page: (sender, ctx) => this.content?.page(sender, ctx) ?? { content: null, edit: null },
+        edit: (sender, ctx, payload) => this.content?.edit(sender, ctx, payload) ?? Promise.resolve({ ok: false }),
+      },
       installedGrants: (packId) => {
         const installed = this.#store.get(packId)
         return installed && installed.problems.length === 0 && !installed.firstParty ? { network: installed.manifest.permissions.network, model: installed.manifest.permissions.model } : null
@@ -458,14 +516,14 @@ export class PacksRuntime {
       plugin: {
         call: (_sender, ctx, service, method, input) => this.#callFromPack(ctx, service, method, input),
         provide: (sender, ctx, services) => {
-          if (ctx.mode === 'test') return
+          if (isTrial(ctx.mode)) return
           const own = new Set((ctx.manifest.provides ?? []).map((s) => s.service))
           const strange = services.find((s) => !own.has(s))
           if (strange) throw new Error(`${strange} is not in this pack's provides.`)
           this.router.provide(sender, ctx.packId, services)
         },
         emit: (sender, ctx, name, data) => {
-          if (ctx.mode === 'test') return
+          if (isTrial(ctx.mode)) return
           if (!(ctx.manifest.events?.emits ?? []).includes(name)) throw new Error(`${name} is not in this pack's events.emits.`)
           if (!this.router.allowEvent(ctx.packId)) throw new Error('A pack can send 50 events a second.')
           const payload = jsonPayload(data, 64 * 1024)
@@ -473,7 +531,7 @@ export class PacksRuntime {
           this.router.emit(`${ctx.packId}/${name}`, payload.value, sender)
         },
         listen: (sender, ctx, names) => {
-          if (ctx.mode === 'test') return
+          if (isTrial(ctx.mode)) return
           const allowed = new Set(ctx.manifest.events?.on ?? [])
           const strange = names.find((n) => !allowed.has(n))
           if (strange) throw new Error(`${strange} is not in this pack's events.on.`)
@@ -504,7 +562,7 @@ export class PacksRuntime {
         auth: {
           status: async (ctx) => {
             const out: Record<string, PackAuthState> = {}
-            for (const a of this.authOf(ctx.packId, ctx.mode)) out[a.id] = ctx.mode === 'test' ? { signedIn: false, user: null, ...(a.accounts === 'many' ? { accounts: [] } : {}) } : await this.signIns.fresh(ctx.packId, a)
+            for (const a of this.authOf(ctx.packId, ctx.mode)) out[a.id] = isTrial(ctx.mode) ? { signedIn: false, user: null, ...(a.accounts === 'many' ? { accounts: [] } : {}) } : await this.signIns.fresh(ctx.packId, a)
             return out
           },
           signIn: (sender, ctx, id) => this.signIn(ctx.packId, id, sender),
@@ -569,7 +627,7 @@ export class PacksRuntime {
 
   /** Whether a running pack (or a draft under test) has a file at this path. */
   #hasFile(packId: string, path: string, mode: PackMode): boolean {
-    if (mode === 'test') return this.#testRuns.get(packId)?.files.has(path) ?? false
+    if (isTrial(mode)) return this.#trialRun(packId, mode)?.files.has(path) ?? false
     return this.#store.file(packId, path) !== null || this.#store.diskPath(packId, path) !== null
   }
 
@@ -791,6 +849,9 @@ Say it in ${languageName(language)}.`
   }
 
   /** Saves a world as an .atelierworld; set by the feature (it needs a save dialog and the author key). */
+  /** Edit mode (set by the packs feature once the editor exists): what an app's page starts with, and its overlay's asks. */
+  content: NonNullable<import('./bridge').BridgeDeps['content']> | null = null
+
   worldShare: (ref: string, contents: WebContents) => Promise<string | null> = async () => {
     throw new Error('Sharing worlds isn’t ready yet.')
   }
@@ -1145,8 +1206,8 @@ Say it in ${languageName(language)}.`
     // A file the pack lacks (or no pack at all) comes from the app's own layout folder.
     if (!found.def.layout) return null
     const own = `${found.def.layout}/${path}`
-    if (mode === 'test') {
-      const data = this.#testRuns.get(packId)?.files.get(own) ?? null
+    if (isTrial(mode)) {
+      const data = this.#trialRun(packId, mode)?.files.get(own) ?? null
       return data ? { data, disk: null } : null
     }
     const data = this.#store.file(packId, own)
@@ -1319,14 +1380,14 @@ Say it in ${languageName(language)}.`
   }
 
   #callFromPack(ctx: PackContext, service: string, method: string, input: unknown): Promise<unknown> {
-    if (ctx.mode === 'test') return Promise.resolve(`[test_pack: ${service}.${method} isn't called in a test. This stands in for its answer.]`)
+    if (isTrial(ctx.mode)) return Promise.resolve(`[Not installed yet: ${service}.${method} isn't called before the pack is installed. This stands in for its answer.]`)
     if (!(ctx.manifest.uses ?? []).includes(service)) return Promise.reject(new Error(`${service} is not in this pack's uses.`))
     return this.callService(ctx.packId, service, method, input)
   }
 
   /** atelier.status.set from an app's page: shown on its sidebar row and tab, until it clears it or its last page closes. */
   #setStatus(sender: WebContents, ctx: PackContext, status: PackAppStatus | null): void {
-    if (ctx.mode === 'test') return
+    if (isTrial(ctx.mode)) return
     const app = this.sandbox.appOf(sender.getURL())
     if (!app || app.packId !== ctx.packId) throw new Error('Only an app’s own pages set its status.')
     const key = `${app.packId}:${app.appId}`
@@ -1349,7 +1410,7 @@ Say it in ${languageName(language)}.`
   }
 
   #manifestFor(packId: string, mode: PackMode): PackManifest | null {
-    if (mode === 'test') return this.#testRuns.get(packId)?.manifest ?? null
+    if (isTrial(mode)) return this.#trialRun(packId, mode)?.manifest ?? null
     return this.isRunning(packId) ? (this.#store.get(packId)?.manifest ?? null) : null
   }
 
@@ -1382,20 +1443,273 @@ Say it in ${languageName(language)}.`
   networkOf(packId: string, mode: PackMode): { now: string[]; ever: string[] } {
     const manifest = this.#manifestFor(packId, mode)
     if (!manifest || (manifest.contributes.apps?.length ?? 0) === 0) return { now: [], ever: [] }
-    if (mode === 'test') {
+    // The pack's reach narrows its hosts, and its connections add their exact origins (docs/studio.md › Connections).
+    const reach = this.reachOf(packId)
+    const peek = (h: string): ReturnType<ReachResolver['peek']> => this.reach.peek(h)
+    const connected = connectionAllowance(this.connectionStatesOf(packId, mode, manifest))
+    if (isTrial(mode)) {
       const installed = this.#store.get(packId)
       const may = installed && installed.problems.length === 0 && !installed.firstParty ? installed.manifest.permissions.network : []
-      const now = manifest.permissions.network.filter((h) => isLocalHost(h) || may.includes(h))
-      return { now, ever: now }
+      const listed = manifest.permissions.network.filter((h) => isLocalHost(h) || may.includes(h))
+      const now = [...hostsWithinReach(listed, reach, peek).now, ...connected]
+      return { now, ever: [...listed, ...connected] }
     }
-    const now = [...new Set([...manifest.permissions.network, ...(this.#store.get(packId)?.entry.granted?.network ?? [])])]
-    if (this.#store.devFolder(packId)) for (const h of ['localhost', '127.0.0.1']) if (!now.includes(h)) now.push(h)
-    return { now, ever: [...new Set([...now, ...(manifest.optionalPermissions?.network ?? [])])] }
+    const listed = [...new Set([...manifest.permissions.network, ...(this.#store.get(packId)?.entry.granted?.network ?? [])])]
+    if (this.#store.devFolder(packId)) for (const h of ['localhost', '127.0.0.1']) if (!listed.includes(h)) listed.push(h)
+    const now = [...hostsWithinReach(listed, reach, peek).now, ...connected]
+    return { now, ever: [...new Set([...listed, ...(manifest.optionalPermissions?.network ?? []), ...connected])] }
+  }
+
+  // ---- connections (docs/studio.md › Connections) ----
+
+  readonly reach: ReachResolver
+  readonly #connectWaits = new Map<string, { promise: Promise<{ set: boolean }>; resolve(v: { set: boolean }): void; timer: ReturnType<typeof setTimeout> }>()
+  /** The origins each pack's connections last opened, by mode and pack: when they change, its app pages reload so their CSP names the new ones. */
+  readonly #lastOrigins = new Map<string, string>()
+  #reachTimer: ReturnType<typeof setTimeout> | null = null
+
+  /** How far a pack may reach: the person's choice, narrowed by the organisation's. */
+  reachOf(packId: string): PackReach {
+    return narrowerReach(this.#store.connections.reach(packId), policyReach(this.#store.policy, packId))
+  }
+
+  /** What fills each of a pack's connections now, in a mode; none in a test, which reaches no server of the person's. */
+  connectionStatesOf(packId: string, mode: PackMode, manifest: PackManifest | null = this.#manifestFor(packId, mode)): PackConnectionState[] {
+    if (!manifest?.connections?.length || mode === 'test') return []
+    return connectionStates({
+      specs: manifest.connections,
+      reach: this.reachOf(packId),
+      managed: this.#store.policy.appConfig[packId]?.connections ?? {},
+      choice: (id) => this.#store.connections.choice(packId, id),
+      served: (id) => this.#servedUrl(id),
+      nameOf: (id) => this.#store.get(id)?.manifest.name ?? null,
+      peek: (h) => this.reach.peek(h),
+    })
+  }
+
+  /** A pack's connections and reach for its page (installed) or the Studio (its draft). */
+  connectionsView(packId: string, draft: boolean): PackConnectionsView {
+    const manifest = draft ? this.#store.draft(packId).manifest : (this.#store.get(packId)?.manifest ?? null)
+    if (!manifest) throw new Error(draft ? 'This draft can’t be read.' : 'This pack isn’t installed.')
+    const reach = this.reachOf(packId)
+    const listed = [...manifest.permissions.network, ...(draft ? [] : (this.#store.get(packId)?.entry.granted?.network ?? []))]
+    const states = connectionStates({
+      specs: manifest.connections ?? [],
+      reach,
+      managed: this.#store.policy.appConfig[packId]?.connections ?? {},
+      choice: (id) => this.#store.connections.choice(packId, id),
+      served: (id) => this.#servedUrl(id),
+      nameOf: (id) => this.#store.get(id)?.manifest.name ?? null,
+      peek: (h) => this.reach.peek(h),
+    })
+    return {
+      packId,
+      name: manifest.name,
+      draft,
+      connections: states,
+      reach: this.#store.connections.reach(packId),
+      policyReach: policyReach(this.#store.policy, packId),
+      effective: reach,
+      listed,
+      notReached: hostsWithinReach(listed, reach, (h) => this.reach.peek(h)).left,
+    }
+  }
+
+  /** The person points a connection somewhere (an address, or a pack's server), or clears it. The organisation's stay. */
+  setConnection(packId: string, draft: boolean, connectionId: string, choice: ConnectionChoice | null): PackConnectionsView {
+    const manifest = draft ? this.#store.draft(packId).manifest : (this.#store.get(packId)?.manifest ?? null)
+    if (!manifest?.connections?.some((c) => c.id === connectionId)) throw new Error(`${connectionId} is not one of this pack’s connections.`)
+    if (this.#store.policy.appConfig[packId]?.connections?.[connectionId]) throw new Error(mainT('connections.connect.managedError'))
+    let stored: ConnectionChoice | null = choice
+    if (choice && 'url' in choice) {
+      const parsed = parseConnectionUrl(choice.url)
+      if (!parsed.ok) throw new Error(mainT(`connections.connect.problem.${parsed.problem}`))
+      stored = { url: parsed.url }
+    } else if (choice && 'pack' in choice) {
+      const kind = manifest.connections.find((c) => c.id === connectionId)?.kind
+      const serving = this.#store.get(choice.pack)
+      if (!kind || !serving?.manifest.contributes.serves?.includes(kind)) throw new Error(mainT('connections.connect.notServed'))
+    }
+    this.#store.connections.set(packId, connectionId, stored)
+    return this.connectionsView(packId, draft)
+  }
+
+  /** The person's reach for a pack (the organisation's limit still holds). */
+  setReach(packId: string, draft: boolean, reach: PackReach): PackConnectionsView {
+    this.#store.connections.setReach(packId, reach)
+    return this.connectionsView(packId, draft)
+  }
+
+  /** Sends one request to an address and says whether it answered, and how. */
+  async testConnection(url: string): Promise<PackConnectionTest> {
+    const started = Date.now()
+    const parsed = parseConnectionUrl(url)
+    if (!parsed.ok) return { ok: false, status: null, where: null, error: mainT(`connections.connect.problem.${parsed.problem}`), ms: 0 }
+    const where = parsed.literal ?? (await this.reach.where(parsed.host))
+    if (where === null) return { ok: false, status: null, where, error: mainT('connections.connect.test.noName', { host: parsed.host }), ms: Date.now() - started }
+    if ((parsed.scheme === 'http' || parsed.scheme === 'ws') && where === 'internet') return { ok: false, status: null, where, error: mainT('connections.connect.problem.insecure'), ms: Date.now() - started }
+    const target = parsed.url.replace(/^ws(s?):/, 'http$1:')
+    try {
+      const res = await (this.#deps.fetchFn ?? ((u: string, init?: RequestInit) => fetch(u, init)))(target, { method: 'GET', redirect: 'manual', credentials: 'omit', signal: AbortSignal.timeout(PACK_CONNECTION_LIMITS.testMs) } as RequestInit)
+      await res.body?.cancel().catch(() => undefined)
+      return { ok: true, status: res.status, where, error: null, ms: Date.now() - started }
+    } catch (err) {
+      const cause = err instanceof Error ? ((err.cause as { code?: string } | undefined)?.code ?? err.name) : String(err)
+      const error = cause === 'TimeoutError' ? mainT('connections.connect.test.timeout') : cause === 'ECONNREFUSED' ? mainT('connections.connect.test.refused') : mainT('connections.connect.test.failed', { reason: String(cause) })
+      return { ok: false, status: null, where, error, ms: Date.now() - started }
+    }
+  }
+
+  /** Installed packs whose server fills connections of a kind (`contributes.serves`), and whether each serves now. */
+  serverOptions(kind: string | null): PackServerOption[] {
+    if (!kind) return []
+    return this.#store
+      .all()
+      .filter((p) => p.manifest.contributes.serves?.includes(kind))
+      .map((p) => ({ packId: p.manifest.id, name: p.manifest.name, kinds: p.manifest.contributes.serves ?? [], running: this.#servedUrl(p.manifest.id) !== null }))
+  }
+
+  /** The Connect sheet closed: an app waiting in atelier.connections.setUp hears whether it is set now. */
+  connectClosed(packId: string): void {
+    for (const key of [...this.#connectWaits.keys()]) if (key.startsWith(`${packId}\u0000`)) this.#settleConnect(key)
+  }
+
+  /** A running pack server's address on this computer, for packs whose connections it fills; null while it doesn't serve. */
+  #servedUrl(packId: string): string | null {
+    return this.servers?.servingUrl(packId) ?? null
+  }
+
+  /**
+   * An app page is about to load: waits (at most a second and a half) until
+   * the names it may reach are looked up, so it starts with them, and notes
+   * the connection origins its CSP gets, so a change to them reloads it.
+   */
+  async #reachReady(packId: string, mode: PackMode): Promise<void> {
+    try {
+      await this.#lookUpReach(packId, mode)
+    } finally {
+      if (mode !== 'test') this.#lastOrigins.set(`${mode}:${packId}`, this.#originsKey(packId, mode))
+    }
+  }
+
+  #originsKey(packId: string, mode: PackMode): string {
+    return connectionAllowance(this.connectionStatesOf(packId, mode)).sort().join(' ')
+  }
+
+  async #lookUpReach(packId: string, mode: PackMode): Promise<void> {
+    const manifest = this.#manifestFor(packId, mode)
+    if (!manifest) return
+    const reach = this.reachOf(packId)
+    const names = new Set<string>()
+    const add = (host: string): void => {
+      if (!parseConnectionUrl(`https://${host.replace(/^\*\./, '')}`).ok) return
+      names.add(host.replace(/^\*\./, ''))
+    }
+    if (reach !== 'any') for (const h of manifest.permissions.network) add(h)
+    for (const c of manifest.connections ?? []) {
+      const choice = this.#store.connections.choice(packId, c.id)
+      const url = this.#store.policy.appConfig[packId]?.connections?.[c.id] ?? (choice && 'url' in choice ? choice.url : null)
+      const parsed = url ? parseConnectionUrl(url) : null
+      if (parsed?.ok && !parsed.literal && (reach !== 'any' || parsed.scheme === 'http' || parsed.scheme === 'ws')) names.add(parsed.host)
+    }
+    if (names.size === 0) return
+    await Promise.race([Promise.all([...names].map((n) => this.reach.where(n))), new Promise((r) => setTimeout(r, 1_500))])
+  }
+
+  /** A name's place changed (or became known): what every pack may reach follows, a moment later. */
+  #reachChanged(): void {
+    if (this.#reachTimer) return
+    this.#reachTimer = setTimeout(() => {
+      this.#reachTimer = null
+      this.sandbox.refreshNetwork()
+      for (const pack of this.#store.all()) if (pack.manifest.connections?.length) this.#connectionsChanged(pack.manifest.id, false)
+    }, 50)
+  }
+
+  /** A pack's connections or reach changed: its sessions, its pages, the chrome and anything waiting hear of it. */
+  #connectionsChanged(packId: string, refresh = true): void {
+    if (refresh) this.sandbox.refreshNetwork()
+    for (const mode of ['installed', 'draft'] as const) {
+      const key = `${mode}:${packId}`
+      const origins = this.#originsKey(packId, mode)
+      // What its open pages' CSP named (noted as each loaded): a new address needs it named, so they load again.
+      const before = this.#lastOrigins.get(key)
+      if (before !== undefined && before !== origins) {
+        this.#lastOrigins.set(key, origins)
+        if (mode === 'draft') this.reloadDraftPages(packId)
+        else this.#reloadInstalledPages(packId)
+      }
+    }
+    this.#pushConnections(packId)
+    for (const key of [...this.#connectWaits.keys()]) if (key.startsWith(`${packId}\u0000`)) this.#settleConnect(key, true)
+    this.#app.broadcast({ type: 'packConnections', packId } satisfies PackConnectEvent)
+  }
+
+  #reloadInstalledPages(packId: string): void {
+    const ses = this.isRunning(packId) ? this.sandbox.session(packId, 'installed') : null
+    if (!ses) return
+    for (const tab of this.#app.tabsRegistry.all()) if (tab.sandbox === ses && !tab.view.webContents.isDestroyed()) tab.view.webContents.reloadIgnoringCache()
+  }
+
+  /** atelier.connections.onChange: each of the pack's pages gets its connections again. */
+  #pushConnections(packId: string): void {
+    for (const wc of webContents.getAllWebContents()) {
+      if (wc.isDestroyed() || parsePackUrl(wc.getURL())?.packId !== packId) continue
+      const at = this.sandbox.packOf(wc.session)
+      if (!at || at.packId !== packId) continue
+      wc.send(PACK_IPC.connections, connectionValues(this.connectionStatesOf(packId, at.mode)) satisfies PackConnectionValue[])
+    }
+  }
+
+  /** atelier.connections.setUp: opens the Connect sheet over the app, and answers once the person sets it (or closes the sheet, or after ten minutes). */
+  #requestConnection(sender: WebContents, ctx: PackContext, id: string | null): Promise<{ set: boolean }> {
+    const usable = (): boolean => {
+      const states = this.connectionStatesOf(ctx.packId, ctx.mode)
+      return id ? states.some((s) => s.id === id && s.url !== null && !s.blocked) : states.every((s) => !s.required || (s.url !== null && !s.blocked))
+    }
+    if (usable() && id) return Promise.resolve({ set: true })
+    const key = `${ctx.packId}\u0000${id ?? '*'}`
+    const win = this.#app.windows.fromWebContents(sender.id) ?? this.#app.windows.focused()
+    win?.send({ type: 'packConnect', packId: ctx.packId, draft: ctx.mode === 'draft', connectionId: id, required: false } satisfies PackConnectEvent)
+    const waiting = this.#connectWaits.get(key)
+    if (waiting) return waiting.promise
+    let resolve!: (v: { set: boolean }) => void
+    const promise = new Promise<{ set: boolean }>((r) => (resolve = r))
+    const timer = setTimeout(() => this.#settleConnect(key), 10 * 60_000)
+    timer.unref?.()
+    this.#connectWaits.set(key, { promise, resolve: (v) => resolve(v), timer })
+    // Remember how to answer: whether what was asked is set by then.
+    this.#connectChecks.set(key, usable)
+    return promise
+  }
+
+  readonly #connectChecks = new Map<string, () => boolean>()
+
+  /** Answers a waiting setUp: when `onlyIfSet`, only once what it asked for is set. */
+  #settleConnect(key: string, onlyIfSet = false): void {
+    const waiting = this.#connectWaits.get(key)
+    if (!waiting) return
+    const set = this.#connectChecks.get(key)?.() ?? false
+    if (onlyIfSet && !set) return
+    clearTimeout(waiting.timer)
+    this.#connectWaits.delete(key)
+    this.#connectChecks.delete(key)
+    waiting.resolve({ set })
+  }
+
+  /** An app's page started: with a required connection not set, the Connect sheet opens over it. */
+  #bootedPage(sender: WebContents, ctx: PackContext): void {
+    if (ctx.mode === 'test' || !ctx.manifest.connections?.some((c) => c.required)) return
+    if (!this.sandbox.appOf(sender.getURL(), ctx.mode)) return
+    const missing = this.connectionStatesOf(ctx.packId, ctx.mode, ctx.manifest).find((s) => s.required && (s.url === null || s.blocked === 'waiting'))
+    if (!missing) return
+    const win = this.#app.windows.fromWebContents(sender.id)
+    win?.send({ type: 'packConnect', packId: ctx.packId, draft: ctx.mode === 'draft', connectionId: missing.id, required: true } satisfies PackConnectEvent)
   }
 
   /** A secret's value: the organisation's (AppConfig), else the one the person entered, else (developer mode) the linked folder's .env; never in a test. */
   #secretValue(packId: string, mode: PackMode, id: string): string | null {
-    if (mode === 'test') return null
+    if (isTrial(mode)) return null
     const managed = this.#store.policy.appConfig[packId]?.secrets?.[id]
     if (managed) return managed
     const entered = this.#store.secrets.get(packId, id)
@@ -1419,7 +1733,7 @@ Say it in ${languageName(language)}.`
    * one it doesn't have sends no token rather than another account's.
    */
   requestHeaders(packId: string, mode: PackMode, url: string, headers: Record<string, string>, account?: string): Record<string, string> | null {
-    if (mode === 'test' || !/^(https?|wss?):/i.test(url)) return null
+    if (isTrial(mode) || !/^(https?|wss?):/i.test(url)) return null
     const manifest = this.#manifestFor(packId, mode)
     if (!manifest?.secrets?.length && !manifest?.auth?.length) return null
     let out = manifest.secrets?.length ? withSecretHeaders(manifest.secrets, (id) => this.#secretValue(packId, mode, id), url, headers) : null
@@ -1632,7 +1946,7 @@ Say it in ${languageName(language)}.`
 
   /** atelier.secrets.request: opens the pack's page at the key, and answers once the person saves it (or after ten minutes). */
   async #requestSecret(sender: WebContents, ctx: PackContext, id: string): Promise<{ set: boolean }> {
-    if (ctx.mode === 'test') return { set: false }
+    if (isTrial(ctx.mode)) return { set: false }
     if (!(ctx.manifest.secrets ?? []).some((s) => s.id === id)) throw new Error(`${id} is not in this pack’s secrets.`)
     if (this.#secretValue(ctx.packId, ctx.mode, id)) return { set: true }
     const key = `${ctx.packId}\u0000${id}`
@@ -1732,7 +2046,7 @@ Say it in ${languageName(language)}.`
 
   /** atelier.permissions.has: whether all of it is allowed now, without asking. */
   #hasPermissions(ctx: PackContext, raw: PackOptionalPermissions): { granted: boolean } {
-    if (ctx.mode === 'test') return { granted: false }
+    if (isTrial(ctx.mode)) return { granted: false }
     try {
       const { missing, websites } = this.#splitAsk(ctx, raw)
       return { granted: missing === null && websites.length === 0 }
@@ -1743,7 +2057,7 @@ Say it in ${languageName(language)}.`
 
   /** atelier.permissions.request: some of the manifest's optionalPermissions, asked for once a feature needs them. */
   async #requestPermissions(sender: WebContents, ctx: PackContext, raw: PackOptionalPermissions): Promise<{ granted: boolean }> {
-    if (ctx.mode === 'test') return { granted: false }
+    if (isTrial(ctx.mode)) return { granted: false }
     const pack = this.#store.get(ctx.packId)
     if (!pack) return { granted: false }
     const { missing: listedMissing, websites } = this.#splitAsk(ctx, raw)
@@ -1801,7 +2115,75 @@ Say it in ${languageName(language)}.`
     return isWebUrl(active.view.webContents.getURL()) ? active.view.webContents : null
   }
 
-  // ---- test runs (test_pack) ----
+  // ---- test runs (test_pack) and drafts in the Studio ----
+
+  /** The files and manifest a test run or a Studio draft serves. */
+  #trialRun(packId: string, mode: PackMode): TestRun | undefined {
+    return mode === 'test' ? this.#testRuns.get(packId) : mode === 'draft' ? this.#draftRuns.get(packId) : undefined
+  }
+
+  /** Whether a draft runs in the Studio. */
+  isDraftRunning(packId: string): boolean {
+    return this.#draftRuns.has(packId)
+  }
+
+  /**
+   * Runs a draft in the Studio (docs/studio.md › The running draft), or takes
+   * in its latest files. A draft with problems keeps running the last version
+   * that had none, so the app stays usable while the companion fixes it.
+   * Returns whether there is something to run.
+   */
+  setDraftRun(packId: string, manifest: PackManifest | null, files: PackFiles | null): boolean {
+    if (manifest && files) {
+      this.tools.reset(packId, 'draft')
+      this.#draftRuns.set(packId, { manifest, files })
+      this.sandbox.refreshNetwork()
+    }
+    return this.#draftRuns.has(packId)
+  }
+
+  /** Stops a draft in the Studio: its servers, its tool host and what it stored go with it. */
+  endDraftRun(packId: string): void {
+    if (!this.#draftRuns.has(packId)) return
+    this.tools.reset(packId, 'draft')
+    void this.servers.stopWhere((id, mode) => mode === 'draft' && id === packId)
+    this.#draftRuns.delete(packId)
+    this.#testStorage.delete(`draft:${packId}`)
+    void this.sandbox.clear(packId, 'draft')
+  }
+
+  /** The tabs showing a draft in the Studio. */
+  draftTabs(packId: string): Tab[] {
+    const ses = this.#draftRuns.has(packId) ? this.sandbox.session(packId, 'draft') : null
+    return ses ? this.#app.tabsRegistry.all().filter((tab) => tab.sandbox === ses && !tab.view.webContents.isDestroyed()) : []
+  }
+
+  /** Reloads every tab showing a draft (its files changed). */
+  reloadDraftPages(packId: string): void {
+    for (const tab of this.draftTabs(packId)) tab.view.webContents.reloadIgnoringCache()
+  }
+
+  /**
+   * Opens a draft's app (or panel) in a tab of its own, in the draft's
+   * sandbox, or brings the tab it is already open in to the front. Null when
+   * the draft has nothing to show.
+   */
+  openDraft(packId: string, win?: WindowContext | null): Tab | null {
+    const run = this.#draftRuns.get(packId)
+    if (!run) return null
+    const app = run.manifest.contributes.apps?.[0]
+    const panel = run.manifest.contributes.panels?.[0]
+    const path = app ? packAppEntryPath(app) : panel?.html
+    if (!path) return null
+    const target = win ?? this.#app.windows.focused() ?? this.#app.windows.all()[0]
+    if (!target) throw new Error(mainT('packs.error.noWindow'))
+    if (target.kind === 'private') throw new Error(mainT('packs.error.private'))
+    const existing = this.draftTabs(packId).find((t) => target.tabs.find(t.id))
+    const tab = existing ?? target.tabs.create(packUrl(packId, path), { afterId: target.tabs.activeId() ?? undefined, activate: true, sandbox: { session: this.sandbox.session(packId, 'draft') } })
+    target.tabs.activate(tab.id)
+    return tab
+  }
+
 
   setTestRun(packId: string, manifest: PackManifest, files: PackFiles): void {
     this.tools.reset(packId, 'test')
@@ -1813,7 +2195,7 @@ Say it in ${languageName(language)}.`
     // A test page's web server ends with the test, even before its page is gone.
     void this.servers.stopWhere((id, mode) => mode === 'test' && id === packId)
     this.#testRuns.delete(packId)
-    this.#testStorage.delete(packId)
+    this.#testStorage.delete(`test:${packId}`)
     // Nothing a test page stored (localStorage, IndexedDB) carries over to the next run.
     void this.sandbox.clear(packId, 'test')
   }

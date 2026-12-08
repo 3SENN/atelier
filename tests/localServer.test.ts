@@ -288,6 +288,34 @@ describe('the server', () => {
     expect((await fetch(`${base}/__atelier/other`)).status).toBe(404)
   })
 
+  it('lets in the packs whose connections it fills, with CORS, and no other site (docs/studio.md › Connections)', async () => {
+    const callers = ['atelier-pack://orders']
+    const server = serve({ origins: () => callers })
+    const port = await server.start()
+    const base = `http://127.0.0.1:${port}`
+    const asked = await fetch(`${base}/api/list`, { headers: { origin: 'atelier-pack://orders' } })
+    expect(asked.status).toBe(200)
+    expect(asked.headers.get('access-control-allow-origin')).toBe('atelier-pack://orders')
+    expect(asked.headers.get('vary')).toMatch(/origin/i)
+    const file = await fetch(`${base}/pad.js`, { headers: { origin: 'atelier-pack://orders' } })
+    expect(file.headers.get('access-control-allow-origin')).toBe('atelier-pack://orders')
+    const preflight = await fetch(`${base}/api/list`, { method: 'OPTIONS', headers: { origin: 'atelier-pack://orders', 'access-control-request-method': 'PUT', 'access-control-request-headers': 'Content-Type, X-Trace, bad header' } })
+    expect(preflight.status).toBe(204)
+    expect(preflight.headers.get('access-control-allow-methods')).toMatch(/PUT/)
+    expect(preflight.headers.get('access-control-allow-headers')).toBe('content-type, x-trace')
+    // Another pack, or a website, is still refused and gets no CORS answer.
+    const other = await fetch(`${base}/api/list`, { headers: { origin: 'atelier-pack://notes' } })
+    expect(other.status).toBe(403)
+    expect(other.headers.get('access-control-allow-origin')).toBeNull()
+    expect((await fetch(`${base}/api/list`, { method: 'OPTIONS', headers: { origin: 'https://evil.example', 'access-control-request-method': 'POST' } })).status).toBe(405)
+    const ws = await open(`ws://127.0.0.1:${port}/__atelier/socket`, { origin: 'atelier-pack://orders' })
+    ws.close()
+    await expect(open(`ws://127.0.0.1:${port}/__atelier/socket`, { origin: 'atelier-pack://notes' })).rejects.toThrow(/refused 403/)
+    // Once the connection is cleared, that pack is refused too.
+    callers.length = 0
+    expect((await fetch(`${base}/api/list`, { headers: { origin: 'atelier-pack://orders' } })).status).toBe(403)
+  })
+
   it('answers a page that is too slow with 504, and only its own Host', async () => {
     const slow = serve({ requestTimeoutMs: 150 }, { request: () => new Promise(() => undefined) })
     const slowPort = await slow.start()
@@ -501,7 +529,9 @@ describe('the servers apps run', () => {
     const page = new FakePage() as unknown as WebContents
     await expect(servers.start(page, ctxOf(appManifest(undefined)), APP, {})).rejects.toThrow(/no server permission/)
     await expect(servers.start(page, ctxOf(appManifest({})), APP, { lan: true })).rejects.toThrow(/only serve this computer/)
-    await expect(servers.start(page, ctxOf(appManifest({ lan: true }), 'test'), APP, { lan: true })).rejects.toThrow(/test_pack/)
+    // Before it is installed (a test, or a draft in the Studio), a server stays on this computer.
+    await expect(servers.start(page, ctxOf(appManifest({ lan: true }), 'test'), APP, { lan: true })).rejects.toThrow(/Before it is installed/)
+    await expect(servers.start(page, ctxOf(appManifest({ lan: true }), 'draft'), APP, { lan: true })).rejects.toThrow(/Before it is installed/)
     await expect(servers.start(page, ctxOf(appManifest({})), APP, { root: 'nowhere' })).rejects.toThrow(/no folder nowhere/)
     await expect(servers.start(page, ctxOf(appManifest({})), APP, { root: '../up' })).rejects.toThrow(/not a folder/)
     expect(servers.list()).toEqual([])

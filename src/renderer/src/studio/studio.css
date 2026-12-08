@@ -1,0 +1,827 @@
+/* Copyright (c) 2026 The Atelier Authors. All rights reserved.
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
+ * You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* The Studio (docs/studio.md): the pill in a Creator chat's header, its sheet
+   with Files, Changes and Checks, and the draft card in the chat. */
+
+/* ── the pill: Draft, the name, the state; 32 px like the chip beside it ──
+   The header floats over the log (DS-49), so like the chip the pill sits on a page-coloured halo with
+   a feathered edge, and it is positioned so it paints above the chip's own halo rather than under it. */
+.studio-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 340px;
+  height: 30px;
+  margin-left: var(--space-2);
+  padding: 0 10px 0 8px;
+  border: var(--hairline) solid var(--border-default);
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  box-shadow:
+    var(--shadow-sm),
+    0 0 0 4px var(--chat-surface, var(--bg-card)),
+    0 0 12px 8px var(--chat-surface, var(--bg-card));
+}
+
+.studio-pill:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.studio-pill:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: 1px;
+}
+
+.studio-pill[aria-expanded='true'] {
+  background: var(--bg-selected);
+  color: var(--text-primary);
+}
+
+.studio-pill__icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
+
+.studio-pill__eyebrow {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.studio-pill__name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.studio-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.studio-state--problem {
+  color: var(--status-error);
+}
+
+/* ── the sheet: wider than a form sheet, for a file list beside its file ── */
+.ui-sheet--right.ui-dialog--lg.studio-sheet {
+  width: min(920px, 100%);
+}
+
+.studio-sheet .ui-dialog__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+}
+
+.studio-sheet__title {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.studio-sheet__name {
+  overflow-wrap: anywhere;
+}
+
+.studio-sheet__version {
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+.studio-sheet__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.studio-sheet__panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  outline: none;
+}
+
+.studio-count {
+  margin-inline-start: 6px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-count--bad {
+  color: var(--status-error);
+  font-weight: 700;
+}
+
+/* A list on the left, what's picked on the right. */
+.studio-split {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
+  gap: var(--space-3);
+  min-height: 420px;
+}
+
+.studio-split__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  min-height: 0;
+  padding-right: var(--space-2);
+  border-right: var(--hairline) solid var(--border-subtle);
+}
+
+.studio-split__main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.studio-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.studio-foot {
+  margin: auto 0 0;
+  padding-top: var(--space-2);
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.studio-muted {
+  color: var(--text-tertiary);
+}
+
+.studio-small {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.studio-mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.studio-error {
+  margin: 0;
+  color: var(--status-error);
+  overflow-wrap: anywhere;
+}
+
+.studio-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 var(--space-2);
+  border: var(--hairline) solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  outline: none;
+}
+
+.studio-input:focus {
+  border-color: var(--accent);
+  box-shadow: var(--focus-halo);
+}
+
+.studio-new {
+  display: flex;
+  gap: var(--space-1);
+}
+
+/* The Studio's scrolling regions use the thin scrollbar the rail and cards use, without arrow buttons. */
+.studio-files,
+.studio-changes,
+.studio-editor__text,
+.studio-change-view,
+.studio-diff__body,
+.studio-checks,
+.studio-checks__log pre {
+  scrollbar-width: thin;
+}
+
+/* ── Files ── */
+.studio-files,
+.studio-changes {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.studio-file,
+.studio-change {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: start;
+  cursor: pointer;
+}
+
+.studio-file:hover,
+.studio-change:hover {
+  background: var(--bg-hover);
+}
+
+.studio-file--on,
+.studio-change--on {
+  background: var(--bg-selected);
+  color: var(--text-primary);
+}
+
+.studio-file svg,
+.studio-change__icon svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--text-tertiary);
+}
+
+.studio-file__name {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.studio-file__folder {
+  color: var(--text-tertiary);
+}
+
+.studio-file-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+}
+
+.studio-file-view__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.studio-file-view__path {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.studio-file-view__foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.studio-unsaved {
+  color: var(--status-needs-input);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.studio-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--status-needs-input-soft);
+  font-size: var(--text-sm);
+}
+
+/* A plain code field: line numbers in a gutter that scrolls with it. */
+.studio-editor {
+  display: flex;
+  flex: 1;
+  min-height: 320px;
+  overflow: hidden;
+  border: var(--hairline) solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-sunken);
+}
+
+.studio-editor:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--focus-halo);
+}
+
+.studio-editor__gutter,
+.studio-editor__text {
+  margin: 0;
+  padding: 10px 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.studio-editor__gutter {
+  flex: none;
+  min-width: 44px;
+  padding-inline: 8px 10px;
+  overflow: hidden;
+  border-right: var(--hairline) solid var(--border-subtle);
+  color: var(--text-disabled);
+  text-align: right;
+  user-select: none;
+}
+
+.studio-editor__text {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  white-space: pre;
+  overflow: auto;
+  resize: none;
+  outline: none;
+  tab-size: 2;
+}
+
+.studio-image {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-height: 240px;
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: repeating-conic-gradient(var(--bg-subtle) 0% 25%, var(--bg-sunken) 0% 50%) 50% / 16px 16px;
+}
+
+.studio-image img {
+  max-width: 100%;
+  max-height: 520px;
+  object-fit: contain;
+}
+
+/* ── Changes ── */
+.studio-change {
+  align-items: flex-start;
+  padding-block: 6px;
+}
+
+.studio-change__icon {
+  display: inline-flex;
+  padding-top: 2px;
+}
+
+.studio-change__text {
+  display: grid;
+  min-width: 0;
+}
+
+.studio-change__who {
+  overflow: hidden;
+  color: var(--text-primary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.studio-change__line {
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.studio-change-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.studio-change-view__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.studio-change-view__title {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.studio-diff {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.studio-diff__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.studio-diff__path {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.studio-diff__count {
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-diff__body {
+  display: grid;
+  gap: 6px;
+  overflow-x: auto;
+  border: var(--hairline) solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-sunken);
+}
+
+.studio-diff__hunk {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.studio-diff__hunk + .studio-diff__hunk {
+  border-top: var(--hairline) dashed var(--border-default);
+}
+
+.studio-diff__num {
+  width: 1%;
+  padding: 0 6px;
+  color: var(--text-disabled);
+  text-align: right;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.studio-diff__mark {
+  width: 1%;
+  padding: 0 4px;
+  user-select: none;
+}
+
+.studio-diff__text {
+  padding-right: 12px;
+  white-space: pre;
+}
+
+.studio-diff__line--added {
+  background: var(--status-success-soft);
+}
+
+.studio-diff__line--added .studio-diff__mark {
+  color: var(--status-success);
+}
+
+.studio-diff__line--removed {
+  background: var(--status-error-soft);
+}
+
+.studio-diff__line--removed .studio-diff__mark {
+  color: var(--status-error);
+}
+
+/* ── Checks ── */
+.studio-checks {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  overflow-y: auto;
+}
+
+.studio-checks__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.studio-checks__head > p {
+  flex: 1 1 320px;
+  margin: 0;
+}
+
+.studio-checks__verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.studio-checks__verdict > span {
+  display: grid;
+}
+
+.studio-checks__verdict svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+}
+
+.studio-checks__verdict--ok svg {
+  color: var(--status-success);
+}
+
+.studio-checks__verdict--bad svg {
+  color: var(--status-error);
+}
+
+.studio-checks__section {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.studio-checks__section h3 {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.studio-checks__section--bad {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--status-error-soft);
+}
+
+.studio-checks__section--bad > .ui-btn {
+  justify-self: start;
+}
+
+.studio-checks__problems {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.studio-checks__frames {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--space-3);
+}
+
+.studio-checks__frame {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+
+.studio-checks__frame img {
+  width: 100%;
+  border: var(--hairline) solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-sunken);
+}
+
+.studio-checks__frame figcaption {
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.studio-checks__parts {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.studio-part {
+  display: grid;
+  grid-template-columns: auto minmax(0, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  font-size: var(--text-sm);
+}
+
+.studio-part svg {
+  width: 14px;
+  height: 14px;
+  color: var(--status-success);
+}
+
+.studio-part--bad svg {
+  color: var(--status-error);
+}
+
+.studio-part__label {
+  color: var(--text-primary);
+}
+
+.studio-part__detail {
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.studio-checks__log summary {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.studio-checks__log pre {
+  max-height: 240px;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-3);
+  overflow: auto;
+  border-radius: var(--radius-md);
+  background: var(--bg-sunken);
+  white-space: pre-wrap;
+}
+
+/* ── the draft card in the chat ── */
+.studio-card .studio-state {
+  margin-inline-start: auto;
+}
+
+/* ── a playtest's pictures in the chat (BS-09) ── */
+.studio-tested .studio-state {
+  margin-inline-start: auto;
+}
+
+.studio-tested__strip {
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 2px 2px 4px;
+  overflow-x: auto;
+  list-style: none;
+  scroll-snap-type: x proximity;
+}
+
+.studio-tested__strip > li {
+  flex: none;
+  scroll-snap-align: start;
+}
+
+.studio-tested__thumb {
+  display: grid;
+  gap: 4px;
+  width: 148px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.studio-tested__thumb img,
+.studio-tested__thumb--empty {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border: var(--hairline) solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-sunken);
+}
+
+.studio-tested__thumb--empty {
+  flex: none;
+  width: 148px;
+}
+
+.studio-tested__thumb span {
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.studio-tested__thumb:hover img {
+  border-color: var(--text-tertiary);
+}
+
+.studio-tested__thumb[aria-pressed='true'] img {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.studio-tested__thumb:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+.studio-tested__big {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+
+.studio-tested__big img {
+  width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+  border: var(--hairline) solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-sunken);
+}
+
+.studio-tested__big figcaption {
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+
+@media (max-width: 720px) {
+  .studio-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .studio-split__list {
+    max-height: 200px;
+    padding-right: 0;
+    border-right: 0;
+    border-bottom: var(--hairline) solid var(--border-subtle);
+  }
+
+  .studio-pill__eyebrow {
+    display: none;
+  }
+}
+
+/* ── Connect: the draft's connections and reach (docs/studio.md › Connections) ── */
+.studio-connect {
+  display: grid;
+  align-content: start;
+  gap: var(--space-5, 20px);
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}

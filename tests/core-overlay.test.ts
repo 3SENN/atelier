@@ -24,6 +24,23 @@ function stateWith(...items: { id: string; surface: Parameters<OverlayState['add
 }
 
 describe('the overlay policy reducer', () => {
+  it('hides a page’s hints while the chrome’s own sheet covers the pages, and nothing else', () => {
+    const s = stateWith(
+      { id: 'bar', surface: 'edit-bar', tabId: 't1', anchorRect: true, policy: { layer: 'hint', tier: 'interactive' } },
+      { id: 'menu', surface: 'command-bar', tabId: 't1', anchorRect: true, policy: { layer: 'menu', tier: 'interactive' } },
+      { id: 'free', surface: 'server-bar', policy: { layer: 'hint', tier: 'interactive' } },
+    )
+    const shown = (): string[] => s.shown('interactive').map((i) => i.id).sort()
+    expect(shown()).toEqual(['bar', 'free', 'menu'])
+    expect(s.setCovered(true)).toBe(true)
+    expect(s.setCovered(true)).toBe(false)
+    // A hint tied to a page waits; a menu, and a hint tied to no page, stay.
+    expect(shown()).toEqual(['free', 'menu'])
+    expect(s.isCovered(s.get('bar') as NonNullable<ReturnType<OverlayState['get']>>)).toBe(true)
+    s.setCovered(false)
+    expect(shown()).toEqual(['bar', 'free', 'menu'])
+  })
+
   it('replaces an open surface with the same id, but stacks modals', () => {
     const s = stateWith({ id: 'a', surface: 'command-bar', policy: { layer: 'menu' } })
     expect(s.add({ id: 'b', surface: 'command-bar', anchor: { kind: 'point', x: 1, y: 1 }, props: {} }).replaced).toEqual(['a'])

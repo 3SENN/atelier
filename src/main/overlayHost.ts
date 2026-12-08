@@ -131,6 +131,8 @@ export class OverlayHost {
       this.#apply(this.#state.matching((i) => i.tabId === tab.id).map((i) => ({ kind: 'close', id: i.id, reason: 'tab-switch' })))
     })
     tabs.on('activated', () => this.#tabSwitched())
+    // The chrome's own sheet over the pages: what belongs to a page (its bars and notices) waits under it.
+    tabs.on('covered', (covered) => this.#setCovered(covered))
     tabs.on('changed', () => {
       this.#reanchorTabs()
       this.#tabsChanged()
@@ -186,7 +188,7 @@ export class OverlayHost {
 
   /** The open instances (the smoke test and the ⌘W close order read it), with the rect each drew and whether it is hidden. */
   openSurfaces(): { instanceId: string; surface: SurfaceId; tier: OverlayTier; layer: SurfacePolicy['layer']; rect: Rect | null; hidden: boolean }[] {
-    return this.#state.open().map((i) => ({ instanceId: i.id, surface: i.surface, tier: i.tier, layer: this.#state.policyOf(i).layer, rect: i.rect, hidden: i.hidden || i.paneless }))
+    return this.#state.open().map((i) => ({ instanceId: i.id, surface: i.surface, tier: i.tier, layer: this.#state.policyOf(i).layer, rect: i.rect, hidden: i.hidden || i.paneless || this.#isCovered(i) }))
   }
 
   /** The interactive view's bounds in window px while visible (smoke and tests). */
@@ -349,6 +351,22 @@ export class OverlayHost {
     if (effects.length > 0) this.#layout()
   }
 
+  #isCovered(i: OverlayInstance): boolean {
+    return this.#state.isCovered(i)
+  }
+
+  /** The chrome's sheet over the pages: a page's hints wait hidden under it, and come back with it gone. */
+  #setCovered(covered: boolean): void {
+    if (!this.#state.setCovered(covered)) return
+    let any = false
+    for (const i of this.#state.open()) {
+      if (i.tabId === null || this.#state.policyOf(i).layer !== 'hint') continue
+      this.#show(i, true)
+      any = true
+    }
+    if (any) this.#layout()
+  }
+
   #tabSwitched(): void {
     const tabs = this.#opts?.tabs
     if (!tabs) return
@@ -392,7 +410,7 @@ export class OverlayHost {
     const rect = resolveAnchorRect(i.anchor, this.#paneOf)
     // A tab-anchored surface whose tab has no pane right now waits, hidden; it doesn't count as drawn here either.
     const changed = this.#state.setPaneless(i.id, i.tabId !== null && i.anchor.kind === 'tab' && rect === null)
-    const hidden = i.hidden || i.paneless
+    const hidden = i.hidden || i.paneless || this.#isCovered(i)
     const message: OverlayOpenMessage = {
       instanceId: i.id,
       surface: i.surface,

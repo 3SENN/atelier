@@ -166,9 +166,9 @@ export class AgentHost implements AgentHostApi {
   startChat(text: string, options: StartChatOptions = {}): string {
     if (!text.trim()) throw new Error('Type a message to start a chat.')
     this.#aiOn()
-    const { context, open, creator, ...chat } = options
+    const { context, open, creator, attachments, ...chat } = options
     const session = this.#draft(chat, null, true, { ...(context?.trim() ? { context } : {}), ...(creator ? { creator: true } : {}) })
-    void this.#track(session.send(text))
+    void this.#track(session.send(text, attachments?.length ? attachments : undefined))
     if (open && open !== 'none') this.#open?.(session.id, open)
     return session.id
   }

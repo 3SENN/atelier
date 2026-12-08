@@ -19,7 +19,8 @@
 //   PackTrustedKeys          author keys the organisation signs with: their packs are allowed
 //   PackPermissionCeiling    what no pack may ask for (hosts it may reach, the model, files, keys…)
 //   PackSideloading          false: no installs from files, links or folders, only from indexes
-//   AppConfig                per pack: env values, secrets and sign-ins (issuer, client, scopes) the organisation sets
+//   AppConfig                per pack: env values, secrets, sign-ins (issuer, client, scopes) and connections the organisation sets
+//   PackNetworkReach         how far packs may reach: "local", "private" or "any", for all or per pack ({ "*": "private", "orders": "local" })
 //   PackAuditLog             each pack's log records what it used and where it connected, and can't be cleared
 //   AiProvider               the organisation's own model gateway (Anthropic-compatible) that atelier.ai uses instead of the person's account
 //
@@ -29,12 +30,15 @@ import { BRAND_NAME } from '@shared/branding'
 import { existsSync, readFileSync } from 'node:fs'
 import { z } from 'zod'
 import { PACK_AUTH_ID_PATTERN, PACK_AUTH_LIMITS, PACK_ENV_NAME_PATTERN, PACK_ID_PATTERN, normalizePackHost, packCoversHost, type PackManifest, type PackSource } from '@shared/packs'
+import { PACK_CONNECTION_ID_PATTERN, PACK_REACHES, parseConnectionUrl, type PackReach } from '@shared/packConnections'
 import { mainT } from '../i18n/mainT'
 import { issuerAllowed } from './manifest'
 
 const KEY_RULE = /^key:[0-9a-f]{16}$/
 const rule = z.string().refine((r) => r === '*' || PACK_ID_PATTERN.test(r) || KEY_RULE.test(r), { error: 'is a pack id, key:<key id> or *' })
 const https = z.string().max(2048).regex(/^https:\/\//i, { error: 'is an https address' })
+const reach = z.enum(PACK_REACHES as [PackReach, ...PackReach[]])
+const connectionUrl = z.string().refine((u) => parseConnectionUrl(u).ok, { error: 'is an http, https, ws or wss address without a user name, query or #' })
 const sha = z.string().regex(/^[0-9a-f]{64}$/i)
 
 const indexAuth = z
@@ -78,6 +82,8 @@ const PARTS = {
     .strict(),
   PackSideloading: z.boolean(),
   PackAuditLog: z.boolean(),
+  // Connections (docs/studio.md › Connections): one reach for every pack, or one per pack with "*" for the rest.
+  PackNetworkReach: z.union([reach, z.record(z.string().refine((k) => k === '*' || PACK_ID_PATTERN.test(k), { error: 'is a pack id or *' }), reach)]),
   AiProvider: z
     .object({
       url: https,
@@ -106,6 +112,8 @@ const PARTS = {
               .strict(),
           )
           .optional(),
+        // The servers its connections reach, set and locked (docs/studio.md › Connections).
+        connections: z.record(z.string().regex(PACK_CONNECTION_ID_PATTERN), connectionUrl).optional(),
       })
       .strict(),
   ),
@@ -130,6 +138,8 @@ export interface PackPolicy {
   appConfig: Record<string, PackAppConfig>
   /** The organisation's model gateway: atelier.ai for packs goes there, with its key or token, instead of the person's account. */
   aiProvider: PackAiProvider | null
+  /** How far packs may reach (PackNetworkReach): by pack id, with "*" for every other pack; empty when it says nothing. */
+  reach: Record<string, PackReach>
 }
 
 export interface PackIndexAuth {
@@ -149,14 +159,20 @@ export interface PackAiProvider {
   models: { fast?: string; smart?: string }
 }
 
-/** What an organisation sets for one pack: values of the env and secrets it declares, and its sign-ins' issuer, client and scopes. */
+/** What an organisation sets for one pack: values of the env and secrets it declares, its sign-ins' issuer, client and scopes, and where its connections go. */
 export interface PackAppConfig {
   env?: Record<string, string>
   secrets?: Record<string, string>
   auth?: Record<string, { issuer?: string; clientId?: string; scopes?: string[] }>
+  connections?: Record<string, string>
 }
 
-export const NO_POLICY: PackPolicy = { managed: false, source: null, indexes: null, indexAuth: {}, forceInstall: [], allow: null, block: [], trustedKeys: [], ceiling: null, sideloading: true, audit: false, appConfig: {}, aiProvider: null }
+export const NO_POLICY: PackPolicy = { managed: false, source: null, indexes: null, indexAuth: {}, forceInstall: [], allow: null, block: [], trustedKeys: [], ceiling: null, sideloading: true, audit: false, appConfig: {}, aiProvider: null, reach: {} }
+
+/** The reach the organisation sets for one pack (its own entry, else "*"), or null when it sets none. */
+export function policyReach(policy: PackPolicy, packId: string): PackReach | null {
+  return policy.reach[packId] ?? policy.reach['*'] ?? null
+}
 
 /** A value as the registry or a profile gives it: JSON text for lists and objects, 0 and 1 for booleans. */
 function decode(value: unknown): unknown {
@@ -200,6 +216,7 @@ export function parsePolicy(raw: Record<string, unknown>, source: string): { pol
       audit: got.PackAuditLog ?? false,
       appConfig: got.AppConfig ?? {},
       aiProvider: got.AiProvider ? { url: got.AiProvider.url.replace(/\/+$/, ''), key: got.AiProvider.key ?? null, token: got.AiProvider.token ?? null, models: got.AiProvider.models ?? {} } : null,
+      reach: typeof got.PackNetworkReach === 'string' ? { '*': got.PackNetworkReach } : (got.PackNetworkReach ?? {}),
     },
     problems,
   }

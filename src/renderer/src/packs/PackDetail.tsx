@@ -25,6 +25,8 @@ import { Button, IconButton, RelativeTime, Select, SkeletonRows, Switch, cx, sho
 import { KindIcon } from './KindIcon'
 import { cardOpens, formatBytes, packKind, sourceKey } from './logic'
 import { PackKeys } from './PackKeys'
+import { PackConnections } from './connect/PackConnections'
+import { PackContent } from './content/PackContent'
 import { PackSignIns } from './PackSignIns'
 import { PackJobs, PackWebsites } from './PackBackground'
 import { PackConnectorsUsed } from './PackConnectorsUsed'
@@ -343,7 +345,9 @@ export function PackDetail({ pack, onReview, focusKey, audited = false }: { pack
         </section>
       )}
 
+      <PackContent packId={pack.id} enabled={pack.enabled} />
       <PackKeys pack={pack} focusKey={focusKey} />
+      <PackConnections packId={pack.id} draft={false} />
       <PackSignIns pack={pack} />
       <PackJobs pack={pack} />
       <PackWebsites pack={pack} />

@@ -14,6 +14,9 @@ import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { app as electronApp, dialog, safeStorage, shell, type Session } from 'electron'
+import type { StudioServices } from '@shared/studio'
+import type { PackConnectionServices } from '@shared/packConnections'
+import type { PackContentServices } from '@shared/packContent'
 import { APP_PACK_LIMITS, DEFAULT_PACK_INDEXES, FEATURED_PACKS, acceptsFile, PACK_APP_FILE_EXTENSION, PACK_ARCHIVE_EXTENSIONS, PACK_FILE_EXTENSION, PACK_MANIFEST_FILE, PACK_WORLD_FILE_EXTENSION, packsPageUrl, type PacksServices } from '@shared/packs'
 import { WORLDS_PACK_ID } from '@shared/worlds'
 import type { Services } from '@shared/services'
@@ -25,16 +28,19 @@ import { onSessionEnd } from '../system/sessionEnd'
 import { registerResetStep } from '../reset'
 import { registerStorageCategory } from '../storage'
 import { pathSize } from '../coreStorage'
+import { registerPageMenuSection } from '../pageMenu'
 import { registerPackAgentTools } from './agentTools'
 import { companionHandoff, openForCompanion } from './companionFiles'
 import { DevLinks } from './devLinks'
+import { PackEditor } from './editMode'
 import type { CastSource } from './runtime'
-import { registerPackBuilderTools } from './builder'
+import { registerPackBuilderTools, runDraftChecks } from './builder'
 import { PackFileError } from './files'
 import { organisationPolicy, packPolicyFrom } from './policy'
 import { firstPartyPacks } from './firstParty'
 import { PacksRuntime } from './runtime'
-import { createPacksService } from './service'
+import { BUILD_CONTEXT, createPacksService } from './service'
+import { Studio } from './studio'
 import { AuthorKey, TrustedKeys, type KeyVault } from './signing'
 import type { SecretCipher } from './secrets'
 import { createServerIndicator } from './serverBar'
@@ -42,6 +48,7 @@ import { PACK_SECRETS_FILE, PACK_SIGNINS_FILE, PackStore } from './store'
 import { appRoot } from '../resources'
 
 type Ns = PacksServices['packs']
+type StudioNs = StudioServices['studio']
 
 interface Binding {
   services: Services | null
@@ -54,7 +61,7 @@ interface Binding {
 
 let bound: Binding = { services: null, installSession: null, companionText: () => null, companionName: () => null, cast: null }
 let afterBind: (() => void) | null = null
-let current: { store: PackStore; runtime: PacksRuntime; service: ReturnType<typeof createPacksService>; serverBar: ReturnType<typeof createServerIndicator> } | null = null
+let current: { store: PackStore; runtime: PacksRuntime; service: ReturnType<typeof createPacksService>; serverBar: ReturnType<typeof createServerIndicator>; studio: Studio; editor: PackEditor } | null = null
 
 /** index.ts calls this once the services are merged: pack companions, connectors and routines go through them, and pack partitions get the webRequest mux. */
 export function bindPacks(binding: Partial<Binding>): void {
@@ -132,7 +139,43 @@ export function createPacksFeature(): Feature {
       }
       const runtime = new PacksRuntime({ store, app, preload: join(__dirname, '../preload/pack.js'), installSession: () => bound.installSession, cast: () => bound.cast, serverIndicator: serverBar, lighter: () => lighter() })
       const service = createPacksService({ store, runtime, author, trusted, app, services: () => bound.services, companionText: (id) => bound.companionText(id) })
-      current = { store, runtime, service, serverBar }
+      // The Studio (docs/studio.md): drafts running beside their Creator chats, with their history and checks.
+      // Edit mode (docs/studio.md › Edit mode and notes) hears of its content edits and of replies that end.
+      let editor: PackEditor | null = null
+      const studio = new Studio({
+        store,
+        runtime,
+        app,
+        startChat: (id, name) =>
+          app.agent.startChat(mainT('packs.remix.message', { name }), { context: `${BUILD_CONTEXT}
+
+The draft to work on is "${id}". Start with read_pack_file("${id}", "${PACK_MANIFEST_FILE}") and ask what to change if the person hasn't said.`, open: 'none', creator: true }),
+        // Run checks plays the first app for two seconds: what it looks like when it opens, and a moment later.
+        check: (id, signal) => {
+          const hasApp = (store.draft(id).manifest?.contributes.apps?.length ?? 0) > 0
+          return runDraftChecks({ store, runtime, app }, id, { ...(hasApp ? { playtest: { steps: [{ capture: 'start' }, { wait: 2_000 }, { capture: 'after 2 seconds' }] } } : {}), chatId: null, companionId: null, signal })
+        },
+        broadcast: (draftId) => app.broadcast({ type: 'studio', draftId }),
+        contentChanged: (draftId) => editor?.draftContentChanged(draftId),
+        replyEnded: (draftId) => editor?.replyEnded(draftId),
+      })
+      stops.push(() => studio.dispose())
+      const companionNow = (): string => {
+        const id = bound.cast?.activeId()
+        return (id ? bound.companionName(id) : null) ?? mainT('content.companion')
+      }
+      const packEditor = new PackEditor({ store, runtime, studio, app, companionName: companionNow, canAsk: () => true })
+      editor = packEditor
+      runtime.content = { page: (sender, ctx) => packEditor.pageInfo(sender, ctx), edit: (sender, ctx, payload) => packEditor.onEdit(sender, ctx, payload) }
+      stops.push(
+        () => {
+          runtime.content = null
+          packEditor.dispose()
+        },
+        // Right-click on an app: Edit this app, Leave notes, Stop editing.
+        registerPageMenuSection({ id: 'packs:edit', order: 35, build: (_params, tab) => packEditor.menuItems(tab) }),
+      )
+      current = { store, runtime, service, serverBar, studio, editor: packEditor }
       // Checking big apps' files at start-up waits while a saver holds back (they're checked before they're served).
       store.holdBack = () => lighter()
       stops.push(
@@ -176,6 +219,7 @@ export function createPacksFeature(): Feature {
           const pack = store.get(id)
           return Boolean(pack && (pack.entry.source.kind === 'draft' || (pack.entry.keyId && pack.entry.keyId === author.keyId())))
         },
+        studio,
       })
 
       let pending: ReturnType<typeof setTimeout> | null = null
@@ -327,7 +371,45 @@ export function createPacksFeature(): Feature {
         if (review && 'error' in review) throw new PackFileError(review.error)
         return review
       }
-      return { packs: { ...methods, openedReview } satisfies Ns }
+      const studioMethods: Omit<StudioNs, 'open' | 'addFiles' | 'importFolder'> = {
+        forChat: (chatId) => studio.forChat(chatId),
+        view: (id) => studio.view(id),
+        files: (id) => studio.files(id),
+        readFile: (id, path) => studio.readFile(id, path),
+        writeFile: (id, path, text) => studio.writeFile(id, path, text),
+        deleteFile: (id, path) => studio.deleteFile(id, path),
+        moveFile: (id, from, to) => studio.moveFile(id, from, to),
+        changes: (id) => studio.changes(id),
+        diff: (id, seq) => studio.diff(id, seq),
+        goBack: (id, seq) => studio.goBack(id, seq),
+        check: (id) => studio.check(id),
+        frames: (id, run) => studio.runFrames(id, run),
+        still: (id) => studio.still(id),
+      }
+      // Connections (docs/studio.md › Connections): where a pack's servers are, and how far it may reach.
+      const connectionMethods: PackConnectionServices['packConnections'] = {
+        view: (id, draft) => runtime.connectionsView(id, draft),
+        set: (id, draft, connectionId, choice) => runtime.setConnection(id, draft, connectionId, choice),
+        setReach: (id, draft, reach) => runtime.setReach(id, draft, reach),
+        test: (url) => runtime.testConnection(url),
+        servers: (kind) => runtime.serverOptions(kind),
+        closed: (id) => runtime.connectClosed(id),
+      }
+      // Edit mode and notes (docs/studio.md › Edit mode and notes).
+      const contentMethods: PackContentServices['packContent'] = {
+        view: (id, draft) => packEditor.view(id, draft),
+        set: (id, draft, appId, fieldId, value) => packEditor.set(id, draft, appId, fieldId, value),
+        reset: (id, draft, appId, fieldId) => packEditor.reset(id, draft, appId, fieldId),
+        pickImage: (id, draft, appId, fieldId) => packEditor.pickImage(id, draft, appId, fieldId),
+        setMode: (tabId, mode) => packEditor.setMode(tabId, mode),
+        edit: (id, draft, mode) => packEditor.edit(id, draft, mode),
+        notes: (id) => packEditor.notes(id),
+        removeNote: (id, n) => packEditor.removeNote(id, n),
+        sendNotes: (id) => packEditor.sendNotes(id),
+        clearNotes: (id) => packEditor.clearNotes(id),
+        openSheet: (id, draft, appId, fieldId) => packEditor.openSheet(id, draft, appId, fieldId),
+      }
+      return { packs: { ...methods, openedReview } satisfies Ns, studio: studioMethods, packConnections: connectionMethods, packContent: contentMethods }
     },
     window(win): ServiceParts {
       const exportDir = (): string => mkdtempSync(join(tmpdir(), 'atelier-smoke-packs-'))
@@ -363,7 +445,7 @@ export function createPacksFeature(): Feature {
         async exportPack(id, from, share) {
           const { service } = need()
           const image = share?.image ? Buffer.from(share.image.slice(share.image.indexOf(',') + 1), 'base64') : null
-          const { name, data } = service.exportArchive(id, from, share ? { note: share.note?.trim() || null, image } : null)
+          const { name, data } = service.exportArchive(id, from, share ? { note: share.note?.trim() || null, image } : null, { content: share?.includeContent === true })
           let target: string | null
           if (process.env.ATELIER_SMOKE) target = join(exportDir(), name)
           else {
@@ -419,9 +501,37 @@ export function createPacksFeature(): Feature {
         },
         openCard: (id, cardId) => need().runtime.openCard(id, cardId, win),
       }
+      const studio: Partial<StudioNs> = {
+        open: (id) => need().studio.open(id, win),
+        async addFiles(id, folder) {
+          const picked = await dialog.showOpenDialog(win.window, { properties: ['openFile', 'multiSelections'], title: mainT('studio.addFiles.pick') })
+          if (picked.canceled) return []
+          const files = picked.filePaths.slice(0, 50).map((path) => {
+            if (statSync(path).size > APP_PACK_LIMITS.fileBytes) throw new PackFileError(mainT('studio.error.fileTooBig', { name: basename(path) }))
+            return { name: basename(path), data: readFileSync(path) }
+          })
+          return need().studio.addFiles(id, folder, files)
+        },
+        async importFolder() {
+          const smokeFolder = process.env.ATELIER_SMOKE_STUDIO_FOLDER
+          let dir: string | null = null
+          if (smokeFolder && process.env.ATELIER_SMOKE) dir = smokeFolder
+          else {
+            const picked = await dialog.showOpenDialog(win.window, { properties: ['openDirectory'], title: mainT('studio.import.pick') })
+            dir = picked.canceled ? null : (picked.filePaths[0] ?? null)
+          }
+          return dir ? need().studio.importFolder(dir) : null
+        },
+      }
+      // The window's own: its file picker, its Content sheet, its tab in front.
+      const packContent: Partial<PackContentServices['packContent']> = {
+        pickImage: (id, draft, appId, fieldId) => need().editor.pickImage(id, draft, appId, fieldId, win),
+        openSheet: (id, draft, appId, fieldId) => need().editor.openSheet(id, draft, appId, fieldId, win),
+        setMode: (tabId, mode) => need().editor.setMode(tabId ?? win.tabs.activeId(), mode),
+      }
       // A sleeping pack tab wakes in a fresh view: it needs its sandbox rules again.
       win.tabs.on('view-replaced', (tab) => current?.runtime.hardenTab(tab))
-      return { packs }
+      return { packs, studio, packContent }
     },
     tab(tab) {
       current?.runtime.hardenTab(tab)

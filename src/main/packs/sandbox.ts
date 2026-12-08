@@ -31,8 +31,10 @@ import { createReadStream } from 'node:fs'
 import { open, readFile, stat } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { session as electronSession, type Session, type WebContents, type WebPreferences } from 'electron'
+import { PACK_CONTENT_DIR } from '@shared/packContent'
 import { PACK_KIT_DIR, PACK_OPENED_DIR, PACK_OWN_DIR, PACK_PARTITION_PREFIX, PACK_SCHEME, PACK_TOOL_HOST_PATH, PACK_TOOL_HOST_SCRIPT, isLocalHost, packDirectAllowed, parseAssetPath, parsePackUrl, packUrl, type PackApp } from '@shared/packs'
 import { SOURCE_URL } from '@shared/release'
+import { entryHost, isOriginEntry } from '@shared/packConnections'
 import { log } from '../log'
 import { permissionPolicy } from '../permissionPolicy'
 import type { SessionInfo } from '../features/types'
@@ -90,6 +92,11 @@ export function appCsp(app: Pick<PackApp, 'eval'> | null, hashes: readonly strin
 export function hostSources(hosts: readonly string[], sockets: boolean): string[] {
   const out: string[] = []
   for (const h of hosts) {
+    // A connection's exact origin (docs/studio.md › Connections): itself, its socket schemes only where sockets count.
+    if (isOriginEntry(h)) {
+      if (sockets || /^https?:/.test(h)) out.push(h)
+      continue
+    }
     for (const name of h.startsWith('*.') ? [h, h.slice(2)] : [h]) {
       const local = isLocalHost(name)
       out.push(`https://${name}:*`)
@@ -103,8 +110,11 @@ export function hostSources(hosts: readonly string[], sockets: boolean): string[
 /** The proxy's bypass list for hosts an app may reach now: those connect directly, every other socket goes nowhere. */
 export function proxyBypass(hosts: readonly string[]): string {
   const rules = ['<-loopback>']
-  for (const h of hosts) rules.push(...(h.startsWith('*.') ? [h, h.slice(2)] : [h]))
-  return rules.join(',')
+  for (const h of hosts) {
+    const name = entryHost(h)
+    rules.push(...(name.startsWith('*.') ? [name, name.slice(2)] : [name]))
+  }
+  return [...new Set(rules)].join(',')
 }
 
 /** The SHA-256 (base64) of each inline script in a page, as CSP hash sources match them. */
@@ -222,8 +232,22 @@ window.atelier.tools.serve(async (name, input, ctx) => {
 `
 }
 
-/** 'installed': an installed, enabled pack; 'test': a draft in test_pack's throwaway, in-memory sandbox. */
-export type PackMode = 'installed' | 'test'
+/**
+ * 'installed': an installed, enabled pack; 'test': a draft in test_pack's
+ * throwaway, in-memory sandbox; 'draft': a draft running in the Studio
+ * (docs/studio.md), in its own in-memory sandbox with the test's limits.
+ */
+export type PackMode = 'installed' | 'test' | 'draft'
+
+/** A draft under test or in the Studio: not installed, so it gets a test's limits and keeps nothing. */
+export const isTrial = (mode: PackMode): boolean => mode !== 'installed'
+
+/** Each mode's partition: an installed pack's is kept on disk, a test's and a draft's live in memory only. */
+export function packPartition(packId: string, mode: PackMode): string {
+  if (mode === 'test') return `atelier-pack-test-${packId}`
+  if (mode === 'draft') return `atelier-pack-draft-${packId}`
+  return `${PACK_PARTITION_PREFIX}${packId}`
+}
 
 export interface PackFileSource {
   /** One of a running pack's files held in memory, or null. */
@@ -242,6 +266,8 @@ export interface PackFileSource {
   kitImportMap?(major: number): string | null
   /** Where one of the person's own files a pack keeps (atelier.files.own) is on disk; null for a path that can't be one. A file that isn't there is a 404. */
   own?(packId: string, path: string, mode: PackMode): string | null
+  /** A picture the person put in an installed app's content (docs/studio.md › Edit mode and notes), `<app>/<file>`, on disk; null for a path that can't be one. */
+  content?(packId: string, path: string, mode: PackMode): string | null
   /** A file the person sent an app (Open with, PK-19) by its token: on disk or in memory; null when it isn't this pack's. */
   opened?(packId: string, token: string): { path?: string; bytes?: Uint8Array; type: string; size: number } | null
   /** One of a slot's files (docs/apps.md › Asset slots): from the chosen asset pack, else the app's own layout; null when neither has it. */
@@ -256,6 +282,14 @@ export interface PackFileSource {
   network?(packId: string, mode: PackMode): { now: string[]; ever: string[] }
   /** Notes a direct connection an app's page makes (an organisation's audit log; a no-op without one). */
   connected?(packId: string, mode: PackMode, url: string): void
+  /**
+   * Whether a request an app's page makes stays within the pack's reach
+   * (docs/studio.md › Connections), from what is known of where its host is;
+   * it can't wait, so a name not looked up yet is refused while it is.
+   */
+  withinReach?(packId: string, mode: PackMode, url: string): boolean
+  /** Waits (briefly) until the names a pack's app may reach are looked up, before its page is served. */
+  reachReady?(packId: string, mode: PackMode): Promise<void>
   /** A request's headers with the pack's keys in place (secrets), or null when nothing changes. */
   requestHeaders?(packId: string, mode: PackMode, url: string, headers: Record<string, string>): Record<string, string> | null
 }
@@ -400,6 +434,12 @@ export async function servePack(source: PackFileSource, packId: string, url: str
     if (!file) return notFound()
     return (await serveDisk(file, { ...packResponseHeaders(target.path), 'content-security-policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox" }, rangeHeader)) || notFound()
   }
+  // Pictures the person put in an app's content: data, never a page that runs.
+  if (target.path.startsWith(`${PACK_CONTENT_DIR}/`)) {
+    const file = mode === 'installed' ? (source.content?.(packId, target.path.slice(PACK_CONTENT_DIR.length + 1), mode) ?? null) : null
+    if (!file) return notFound()
+    return (await serveDisk(file, { ...packResponseHeaders(target.path), 'content-security-policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox" }, rangeHeader)) || notFound()
+  }
   // Files the person sent the app (PK-19): read-only data with their own type, never a page that runs.
   if (target.path.startsWith(`${PACK_OPENED_DIR}/`)) {
     const token = target.path.slice(PACK_OPENED_DIR.length + 1).split('/')[0] ?? ''
@@ -423,6 +463,8 @@ export async function servePack(source: PackFileSource, packId: string, url: str
     return (await serveDisk(found.disk as string, headers, rangeHeader)) || notFound()
   }
   const app = source.appAt(packId, target.path, mode)
+  // An app's page waits for the names it may reach to be looked up, so its first requests aren't refused while they are.
+  if (app && accept && /text\/html/i.test(accept)) await source.reachReady?.(packId, mode)
   const hosts = app ? (source.network?.(packId, mode).ever ?? []) : []
   const exists = (p: string): boolean => source.file(packId, p, mode) !== null || Boolean(source.disk?.(packId, p, mode))
   const path = app ? resolveAppPath(app, target.path, exists, Boolean(accept && /text\/html/i.test(accept))) : target.path
@@ -544,8 +586,8 @@ export function createPackSandbox(deps: {
     const existing = sessions.get(key)
     if (existing) return existing.ses
     if (!parsePackUrl(packUrl(packId))) throw new Error('This pack isn’t installed.')
-    // A test run keeps nothing: its partition lives in memory only.
-    const partition = mode === 'test' ? `atelier-pack-test-${packId}` : `${PACK_PARTITION_PREFIX}${packId}`
+    // A test run and a draft keep nothing: their partitions live in memory only.
+    const partition = packPartition(packId, mode)
     const ses = electronSession.fromPartition(partition)
     ses.protocol.handle(PACK_SCHEME, (request) => servePack(deps.source, packId, request.url, mode, request.headers.get('range'), request.headers.get('accept')))
     try {
@@ -561,6 +603,7 @@ export function createPackSandbox(deps: {
     webRequest.lockdown(ses, (d) => {
       if (packRequestAllowed(packId, d.url)) return true
       if (!packDirectAllowed(entry.hosts, d.url)) return false
+      if (deps.source.withinReach && !deps.source.withinReach(packId, mode, d.url)) return false
       deps.source.connected?.(packId, mode, d.url)
       return true
     }, {
@@ -649,7 +692,7 @@ export function createPackSandbox(deps: {
       for (const entry of sessions.values()) applyNetwork(entry)
     },
     async clear(packId, mode = 'installed') {
-      const ses = sessions.get(`${mode}:${packId}`)?.ses ?? (mode === 'test' ? null : electronSession.fromPartition(`${PACK_PARTITION_PREFIX}${packId}`))
+      const ses = sessions.get(`${mode}:${packId}`)?.ses ?? (isTrial(mode) ? null : electronSession.fromPartition(packPartition(packId, mode)))
       if (!ses) return
       try {
         await ses.clearStorageData()

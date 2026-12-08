@@ -24,6 +24,8 @@ import { startChatFind } from './find/findRouter'
 import { agentToolRequests } from './logic/requests'
 import { registerRequestCard, registerRequestSource, type PendingRequest } from './requestCards'
 import { PackProposedCard } from './cards/PackProposedCard'
+import { PackDraftCard } from '../studio/PackDraftCard'
+import { PackTestedCard } from '../studio/PackTestedCard'
 
 // The chat's renderer registrations, imported once by the chat surfaces
 // (AgentPanel loads with the app): request cards in the tray, the
@@ -42,6 +44,8 @@ registerLogCard('routine-list', RoutineListCard)
 registerLogCard('skill-draft', SkillDraftCard)
 registerLogCard('app-built', AppBuiltCard)
 registerLogCard('pack-proposed', PackProposedCard) // docs/packs.md
+registerLogCard('pack-draft', PackDraftCard) // docs/studio.md
+registerLogCard('pack-tested', PackTestedCard) // docs/studio.md › Checks
 registerLogCard('delegation', DelegationCard)
 registerLogCard('browser-steps', BrowserStepsCard)
 registerLogCard('file-written', FileWrittenCard)

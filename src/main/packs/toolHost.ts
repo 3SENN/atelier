@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto'
 import { BrowserWindow, ipcMain, type IpcMainEvent, type WebContents } from 'electron'
 import { PACK_IPC, PACK_LIMITS, PACK_TOOL_HOST_PATH, packUrl, type PackToolCallMessage, type PackToolResultMessage } from '@shared/packs'
 import type { PackContext } from './bridge'
-import type { PackMode, PackSandbox } from './sandbox'
+import { isTrial, type PackMode, type PackSandbox } from './sandbox'
 
 export type ToolOutcome = { ok: true; value: unknown } | { ok: false; error: string }
 
@@ -208,7 +208,7 @@ export class PackToolHost {
         }
         options.signal?.addEventListener('abort', onAbort, { once: true })
         host.pending.set(callId, finish)
-        const message: PackToolCallMessage = { callId, name: tool, input, ctx: { chatId: options.chatId, companionId: options.companionId, test: ctx.mode === 'test' } }
+        const message: PackToolCallMessage = { callId, name: tool, input, ctx: { chatId: options.chatId, companionId: options.companionId, test: isTrial(ctx.mode) } }
         host.win.webContents.send(PACK_IPC.toolCall, message)
       })
       host.target = null

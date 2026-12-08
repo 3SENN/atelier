@@ -13,7 +13,8 @@ import { FileDown } from 'lucide-react'
 import { PACK_SHARE_NOTE_MAX, type PackSummary } from '@shared/packs'
 import { call, errorText } from '../api'
 import { useT } from '../i18n/useT'
-import { Button, Dialog, Skeleton, toast } from '../ui'
+import { Button, CheckRow, Dialog, Skeleton, toast } from '../ui'
+import { useContent } from './content/useContent'
 import { renderAppShareImage } from './shareImage'
 
 export function ShareAppDialog({ pack, open, onClose }: { pack: PackSummary; open: boolean; onClose(): void }): ReactElement {
@@ -23,7 +24,11 @@ export function ShareAppDialog({ pack, open, onClose }: { pack: PackSummary; ope
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [includeContent, setIncludeContent] = useState(false)
   const noteId = useId()
+  // Include my content: offered when the person changed any of the app's content (docs/studio.md › Edit mode and notes).
+  const { view: content } = useContent(open ? pack.id : null, false)
+  const changedContent = content?.apps.some((a) => a.fields.some((f) => f.changed)) ?? false
 
   useEffect(() => {
     if (!open || !app) return
@@ -46,7 +51,7 @@ export function ShareAppDialog({ pack, open, onClose }: { pack: PackSummary; ope
     setBusy(true)
     setError(null)
     try {
-      const path = await call('packs', 'exportPack', pack.id, 'installed', { ...(note.trim() ? { note: note.trim().slice(0, PACK_SHARE_NOTE_MAX) } : {}), ...(image ? { image } : {}) })
+      const path = await call('packs', 'exportPack', pack.id, 'installed', { ...(note.trim() ? { note: note.trim().slice(0, PACK_SHARE_NOTE_MAX) } : {}), ...(image ? { image } : {}), ...(changedContent && includeContent ? { includeContent: true } : {}) })
       if (path) {
         const file = path.split(/[\\/]/).pop() ?? path
         toast.show({ message: image ? t('packs.shareApp.savedWithImage', { file }) : t('packs.shareApp.saved', { file }), tone: 'success' })
@@ -87,6 +92,12 @@ export function ShareAppDialog({ pack, open, onClose }: { pack: PackSummary; ope
           </label>
           <textarea id={noteId} className="pk-share__note" rows={3} maxLength={PACK_SHARE_NOTE_MAX} value={note} onChange={(e) => setNote(e.target.value)} placeholder={t('packs.shareApp.notePlaceholder')} />
         </div>
+        {changedContent && (
+          <div className="pk-share__field">
+            <CheckRow label={t('content.share.include')} checked={includeContent} onChange={setIncludeContent} />
+            <p className="pk-muted pk-small">{t('content.share.includeHint')}</p>
+          </div>
+        )}
         {error && (
           <p className="pk-share__error" role="alert">
             {error}

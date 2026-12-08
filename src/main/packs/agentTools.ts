@@ -150,7 +150,7 @@ const building = (setup: ToolSetup): boolean => !setup.private && !setup.routine
 const creating = (setup: ToolSetup): boolean => building(setup) && setup.creator === true
 
 /** What the builder tools are, for creator_mode's description. */
-export const BUILDER_TOOL_NAMES = ['create_pack', 'write_pack_file', 'read_pack_file', 'test_pack', 'propose_pack', 'list_packs', 'atelier_inspect'] as const
+export const BUILDER_TOOL_NAMES = ['create_pack', 'write_pack_file', 'edit_pack_file', 'read_pack_file', 'search_pack_files', 'move_pack_file', 'delete_pack_file', 'test_pack', 'propose_pack', 'list_packs', 'atelier_inspect'] as const
 
 export function registerPackAgentTools(deps: AgentToolDeps): void {
   registerClientTool({

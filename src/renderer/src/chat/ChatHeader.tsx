@@ -218,10 +218,12 @@ export interface ChatHeaderProps {
   hooks: Omit<ActionHooks, 'rename'>
   /** DS-65: move the chat back into the side panel beside its page. */
   onCollapse?(): void
+  /** After the chip: the Studio pill of a Creator chat (docs/studio.md). */
+  extra?: ReactNode
 }
 
 /** The chat page's header: a floating chip at the top-left and quiet actions at the top-right, with no bar or divider. */
-export function ChatHeader({ chatId, state, companion, mood, hooks, onCollapse }: ChatHeaderProps): ReactElement | null {
+export function ChatHeader({ chatId, state, companion, mood, hooks, onCollapse, extra }: ChatHeaderProps): ReactElement | null {
   const [renaming, setRenaming] = useState(false)
   const summary = state.summary
   if (!summary) return null
@@ -229,6 +231,7 @@ export function ChatHeader({ chatId, state, companion, mood, hooks, onCollapse }
     <header className="chat-header">
       <ChatChip chatId={chatId} state={state} companion={companion} mood={mood} renaming={renaming} onRenamingChange={setRenaming} />
       <PrivateHeaderChip summary={summary} /* CH-30 */ />
+      {extra}
       {/* DS-49: on the right only ⋯ and the details toggle. The routine, tabs used and files live in the
           details panel (DS-124); New chat and the move back into the side panel are in ⋯. */}
       <HeaderAside>

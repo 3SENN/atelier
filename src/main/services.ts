@@ -58,7 +58,7 @@ import { WORKSPACE_SCHEMAS } from './workspace/schemas'
 import { idSchema } from './schemas/types'
 import { MEDIA_SCHEMAS } from './media/report' // media hub (MD-01)
 import { TWEAKS_SCHEMAS } from './tweaks/schemas' // tweaks (TWK-01)
-import { PACKS_SCHEMAS } from './packs/schemas' // packs (docs/packs.md)
+import { CONNECTION_SCHEMAS, CONTENT_SCHEMAS, PACKS_SCHEMAS, STUDIO_SCHEMAS } from './packs/schemas' // packs (docs/packs.md), the Studio and connections (docs/studio.md)
 import { DECISIONS_SCHEMAS } from './decisions/schemas' // quick decisions (docs/decisions.md)
 import { PHONE_LINK_SCHEMAS } from './phoneLink/schemas' // the phone link (Settings › Your phone)
 import { READER_SCHEMAS } from './reader/schemas' // reader (RD-01)
@@ -363,6 +363,9 @@ export const SERVICE_SCHEMAS: { [S in ServiceName]: { [M in keyof Services[S]]: 
   ...TRANSLATE_SCHEMAS, // translate (TR-01)
   ...SYSTEM_PERMISSIONS_SCHEMAS, // this Mac's permissions
   ...PACKS_SCHEMAS, // packs (docs/packs.md)
+  ...STUDIO_SCHEMAS, // the Studio (docs/studio.md)
+  ...CONNECTION_SCHEMAS, // connections (docs/studio.md › Connections)
+  ...CONTENT_SCHEMAS, // edit mode and notes (docs/studio.md › Edit mode and notes)
   ...DECISIONS_SCHEMAS, // quick decisions (docs/decisions.md)
   ...PHONE_LINK_SCHEMAS, // the phone link (Settings › Your phone)
   ...TTS_SCHEMAS, // the Atelier voice (ST-16, RD-06)

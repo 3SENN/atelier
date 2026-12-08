@@ -29,9 +29,12 @@ import {
   isPackPath,
   manifestAppRoots,
   manifestAssetRoots,
+  manifestHasApps,
+  packFileLimits,
   packAppAt,
   withinOptional,
   PACK_HOST_GRANT_LIMITS,
+  type PackFileLimits,
   type PackIndexSource,
   type PackScheduledNotification,
   type PackOptionalPermissions,
@@ -46,6 +49,8 @@ import { readJson } from '../stores'
 import { folderManifest, PackFileError, packHash, packHashOnDisk, readPackFolder, signatureSchema, writePackFolder, type PackSignature } from './files'
 import { validatePack, type PackFiles, type PackSkillFile } from './manifest'
 import { PackSecrets, type SecretCipher } from './secrets'
+import { PackConnectionStore } from './connections'
+import { PackContentStore } from './content'
 import { NO_POLICY, featuredRefusal, policyRefusal, type PackPolicy } from './policy'
 
 export interface FirstPartyPack {
@@ -181,10 +186,14 @@ const NO_CIPHER: SecretCipher = {
  * new lines; `shown`: only something the Packs page shows changed (a key
  * entered, a sign-in, the person's own files), so there is nothing to apply.
  */
-export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown: [] }> {
+export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown: []; draft: [string] }> {
   readonly root: string
   /** The keys people entered for packs' secrets; read only in main. */
   readonly secrets: PackSecrets
+  /** Where each pack's connections go and how far it may reach (docs/studio.md › Connections). */
+  readonly connections: PackConnectionStore
+  /** The person's content for each installed app (docs/studio.md › Edit mode and notes). */
+  readonly content: PackContentStore
   /** The sign-ins packs' apps ran, by pack and sign-in id (PackSignIns reads them); read only in main. */
   readonly signInFile: PackSecrets
   /** The organisation's policy (docs/apps.md › Apps for organisations): NO_POLICY for nearly everyone, where every rule is a no-op. */
@@ -223,6 +232,8 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
     super()
     this.root = join(dataDir, 'packs')
     this.secrets = new PackSecrets(join(this.root, PACK_SECRETS_FILE), options.cipher ?? NO_CIPHER)
+    this.connections = new PackConnectionStore(join(this.root, 'connections.json'))
+    this.content = new PackContentStore(join(this.root, 'content.json'))
     this.signInFile = new PackSecrets(join(this.root, PACK_SIGNINS_FILE), options.cipher ?? NO_CIPHER)
     this.#installed = join(this.root, 'installed')
     this.#verifyDelayMs = options.verifyDelayMs ?? 5_000
@@ -555,16 +566,53 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
     return this.require(id)
   }
 
-  readonly #draftChats = new Map<string, string>()
+  /** Which chat builds each draft (docs/studio.md): kept on disk, so Continue and the Studio find it after a restart. */
+  #draftChats: Map<string, string> | null = null
 
-  /** Remembers the chat a companion builds a draft in, so Continue goes back to it. */
-  noteDraftChat(id: string, chatId: string): void {
-    if (!this.#draftChats.has(id)) this.#draftChats.set(id, chatId)
+  get #draftChatsFile(): string {
+    return join(this.root, 'studio', 'chats.json')
   }
 
-  /** The chat a draft was built in (this session), or null. */
+  #chats(): Map<string, string> {
+    if (this.#draftChats) return this.#draftChats
+    const parsed = z.record(z.string().regex(PACK_ID_PATTERN), z.string().min(1).max(64)).safeParse(readJson(this.#draftChatsFile))
+    this.#draftChats = new Map(parsed.success ? Object.entries(parsed.data) : [])
+    return this.#draftChats
+  }
+
+  #saveChats(): void {
+    try {
+      mkdirSync(dirname(this.#draftChatsFile), { recursive: true })
+      writeAtomic(this.#draftChatsFile, `${JSON.stringify(Object.fromEntries(this.#chats()), null, 2)}\n`)
+    } catch {
+      // Losing the link only means Continue starts a new chat.
+    }
+  }
+
+  /** Remembers the chat a companion builds a draft in, so Continue goes back to it. A chat already building it keeps it. */
+  noteDraftChat(id: string, chatId: string): void {
+    if (this.#chats().has(id)) return
+    this.#chats().set(id, chatId)
+    this.#saveChats()
+  }
+
+  /** The draft's chat is now this one (the one that built it is gone, say). */
+  setDraftChat(id: string, chatId: string): void {
+    if (this.#chats().get(id) === chatId) return
+    this.#chats().set(id, chatId)
+    this.#saveChats()
+  }
+
+  /** The chat a draft is built in, or null. */
   draftChat(id: string): string | null {
-    return this.#draftChats.get(id) ?? null
+    return this.#chats().get(id) ?? null
+  }
+
+  /** The draft a chat builds, or null (the most recently written one when it builds several). */
+  draftOfChat(chatId: string): string | null {
+    const ids = [...this.#chats()].filter(([id, chat]) => chat === chatId && this.hasDraft(id)).map(([id]) => id)
+    if (ids.length <= 1) return ids[0] ?? null
+    return ids.map((id) => ({ id, at: this.draftLook(id).updatedAt })).sort((a, b) => b.at - a.at)[0]?.id ?? null
   }
 
   /** A pack's linked folder (developer mode), or null for any other pack. */
@@ -775,6 +823,10 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
     rmSync(this.#signaturePath(id), { force: true })
     this.secrets.forget(id)
     this.signInFile.forget(id)
+    // The person's content was for this install: it goes with it, pictures too.
+    this.content.forget(id)
+    // A draft of it keeps where its servers are; with neither left, that goes too.
+    if (!existsSync(this.draftDir(id))) this.connections.forget(id)
     this.#index.packs = this.#index.packs.filter((e) => e.id !== id)
     this.#loaded.delete(id)
     this.#writeIndex()
@@ -872,8 +924,7 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
     if (!this.hasDraft(id) && this.draftIds().length >= PACK_LIMITS.drafts) throw new PackFileError(`You can keep up to ${PACK_LIMITS.drafts} drafts. Delete one first.`)
     mkdirSync(this.#dev, { recursive: true })
     writePackFolder(this.draftDir(id), files)
-    this.#draftLooks.delete(id)
-    this.emit('changed')
+    this.#draftChanged(id)
   }
 
   /** Creates a draft with a minimal manifest; fails if the id is taken by a draft. */
@@ -901,29 +952,73 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
     return readFileSync(full, 'utf8')
   }
 
-  writeDraftFile(id: string, path: string, content: string): void {
+  /** The limits a draft's files are held to: an app's when its manifest lists one (docs/apps.md › The manifest). */
+  #draftLimits(id: string): PackFileLimits {
+    let raw: unknown = null
+    try {
+      raw = JSON.parse(readFileSync(join(this.draftDir(id), PACK_MANIFEST_FILE), 'utf8'))
+    } catch {
+      // A manifest being written: the smaller limits.
+    }
+    return packFileLimits(manifestHasApps(raw))
+  }
+
+  /** Writes one file of a draft (text, or bytes for pictures, sound and fonts), creating folders as needed. */
+  writeDraftFile(id: string, path: string, content: string | Uint8Array): void {
     if (!isPackPath(path)) throw new PackFileError(`${path} is not a file path inside the pack (letters, digits, dot, dash and underscore; not under __atelier/).`)
     if (!this.hasDraft(id)) throw new PackFileError(`There is no draft called ${id}. Call create_pack first.`)
-    const size = Buffer.byteLength(content)
-    if (size > PACK_LIMITS.fileBytes) throw new PackFileError(`A file is at most ${PACK_LIMITS.fileBytes / 1024 / 1024} MB.`)
+    const size = typeof content === 'string' ? Buffer.byteLength(content) : content.byteLength
+    const limit = this.#draftLimits(id).fileBytes
+    if (size > limit) throw new PackFileError(`A file is at most ${limit / 1024 / 1024} MB.`)
     const full = join(this.draftDir(id), ...path.split('/'))
     mkdirSync(dirname(full), { recursive: true })
-    writeFileSync(full, content, 'utf8')
-    this.#draftLooks.delete(id)
-    this.emit('changed')
+    if (typeof content === 'string') writeFileSync(full, content, 'utf8')
+    else writeFileSync(full, content)
+    this.#draftChanged(id)
+  }
+
+  /** One file of a draft as bytes, or null when it isn't there. */
+  readDraftBytes(id: string, path: string): Buffer | null {
+    if (!isPackPath(path) || !this.hasDraft(id)) return null
+    const full = join(this.draftDir(id), ...path.split('/'))
+    try {
+      return statSync(full).isFile() ? readFileSync(full) : null
+    } catch {
+      return null
+    }
   }
 
   deleteDraftFile(id: string, path: string): void {
     if (!isPackPath(path) || path === PACK_MANIFEST_FILE) throw new PackFileError(`${path} can't be deleted.`)
     rmSync(join(this.draftDir(id), ...path.split('/')), { force: true })
-    this.#draftLooks.delete(id)
-    this.emit('changed')
+    this.#draftChanged(id)
+  }
+
+  /** Moves or renames one file of a draft; the manifest stays where it is. */
+  moveDraftFile(id: string, from: string, to: string): void {
+    if (!isPackPath(from) || from === PACK_MANIFEST_FILE) throw new PackFileError(`${from} can't be moved.`)
+    if (!isPackPath(to) || to === PACK_MANIFEST_FILE) throw new PackFileError(`${to} is not a file path inside the pack (letters, digits, dot, dash and underscore; not under __atelier/).`)
+    const dir = this.draftDir(id)
+    const source = join(dir, ...from.split('/'))
+    const target = join(dir, ...to.split('/'))
+    if (!existsSync(source)) throw new PackFileError(`${from} is not in the draft.`)
+    if (existsSync(target)) throw new PackFileError(`${to} is already in the draft.`)
+    mkdirSync(dirname(target), { recursive: true })
+    renameSync(source, target)
+    this.#draftChanged(id)
   }
 
   removeDraft(id: string): void {
     rmSync(this.draftDir(id), { recursive: true, force: true })
+    if (!this.#loaded.has(id)) this.connections.forget(id)
+    this.#draftChanged(id)
+  }
+
+  /** A draft's files changed: what the Packs page keeps of it goes, and the Studio hears of it. */
+  #draftChanged(id: string): void {
     this.#draftLooks.delete(id)
     this.emit('changed')
+    this.emit('draft', id)
   }
 
   // ---- atelier.storage ----

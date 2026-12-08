@@ -19,6 +19,7 @@ import { ChevronDown, Globe, MoreHorizontal, Package, Plus, RefreshCw, Trash2, W
 import { DEFAULT_PACK_INDEXES, type PackDraftSummary, type PackIndexEntry, type PackReview, type PackSummary, type PacksState } from '@shared/packs'
 import { internalQuery } from '@shared/url'
 import { call, errorText } from '../api'
+import { openStudio } from '../studio/useStudio' // docs/studio.md
 import { t } from '../i18n/useT'
 import { KindIcon } from '../packs/KindIcon'
 import { PackDetail } from '../packs/PackDetail'
@@ -136,12 +137,22 @@ export function PacksPage({ url }: PacksPageProps): ReactElement {
         { id: 'link', label: t('packs.add.link') },
         { id: 'sep', label: '', type: 'separator' },
         { id: 'folder', label: t('packs.add.folder') },
+        // docs/studio.md: a folder (a pack, or a web page) copied into a draft and opened in the Studio.
+        { id: 'studio', label: t('studio.packs.import') },
       ],
       anchor,
     )
     if (choice === 'file') await run('file', async () => setReview(await call('packs', 'reviewFile')))
     else if (choice === 'link') setLinkOpen(true)
     else if (choice === 'folder') await run('folder', async () => setReview(await call('packs', 'loadFolder')))
+    else if (choice === 'studio')
+      await run('folder', async () => {
+        const id = await call('studio', 'importFolder')
+        if (!id) return
+        const view = await call('studio', 'view', id)
+        toast.show({ message: t('studio.packs.imported', { name: view.name }) })
+        await openStudio(id)
+      })
   }
 
   const openThing = (p: PackSummary): void => {
@@ -418,7 +429,6 @@ function DraftRow({ draft: d, busy, run, onReview }: { draft: PackDraftSummary; 
   const more = async (anchor: HTMLElement): Promise<void> => {
     const choice = await showMenu(
       [
-        { id: 'edit', label: t('packs.drafts.edit') },
         { id: 'export', label: t('packs.detail.export'), enabled: !broken },
         { id: 'reveal', label: t('packs.drafts.reveal') },
         { id: 'sep', label: '', type: 'separator' },
@@ -426,8 +436,7 @@ function DraftRow({ draft: d, busy, run, onReview }: { draft: PackDraftSummary; 
       ],
       anchor,
     )
-    if (choice === 'edit') await run(`edit:${d.id}`, () => call('packs', 'editDraft', d.id))
-    else if (choice === 'export') await run(`export:${d.id}`, async () => (await call('packs', 'exportPack', d.id, 'draft')) && toast.show({ message: t('packs.exported') }))
+    if (choice === 'export') await run(`export:${d.id}`, async () => (await call('packs', 'exportPack', d.id, 'draft')) && toast.show({ message: t('packs.exported') }))
     else if (choice === 'reveal') await run(`reveal:${d.id}`, () => call('packs', 'revealDraft', d.id))
     else if (choice === 'delete' && (await confirm({ title: t('packs.drafts.deleteTitle', { name: d.name }), message: t('packs.drafts.deleteMessage'), destructive: true }))) await run(`delete:${d.id}`, () => call('packs', 'removeDraft', d.id))
   }
@@ -467,13 +476,19 @@ function DraftRow({ draft: d, busy, run, onReview }: { draft: PackDraftSummary; 
       </span>
       <span className="pk-draft__actions">
         {broken ? (
-          <Button size="sm" variant="secondary" icon={<Wand2 />} loading={busy === `edit:${d.id}`} onClick={() => void run(`edit:${d.id}`, () => call('packs', 'editDraft', d.id))}>
+          <Button size="sm" variant="secondary" icon={<Wand2 />} loading={busy === `edit:${d.id}`} onClick={() => void run(`edit:${d.id}`, () => openStudio(d.id))}>
             {t('packs.drafts.fix')}
           </Button>
         ) : (
-          <Button size="sm" variant="primary" loading={busy === `review:${d.id}`} onClick={() => void run(`review:${d.id}`, async () => onReview(await call('packs', 'reviewDraft', d.id)))}>
-            {t('packs.drafts.review')}
-          </Button>
+          <>
+            {/* docs/studio.md: the draft running beside its chat, with its files, changes and checks. */}
+            <Button size="sm" variant="secondary" loading={busy === `edit:${d.id}`} onClick={() => void run(`edit:${d.id}`, () => openStudio(d.id))}>
+              {t('studio.packs.open')}
+            </Button>
+            <Button size="sm" variant="primary" loading={busy === `review:${d.id}`} onClick={() => void run(`review:${d.id}`, async () => onReview(await call('packs', 'reviewDraft', d.id)))}>
+              {t('packs.drafts.review')}
+            </Button>
+          </>
         )}
         <IconButton size="sm" label={t('packs.drafts.more', { name: d.name })} icon={<MoreHorizontal />} aria-haspopup="menu" onClick={(e) => void more(e.currentTarget)} />
       </span>

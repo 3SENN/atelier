@@ -18,6 +18,9 @@ import { useChat } from '../chat/store'
 import { useShell } from '../components/shellContext'
 import { MOTION, useLayerPresence } from '../ui' // DS-123: the panel's exit
 import { useDetailsAutoOpen } from '../chat/DetailsSections' // CH-35: the extra sections and the panel opening once by itself
+import { StudioPill } from '../studio/StudioPill' // docs/studio.md
+import { StudioSheet } from '../studio/StudioSheet'
+import { useStudioForChat } from '../studio/useStudio'
 
 /**
  * atelier://chat/<id>: the conversation in one centred column, composer at the bottom, header floating over it.
@@ -36,6 +39,8 @@ export function ChatPage({ chatId, tabId, held = false }: { chatId: string; tabI
   const presence = useLayerPresence(details, MOTION.layout)
   const companion = useCompanion(state.setup?.companionId ?? state.summary?.companionId ?? null)
   useDetailsAutoOpen(chatId, state.log.items)
+  // A Creator chat's draft: the Studio pill and sheet (asked again as the log grows, so a new draft shows).
+  const studio = useStudioForChat(chatId, state.log.items.length)
   return (
     <div className="chat-page" data-details={details ? '' : undefined}>
       <ChatView
@@ -53,9 +58,11 @@ export function ChatPage({ chatId, tabId, held = false }: { chatId: string; tabI
             mood={mood}
             hooks={{ newChat, deleted: () => (held ? releaseChatInTab(tabId) : void atelier.nav.go(tabId, 'atelier://chats')) }}
             onCollapse={() => void collapseToPanel(chatId, tabId, shell.openPanel)}
+            extra={studio && <StudioPill chatId={chatId} view={studio} />}
           />
         )}
       />
+      <StudioSheet chatId={chatId} view={studio} held={held} />
       {presence !== 'closed' && (
         <DetailsPanel chatId={chatId} state={state} companion={companion} leaving={presence === 'closing'} /* CH-33 */ />
       )}

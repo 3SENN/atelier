@@ -8,7 +8,7 @@
 // notes), chats started with an extra context block, and appending events
 // to a chat's log. AgentHost implements it;
 // tests use tests/helpers/fakeHost.ts, which implements the same interface.
-import type { ChatStatus, ChatSummary, NewChatOptions } from '@shared/chats'
+import type { ChatStatus, ChatSummary, MessageAttachment, NewChatOptions } from '@shared/chats'
 import type { AgentEvent } from '@shared/ipc'
 import type { UsageKind } from '@shared/usage'
 import { mainT } from '../i18n/mainT'
@@ -54,6 +54,8 @@ export type StartChatOptions = NewChatOptions & {
   open?: 'page' | 'panel' | 'none'
   /** A Creator chat (docs/apps.md › Creator mode): the builder tools are on from its first message. */
   creator?: boolean
+  /** Pictures that go with the first message (edit mode's "Ask …"). */
+  attachments?: MessageAttachment[]
 }
 
 export interface AgentHostApi {

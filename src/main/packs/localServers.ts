@@ -23,6 +23,7 @@ import { PACK_IPC, safeRelativePath, type PackEventMessage } from '@shared/packs
 import { SERVER_EVENT_BATCH, SERVER_LIMITS, STOPPED_SERVER, isPrivateAddress, lanAddressRank, staticFile, type PackServerStatus, type ServerEvent, type ServerRequestInfo, type ServerStopReason } from '@shared/localServer'
 import { qrDataUrl } from '@shared/qr'
 import type { PackContext } from './bridge'
+import { isTrial } from './sandbox'
 import { LocalServer, newServerToken, type AppResponse, type ServedFile } from './localServer'
 import { localHostName, serverCertificate, type ServerCertificate } from './localServerCert'
 import { announceLanServer, withdrawLanServer } from './serverAnnounce'
@@ -66,6 +67,10 @@ export interface LocalServersDeps {
   certificate?(ips: readonly string[]): Promise<ServerCertificate>
   platform?: NodeJS.Platform
   now?(): number
+  /** The origins of the packs whose connections an installed pack's server fills (docs/studio.md › Connections): they may call it. */
+  callers?(packId: string): readonly string[]
+  /** An installed pack's server started or stopped: the packs it fills connections of follow. */
+  servingChanged?(packId: string): void
 }
 
 interface Running {
@@ -142,7 +147,7 @@ export class LocalServers {
     if (!allowed) throw new Error('This pack has no server permission: add "server": {} to permissions (with "lan": true to share on the Wi-Fi).')
     const lan = asked.lan === true
     if (lan && !allowed.lan) throw new Error('This pack may only serve this computer: add "lan": true to permissions.server to share on the Wi-Fi.')
-    if (lan && ctx.mode === 'test') throw new Error('In test_pack, a server runs on this computer only.')
+    if (lan && isTrial(ctx.mode)) throw new Error('Before it is installed, a server runs on this computer only.')
     let root: string | null = null
     if (asked.root !== undefined) {
       root = safeRelativePath(asked.root)
@@ -152,8 +157,8 @@ export class LocalServers {
     const options = {
       lan,
       root,
-      token: ctx.mode === 'test' ? true : asked.token !== false,
-      maxConnections: Math.min(asked.maxConnections ?? SERVER_LIMITS.defaultConnections, ctx.mode === 'test' ? 4 : SERVER_LIMITS.connections),
+      token: isTrial(ctx.mode) ? true : asked.token !== false,
+      maxConnections: Math.min(asked.maxConnections ?? SERVER_LIMITS.defaultConnections, isTrial(ctx.mode) ? 4 : SERVER_LIMITS.connections),
     }
     const existing = this.#running.get(contents.id)
     if (existing) {
@@ -185,6 +190,7 @@ export class LocalServers {
       kitFile: this.#deps.kitFile ? (rel) => this.#deps.kitFile?.(rel) ?? null : undefined,
       hostNames: () => ['127.0.0.1', 'localhost', '[::1]', ...(lan ? [...this.#lan(), ...(localHostName() ? [localHostName() as string] : [])] : [])],
       now: this.#now,
+      ...(ctx.mode === 'installed' && !lan && this.#deps.callers ? { origins: () => this.#deps.callers?.(ctx.packId) ?? [] } : {}),
       hooks: {
         activity: () => (record.lastActive = this.#now()),
         request: (req) => this.#request(record, req),
@@ -249,13 +255,25 @@ export class LocalServers {
     this.#deps.indicator?.show(contents, this.#barView(record), () => void this.stop(contents.id, 'person'))
     // A paired phone hears of it and can open the phone page without scanning the code (the phone link).
     const lanUrl = this.#status(record).lanUrl
-    if (lanUrl && record.fingerprint && ctx.mode !== 'test') announceLanServer({ id: key, name: app.name, url: lanUrl, fingerprint: record.fingerprint })
+    if (lanUrl && record.fingerprint && !isTrial(ctx.mode)) announceLanServer({ id: key, name: app.name, url: lanUrl, fingerprint: record.fingerprint })
+    if (ctx.mode === 'installed' && !lan) this.#deps.servingChanged?.(ctx.packId)
     return this.#status(record)
   }
 
   status(contentsId: number): PackServerStatus {
     const r = this.#running.get(contentsId)
     return r ? this.#status(r) : { ...STOPPED_SERVER }
+  }
+
+  /**
+   * The address on this computer of an installed pack's running server, for
+   * the connections it fills (docs/studio.md › Connections); null while none
+   * of its apps serves. A server shared on the Wi-Fi serves phones with its
+   * own certificate, which other packs' pages don't trust, so it fills none.
+   */
+  servingUrl(packId: string): string | null {
+    for (const r of this.#running.values()) if (r.packId === packId && r.mode === 'installed' && !r.options.lan) return this.#status(r).url?.replace(/\/+$/, '') ?? null
+    return null
   }
 
   async stop(contentsId: number, reason: ServerStopReason): Promise<void> {
@@ -323,6 +341,7 @@ export class LocalServers {
     if (reason) this.#push(r, { type: 'stopped', reason }, true)
     if (r.flushTimer) clearTimeout(r.flushTimer)
     await r.server.stop()
+    if (r.mode === 'installed' && !r.options.lan) this.#deps.servingChanged?.(r.packId)
     this.#deps.log({ packId: r.packId, mode: r.mode }, 'info', `server stopped (${reason ?? 'restarted'})`)
   }
 

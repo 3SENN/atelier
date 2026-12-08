@@ -67,6 +67,8 @@ import {
   type PackManifest,
   type PackSecret,
 } from '@shared/packs'
+import { PACK_CONNECTION_ID_PATTERN, PACK_CONNECTION_KIND_PATTERN, PACK_CONNECTION_LIMITS, parseConnectionUrl, type PackConnectionSpec, type ParsedConnectionUrl } from '@shared/packConnections'
+import { PACK_CONTENT_ID_PATTERN, PACK_CONTENT_LIMITS, PACK_CONTENT_TYPES, contentValueProblem, isOwnContentPath } from '@shared/packContent'
 import { SKILL_MAIN_FILE } from '@shared/skills'
 import { WORLD_LIMITS } from '@shared/worlds'
 import { parseCompanionFile } from '../companions'
@@ -141,6 +143,25 @@ const schema = z
                 assets: z.array(z.object({ id: itemId, name: text(60), description: text(500), layout: path.optional() }).strict()).max(10).optional(),
                 kit: z.number().int().optional(),
                 cast: z.object({ min: z.number().int().min(0).max(8), max: z.number().int().min(1).max(8) }).strict().optional(),
+                // Content fields (docs/studio.md › Edit mode and notes): what a person may change without code.
+                content: z
+                  .array(
+                    z
+                      .object({
+                        id: z.string().regex(PACK_CONTENT_ID_PATTERN, { error: 'use a lowercase letter, then lowercase letters, digits and dashes (up to 32)' }),
+                        name: text(PACK_CONTENT_LIMITS.nameChars),
+                        description: text(PACK_CONTENT_LIMITS.descriptionChars).optional(),
+                        type: z.enum(PACK_CONTENT_TYPES),
+                        default: z.union([z.string().max(PACK_CONTENT_LIMITS.longTextChars), z.number(), z.boolean(), z.array(z.string().max(PACK_CONTENT_LIMITS.itemChars)).max(PACK_CONTENT_LIMITS.listItems)]),
+                        options: z.array(text(PACK_CONTENT_LIMITS.optionChars)).min(1).max(PACK_CONTENT_LIMITS.options).optional(),
+                        min: z.number().optional(),
+                        max: z.number().optional(),
+                        step: z.number().positive().optional(),
+                      })
+                      .strict(),
+                  )
+                  .max(PACK_CONTENT_LIMITS.fields)
+                  .optional(),
               })
               .strict(),
           )
@@ -167,6 +188,8 @@ const schema = z
         jobs: z
           .array(z.object({ id: itemId, name: text(80), module: path, every: z.number().int().min(PACK_JOB_LIMITS.minEvery).max(PACK_JOB_LIMITS.maxEvery) }).strict())
           .max(PACK_JOB_LIMITS.jobs),
+        // Connections (docs/studio.md › Connections): kinds of server its app's server fills for other packs.
+        serves: z.array(z.string().regex(PACK_CONNECTION_KIND_PATTERN, { error: 'use lowercase letters, digits, dots and dashes, such as orders-api' })).max(PACK_CONNECTION_LIMITS.serves),
         tools: listOf(
           z
             .object({
@@ -245,6 +268,22 @@ const schema = z
       )
       .max(PACK_AUTH_LIMITS.auth)
       .optional(),
+    connections: z
+      .array(
+        z
+          .object({
+            id: z.string().regex(PACK_CONNECTION_ID_PATTERN, { error: 'use 1 to 32 lowercase letters, digits and dashes, such as api' }),
+            name: text(PACK_CONNECTION_LIMITS.nameChars),
+            description: text(PACK_CONNECTION_LIMITS.descriptionChars).optional(),
+            kind: z.string().regex(PACK_CONNECTION_KIND_PATTERN, { error: 'use lowercase letters, digits, dots and dashes, such as orders-api' }).optional(),
+            sockets: z.boolean().optional(),
+            required: z.boolean().optional(),
+            suggest: z.string().max(PACK_CONNECTION_LIMITS.urlChars).optional(),
+          })
+          .strict(),
+      )
+      .max(PACK_CONNECTION_LIMITS.connections)
+      .optional(),
     requires: z
       .object({ packs: z.record(z.string().regex(PACK_ID_PATTERN, { error: 'is not a pack id' }), z.string().regex(PACK_REQUIRE_PATTERN, { error: 'use a version such as 1.2.0 or >=1.2.0' })).optional() })
       .strict()
@@ -273,6 +312,16 @@ const schema = z
 
 function issues(error: z.ZodError): string[] {
   return error.issues.slice(0, 20).map((i) => `${i.path.length > 0 ? i.path.join('.') : 'atelier-pack.json'}: ${i.message}`)
+}
+
+/** Why an address can't be a connection's, for a manifest's problems. */
+const CONNECTION_URL_PROBLEMS: Record<Extract<ParsedConnectionUrl, { ok: false }>['problem'], string> = {
+  invalid: 'is not an address, such as http://localhost:8080 or https://orders.example.com.',
+  scheme: 'use http, https, ws or wss.',
+  credentials: 'leave the user name and password out; a sign-in or a key goes in auth or secrets.',
+  ipv6: 'use a name or an IPv4 address.',
+  query: 'leave the query and # out: a connection is a base address.',
+  insecure: 'plain http and ws only reach this computer or a private network; use https or wss.',
 }
 
 const isCode = (p: string): boolean => /\.(m?js)$/i.test(p)
@@ -455,12 +504,33 @@ function checkApp(app: PackApp, i: number, apps: readonly PackApp[], files: Pack
     if (other.root === app.root || other.root.startsWith(`${app.root}/`) || app.root.startsWith(`${other.root}/`)) problems.push(`${where}.root: ${app.root} overlaps the folder of contributes.apps.${j} (${other.root}).`)
   }
   if (app.cast && app.cast.min > app.cast.max) problems.push(`${where}.cast: min is more than max.`)
+  checkContent(app, where, files, problems)
   if (app.kit !== undefined && !KIT_MAJORS.includes(app.kit)) problems.push(`${where}.kit: this ${BRAND_NAME} has kit ${KIT_MAJORS.join(', ')}; kit ${app.kit} isn't here.`)
   if (app.icon) {
     const icon = files.get(app.icon)
     if (!icon) problems.push(`${where}.icon: ${app.icon} is not in the pack.`)
     if (!/\.(png|svg)$/i.test(app.icon)) problems.push(`${where}.icon: must be a .png or .svg file.`)
     if (icon && icon.length > PACK_CARD_LIMITS.iconBytes) problems.push(`${where}.icon: is larger than 64 KB.`)
+  }
+}
+
+/** An app's content fields (docs/studio.md › Edit mode and notes): ids once, each default a value its type holds, pictures in the app. */
+function checkContent(app: PackApp, where: string, files: PackFiles, problems: string[]): void {
+  const seen = new Set<string>()
+  for (const [j, field] of (app.content ?? []).entries()) {
+    const at = `${where}.content.${j}`
+    if (seen.has(field.id)) problems.push(`${at}.id: ${field.id} is used twice.`)
+    seen.add(field.id)
+    if (field.type === 'choice' && !field.options) problems.push(`${at}.options: a choice lists its options.`)
+    if (field.type !== 'choice' && field.options) problems.push(`${at}.options: only a choice has options.`)
+    if (field.type !== 'number' && (field.min !== undefined || field.max !== undefined || field.step !== undefined)) problems.push(`${at}: only a number has min, max and step.`)
+    if (field.min !== undefined && field.max !== undefined && field.min > field.max) problems.push(`${at}: min is more than max.`)
+    const problem = contentValueProblem(field, field.default)
+    if (problem) problems.push(`${at}.default: ${problem}.`)
+    else if (field.type === 'image' && field.default !== '') {
+      if (isOwnContentPath(field.default as string)) problems.push(`${at}.default: is a path in the app, such as img/hero.png.`)
+      else if (!files.has(`${app.root}/${field.default as string}`)) problems.push(`${at}.default: ${app.root}/${field.default as string} is not in the pack.`)
+    }
   }
 }
 
@@ -845,6 +915,28 @@ export function validatePack(files: PackFiles): PackCheck {
       return { ...a, hosts: at }
     })
   }
+  // Connections (docs/studio.md › Connections): servers the person points somewhere; code reaches them, and a suggestion is an address.
+  let connections: PackConnectionSpec[] | undefined
+  if (m.connections) {
+    if (m.manifestVersion < 2) problems.push('connections needs "manifestVersion": 2.')
+    if (!code && !(m.provides ?? []).some((sv) => sv.module)) problems.push('connections: only panels, apps, tools, cards and service modules reach a server. Leave them out.')
+    const seen = new Set<string>()
+    connections = m.connections.map((conn, i) => {
+      if (seen.has(conn.id)) problems.push(`connections.${i}.id: ${conn.id} is used twice.`)
+      seen.add(conn.id)
+      if (conn.suggest === undefined) return conn
+      const parsed = parseConnectionUrl(conn.suggest)
+      if (!parsed.ok) {
+        problems.push(`connections.${i}.suggest: ${CONNECTION_URL_PROBLEMS[parsed.problem]}`)
+        return conn
+      }
+      return { ...conn, suggest: parsed.url }
+    })
+  }
+  if ((c.serves?.length ?? 0) > 0) {
+    if (!permissions.server) problems.push('contributes.serves: a pack fills other packs’ connections with its app’s web server. Add "server": {} to permissions, or leave serves out.')
+    if (m.manifestVersion < 2) problems.push('contributes.serves needs "manifestVersion": 2.')
+  }
   if (m.env) {
     const names = Object.keys(m.env)
     if (names.length > PACK_SECRET_LIMITS.env) problems.push(`env: at most ${PACK_SECRET_LIMITS.env} values.`)
@@ -860,6 +952,7 @@ export function validatePack(files: PackFiles): PackCheck {
     ...(optionalPermissions ? { optionalPermissions } : {}),
     ...(secrets ? { secrets } : {}),
     ...(auth ? { auth } : {}),
+    ...(connections ? { connections } : {}),
     contributes: { ...c, ...(c.tweaks ? { tweaks } : {}) },
     permissions: { ...permissions, sites, network },
   } as PackManifest

@@ -57,6 +57,9 @@ import { permissionsHub } from './permissionsHub'
 import { pageTools } from './pageTools'
 import { features } from './features'
 import { tts } from './tts'
+import { studio } from './studio'
+import { connections } from './connections'
+import { content } from './content'
 // The engines a build adds besides the API key (empty from the public stubs).
 import { engines } from '@engines/i18n/en'
 
@@ -110,6 +113,9 @@ export const EN_FRAGMENTS = {
   permissionsHub,
   pageTools,
   features,
+  studio,
+  connections,
+  content,
   decisions,
   phoneLink,
   tts,

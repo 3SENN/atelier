@@ -1,0 +1,57 @@
+/* Copyright (c) 2026 The Atelier Authors. All rights reserved.
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
+ * You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* Content fields, the Content sheet and the Studio's Content section
+   (docs/studio.md › Edit mode and notes). */
+
+.ct-fields { display: grid; gap: 18px; min-width: 0; }
+.ct-field { display: grid; gap: 6px; min-width: 0; border-radius: 10px; scroll-margin: 24px; }
+.ct-field[data-focused='true'] { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 6px; }
+.ct-field__head { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 24px; }
+.ct-field__name { flex: 1 1 auto; min-width: 0; color: var(--text-primary); font-size: var(--text-sm); font-weight: 560; overflow-wrap: anywhere; }
+.ct-field__changed { color: var(--accent); font-size: var(--text-xs); }
+.ct-field__reset { margin: -4px 0; }
+.ct-field__description { margin: -2px 0 0; color: var(--text-tertiary); font-size: var(--text-xs); line-height: 1.45; }
+.ct-field textarea { resize: vertical; min-height: 84px; }
+.ct-number { max-width: 160px; }
+
+.ct-color { display: flex; align-items: center; gap: 8px; }
+.ct-color__swatch { flex: none; width: 36px; height: 32px; padding: 2px; border: var(--hairline) solid var(--border-default, var(--border-subtle)); border-radius: 8px; background: var(--bg-raised); cursor: pointer; }
+.ct-color__swatch::-webkit-color-swatch-wrapper { padding: 0; }
+.ct-color__swatch::-webkit-color-swatch { border: 0; border-radius: 5px; }
+.ct-color__hex { max-width: 120px; font-family: var(--font-mono); }
+
+.ct-image { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.ct-image__frame { display: grid; flex: none; place-items: center; width: 96px; height: 64px; overflow: hidden; border: var(--hairline) solid var(--border-subtle); border-radius: 8px; background: repeating-conic-gradient(var(--bg-sunken, var(--surface-1)) 0 25%, transparent 0 50%) 0 0 / 12px 12px; color: var(--text-tertiary); }
+.ct-image__frame img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ct-image__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+.ct-list { display: grid; gap: 6px; min-width: 0; }
+.ct-list__row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.ct-list__row > input { flex: 1 1 auto; min-width: 0; }
+
+.ct-muted { color: var(--text-secondary); }
+.ct-error { color: var(--status-error); }
+.ct-sheet__reset { margin-right: auto; }
+
+/* A pack's page: one row per app with fields. */
+.ct-app { grid-template-columns: minmax(0, 1fr) auto auto; }
+.ct-app__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ct-app__name { color: var(--text-primary); font-size: var(--text-sm); font-weight: 560; overflow-wrap: anywhere; }
+
+/* The Studio's Content section. */
+.ct-studio { display: grid; gap: 20px; min-width: 0; padding: 4px 2px 12px; }
+.ct-studio__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ct-studio__app { display: grid; gap: 10px; min-width: 0; }
+.ct-notes { display: grid; gap: 8px; min-width: 0; padding: 12px; border: var(--hairline) solid var(--border-subtle); border-radius: 12px; }
+.ct-notes__head { display: flex; align-items: center; gap: 8px; }
+.ct-notes__head > h4 { flex: 1 1 auto; margin: 0; }
+.ct-notes__list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.ct-note { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 6px 4px; border-bottom: var(--hairline) solid var(--border-subtle); }
+.ct-note:last-child { border-bottom: 0; }
+.ct-note__pin { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50% 50% 50% 4px; background: var(--warning); color: var(--text-on-accent, #fff); font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ct-note[data-state='done'] .ct-note__pin { background: var(--status-success, var(--accent)); }
+.ct-note[data-state='sent'] .ct-note__pin { background: var(--accent); }
+.ct-note__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; color: var(--text-primary); font-size: var(--text-sm); overflow-wrap: anywhere; }

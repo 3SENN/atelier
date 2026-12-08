@@ -41,6 +41,8 @@ import { PhoneLinkPrompts } from './phoneLink/PhoneLinkPrompts'
 import { AtWorkLayer } from './overlay/surfaces/chat/AtWorkLayer'
 import { useVoicePanel } from './voice/useVoicePanel'
 import { Button, Dialog, MOTION, UiHost, applyMotionSetting, applyProfileHue, cx, followFrames, toast, useLayerPresence } from './ui'
+import { ConnectHost } from './packs/connect/ConnectHost' // docs/studio.md › Connections
+import { ContentHost } from './packs/content/ContentHost' // docs/studio.md › Edit mode and notes
 import { useT } from './i18n/useT'
 
 const PANEL_OPEN_KEY = 'atelier.agentOpen'
@@ -666,6 +668,9 @@ export function App(): ReactElement {
           )}
           <RenameWindowDialog open={renaming} current={windowState.name} onClose={() => setRenaming(false)} />
           <UiHost toastPlacement="bottom-left" toastsCoverPage={!sidebarShown && activeIsWeb} />
+          {/* docs/studio.md › Connections: the Connect sheet an app asks for */}
+          <ConnectHost />
+          <ContentHost />
           {/* OV-20 to OV-22: opens the notice, shield and pill in the overlay host */}
           <AtWorkLayer
             panelOpen={panelShown}

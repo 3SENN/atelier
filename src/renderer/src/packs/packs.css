@@ -175,6 +175,7 @@
 .pk-chat-card__head svg { width: 15px; height: 15px; color: var(--accent); }
 .pk-chat-card__eyebrow { color: var(--text-tertiary); font-size: var(--text-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 .pk-chat-card__title { min-width: 0; color: var(--text-primary); font-size: var(--text-md); font-weight: 600; overflow-wrap: anywhere; }
+.pk-chat-card__still { display: block; width: 100%; aspect-ratio: 2 / 1; max-height: 200px; object-fit: cover; object-position: center top; border: var(--hairline) solid var(--border-default); border-radius: var(--radius-md); background: var(--bg-sunken); }
 
 @media (max-width: 560px) {
   .pk-page { padding: 24px 16px 48px; }
@@ -264,3 +265,33 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Connections (docs/studio.md › Connections): each server a pack needs and where it is; how far it may reach; the Connect sheet. */
+.pk-conn { align-items: start; padding-block: 8px; }
+.pk-conn__text { display: grid; gap: 2px; min-width: 0; font-size: var(--text-sm); }
+.pk-conn__name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--text-primary); font-weight: 560; }
+.pk-conn__where { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; color: var(--text-tertiary); font-size: var(--text-xs); }
+.pk-conn__url { min-width: 0; color: var(--text-secondary); font-family: var(--font-mono); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.pk-conn__blocked { color: var(--status-warning, var(--status-needs-input)); font-size: var(--text-xs); }
+.pk-reach { gap: 10px; }
+.pk-reach .ui-segmented { justify-self: start; }
+.pk-reach__policy { margin: 0; color: var(--text-secondary); }
+.pk-reach__left { display: grid; gap: 6px; }
+.pk-reach__title { margin: 0; color: var(--text-secondary); font-size: var(--text-sm); font-weight: 600; }
+.pk-reach code { font-family: var(--font-mono); font-size: var(--text-xs); }
+.pk-connect__body { display: grid; gap: 16px; min-width: 0; }
+.pk-connect__field { display: grid; gap: 6px; min-width: 0; }
+.pk-connect__label { color: var(--text-secondary); font-size: var(--text-sm); font-weight: 560; }
+.pk-connect__row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pk-connect__row > input { flex: 1 1 auto; min-width: 0; font-family: var(--font-mono); }
+.pk-connect__suggest { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+.pk-connect__problem { margin: 0; color: var(--status-error); }
+.pk-connect__note { margin: 0; padding: 8px 10px; border-radius: var(--radius-md); background: var(--bg-muted); color: var(--text-secondary); }
+.pk-connect__required { margin: 0; padding: 8px 10px; border-radius: var(--radius-md); background: var(--bg-muted); color: var(--text-primary); font-size: var(--text-sm); font-weight: 560; }
+.pk-connect__test { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text-secondary); }
+.pk-connect__test--bad { color: var(--status-error); }
+.pk-connect__packs { display: grid; gap: 4px; }
+.pk-connect__pack { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius-md); cursor: pointer; }
+.pk-connect__pack:hover { background: var(--bg-hover); }
+.pk-connect__packName { color: var(--text-primary); font-size: var(--text-sm); font-weight: 560; }
+.pk-connect .ui-dialog__footer .pk-connect__disconnect { margin-inline-end: auto; }

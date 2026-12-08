@@ -167,6 +167,16 @@ export function describeToolCall(name: string, input: unknown): string {
     }
     case 'web_search': return `Search the web for "${str(i.query, 40)}"`
     case 'web_fetch': return `Read ${str(i.url, 60)}`
+    // The builder's tools (docs/studio.md), in words; never "Read <path>", which reads as a web page.
+    case 'create_pack': return `Start the pack ${str(i.name ?? i.id)}`
+    case 'write_pack_file': return `Write ${str(i.path, 60)}`
+    case 'edit_pack_file': return `Change ${str(i.path, 60)}`
+    case 'read_pack_file': return i.path ? `Look at ${str(i.path, 60)}` : `List the files of ${str(i.id)}`
+    case 'search_pack_files': return `Look through ${str(i.id)} for "${str(i.pattern, 40)}"`
+    case 'move_pack_file': return `Move ${str(i.from, 40)} to ${str(i.to, 40)}`
+    case 'delete_pack_file': return `Delete ${str(i.path, 60)}`
+    case 'test_pack': return `Test ${str(i.id)}`
+    case 'propose_pack': return `Propose ${str(i.id)} for install`
     default: return name
   }
 }

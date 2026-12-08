@@ -352,6 +352,11 @@ Rules added to `validatePack`:
   `rooms`, `realtime`, `devices` (camera, microphone) and a `model` budget
   object in `permissions`.
 - `worlds`: at most 10 paths to world files (see *Worlds*).
+- `content` on an app: up to 40 fields a person may change without code
+  (text, long text, number, switch, choice, colour, picture, link, list),
+  each default checked against its type and a picture default among the
+  app's files. Atelier fills the page with them and offers edit mode
+  ([studio.md](studio.md) › Edit mode and notes).
 - Limits for a pack that holds an app (starting values): 300 MB, 5,000
   files, 50 MB per file. The 1 MB reviewed-code budget and the minified-line
   rule apply to kit apps only. A bundled app's review card says that it
@@ -925,7 +930,16 @@ field tool, onboarding and training. What a business needs on top:
     never sees a secret. And its sign-ins' `issuer`, `clientId` and `scopes`
     (`"auth": { "corp": { "issuer": "https://login.microsoftonline.com/<tenant>/v2.0",
     "clientId": "…" } }`), so one published app signs in to each company's
-    own tenant; the pack's page says "Set up by your organisation".
+    own tenant; the pack's page says "Set up by your organisation". And
+    where its `connections` go (`"connections": { "api":
+    "https://orders.corp.example" }`), locked: the pack's page says "Set by
+    your organisation" (studio.md › Connections);
+  - `PackNetworkReach`: how far packs may reach, `"local"` (this computer),
+    `"private"` (this computer and private networks, company VPNs included)
+    or `"any"`, for every pack or per pack (`{ "*": "private", "orders":
+    "local" }`). It narrows each pack's `network` hosts and connections on
+    every path; the person may narrow it further, never widen it
+    (studio.md › Connections).
 
   Blocked, not allowed and over the ceiling hold for what is installed too: such
   a pack stops, and its page says why. Where a pack may come from (sideloading,
@@ -1139,6 +1153,11 @@ name as one. A value in a known key format is refused: env is public.
 `secrets` for its managed packs, and `auth` signs people in and adds the
 token the same way a secret goes on (*Apps for organisations*).
 
+**Servers the person chooses.** A pack that shouldn't carry an address at all
+names its servers as `connections`; the person, or the organisation, says
+where each one is, on this computer, their network, the internet or another
+pack, and how far the pack may reach (studio.md › Connections).
+
 ## `window.atelier` for apps
 
 App pages get the pack preload (`src/preload/pack.ts`) with these calls;
@@ -1174,6 +1193,8 @@ messages from main on the same bridge.
 | `atelier.env.NAME` | – (the manifest's `env`; a linked folder's `.env` while you develop) |
 | `atelier.secrets.status()`, `request(id)` | the key in `secrets` (whether it has a value, never the value) |
 | `atelier.auth.status()`, `signIn(id)`, `signOut(id, account?)` | the sign-in in `auth` (who is signed in, never a token; `accounts: "many"` lists each account) |
+| `atelier.connections.get(id)`, `all()`, `onChange(fn)`, `setUp(id)` | the connection in `connections` (the address the person or the organisation set; see [studio.md](studio.md) › Connections) |
+| `atelier.content.get(id)`, `all()`, `onChange(fn)` | the field in the app's `content` (the person's value, else the default; Atelier also fills `[data-atelier-content]` elements and `--content-<id>` variables; see [studio.md](studio.md) › Edit mode and notes) |
 | `atelier.connectors.status()`, `tools(ref)`, `call(ref, tool, input)`, `connect(ref)` | the connector in `permissions.connectors` (each tool as the person set it) |
 | `atelier.log(...values)` | – |
 | `atelier.test.ready(state)` | – (read by playtests; ignored otherwise) |
@@ -1272,11 +1293,15 @@ set of tools:
   the companion's lines). Each is one readable module that already follows
   the rules and calls the test hook. Later: Phaser, Preact and Rapier starters
   once the kit has them, and a `party` starter with Rooms and the pad.
-- `atelier_inspect({ guide })` returns one part of the build guide (apps, kit,
-  cast, ai, servers, worlds, services, files, assets, notifications,
-  sharing); `create_pack`'s
+- `atelier_inspect({ guide })` returns one part of the build guide (apps,
+  design, content, kit, cast, ai, servers, connections, local-server, worlds,
+  services, files, assets, notifications, sharing); `create_pack`'s
   own guide stays short and points at them (see *Creator mode*).
-- `write_pack_file` and `read_pack_file` as today.
+- The file tools a coding agent expects ([studio.md](studio.md) › The companion's tools):
+  `write_pack_file` (text, or `"base64"` for pictures, sound and fonts),
+  `edit_pack_file` (exact replacement), `read_pack_file` (in numbered parts),
+  `search_pack_files`, `move_pack_file` and `delete_pack_file`. Each write is
+  kept in the draft's history first, so the person can undo a whole reply.
 - `test_pack(id, { playtest })` loads an app off-screen (default 1280×720) in a
   throwaway sandbox, as `test_pack` does for panels, and runs a script of steps:
   `{ wait }`, `{ key, holdMs }`, `{ click: [x, y] }`, `{ type }` and `{ capture }`
@@ -1286,10 +1311,14 @@ set of tools:
   - frame times (average and 95th percentile);
   - the states the app reported through `atelier.test.ready`.
 
+  The person sees the same frames: a Playtest card under the step in the chat,
+  and the Studio's Checks ([studio.md](studio.md) › Checks).
+
   `ai` and `cast.speak` return stand-ins unless an installed version of the
   pack may use the model, as `atelier.ask` does in tests today. The cast is
   filled from the presets.
-- `propose_pack(id, note)`: the card shows the app's still and Review and add.
+- `propose_pack(id, note)`: the card shows the app's last picture (the last
+  frame of its newest playtest), what it asks for, and Review and install.
 - `build_app` stays for quick single-file apps.
 
 The frames reach the model as images on every engine: a client tool's result
@@ -1305,8 +1334,10 @@ these rules:
 - **One lifecycle.** An app or pack a companion makes goes through exactly the
   path a person's own install does: a draft, `test_pack`, `propose_pack`, the
   review card, Install. There is no separate lifecycle for generated code
-  (no run-before-install, no standing approval of future versions). A
-  companion never installs or grants anything.
+  and no standing approval of future versions. Before it is installed a draft
+  runs only with a test's limits (`test_pack`, or the Studio's `draft` mode:
+  [studio.md](studio.md) › Principles): nothing runs with more than a test
+  gets before it is reviewed. A companion never installs or grants anything.
 - **Look before writing, read-only.** `atelier_inspect` lists the live surface
   (window.atelier, surfaces, services, events, limits) and is kept in step with
   the bridge by a test that checks it against the source. It changes nothing
@@ -1333,9 +1364,11 @@ not part of every chat:
 
 - Chats started from New app, New pack, Edit or Remix are Creator chats
   (`startChat(…, { creator: true })`): the builder tools (`create_pack`,
-  `write_pack_file`, `read_pack_file`, `test_pack`, `propose_pack`,
-  `list_packs`, `atelier_inspect`) are frozen in from the first message, with the
-  build guide as context.
+  `write_pack_file`, `edit_pack_file`, `read_pack_file`, `search_pack_files`,
+  `move_pack_file`, `delete_pack_file`, `test_pack`, `propose_pack`,
+  `list_packs`, `atelier_inspect`; `BUILDER_TOOL_NAMES`) are frozen in from the
+  first message, with the build guide as context. Its draft shows in the
+  Studio beside the chat ([studio.md](studio.md)).
 - Every other chat has one small tool instead, `creator_mode`. When the person
   asks for an app, a game or a pack, the companion calls it; its result carries
   the guide and changes the chat's setup (`ClientToolResult.setup`), and the
@@ -1520,7 +1553,16 @@ index from a folder and keeps entries hosted elsewhere.
   worlds.
 - **Organisations:** `auth`, `connectors` in apps, policies (indexes,
   force-install, allow and block lists, trusted keys, permission ceiling,
-  sideloading, `AppConfig`, `AiProvider`), private indexes and the audit log.
+  sideloading, `AppConfig` with connections, `AiProvider`, `PackNetworkReach`),
+  private indexes and the audit log.
+- **Connections:** a pack names the servers it needs (`connections`), the
+  person or the organisation says where each is, and a reach keeps each pack
+  on this computer, its networks or anywhere; a pack's server can fill other
+  packs' connections (`contributes.serves`). See studio.md › Connections.
+- **Edit mode and notes:** an app's `content` fields, filled into its page
+  and changed by touching them in the running app or in the Content sheet;
+  notes pinned on a draft and sent to its Creator chat with pictures; Share
+  › Include my content. See studio.md › Edit mode and notes.
 
 Not built yet: `realtime`, Atelier Rooms and the Atelier pad, which multiplayer
 apps need.

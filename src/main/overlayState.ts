@@ -108,6 +108,26 @@ export class OverlayState {
     return i.policy ?? defaultPolicy(i.surface)
   }
 
+  /** While the chrome's own sheet covers the pages, a page's hints (its bars and notices) wait hidden under it. */
+  #covered = false
+
+  /** The chrome's sheet started or stopped covering the pages; true when that changed. */
+  setCovered(covered: boolean): boolean {
+    if (this.#covered === covered) return false
+    this.#covered = covered
+    return true
+  }
+
+  /** A page's hint under the chrome's sheet. */
+  isCovered(i: OverlayInstance): boolean {
+    return this.#covered && i.tabId !== null && this.policyOf(i).layer === 'hint'
+  }
+
+  /** Drawn now: not hidden with its tab, not waiting for a pane, not under the chrome's sheet. */
+  isShown(i: OverlayInstance): boolean {
+    return isShown(i) && !this.isCovered(i)
+  }
+
   /**
    * Records the policy the renderer reported and returns the instances to
    * dismiss now that it is known (the host closes them as 'replaced'). Only
@@ -121,10 +141,10 @@ export class OverlayState {
     if (!i) return []
     // The tier is fixed by the shared list; a renderer can't move a surface across tiers.
     i.policy = { ...policy, tier: i.tier }
-    if (i.closing || !isShown(i)) return []
+    if (i.closing || !this.isShown(i)) return []
     const own = i.policy
     // Only surfaces whose policy is known: an unmounted one settles when it mounts.
-    const others = this.open().filter((o) => o.id !== id && o.policy !== null && isShown(o))
+    const others = this.open().filter((o) => o.id !== id && o.policy !== null && this.isShown(o))
     if (isTransient(own)) {
       if (others.some((o) => isWindowModal(o.policy!))) return [id]
       if (others.some((o) => isTransient(o.policy!) && o.seq > i.seq)) return [id]
@@ -235,7 +255,7 @@ export class OverlayState {
 
   /** Instances drawn in a tier right now (exiting ones too: they are still on screen). */
   shown(tier: OverlayTier): OverlayInstance[] {
-    return this.all().filter((i) => i.tier === tier && isShown(i))
+    return this.all().filter((i) => i.tier === tier && this.isShown(i))
   }
 
   /** The window CSS rect the interactive view must cover, or null when nothing is drawn. */

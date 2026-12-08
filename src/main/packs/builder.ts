@@ -13,8 +13,9 @@ import { BRAND_NAME } from '@shared/branding'
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, session as electronSession, type WebContents } from 'electron'
 import { z } from 'zod'
-import { KIT_MAJORS, PACK_ID_PATTERN, PACK_MANIFEST_FILE, describePackPermissions, packAppEntryPath, packToolName, packUrl, type PackApp, type PackManifest, type PackPermissionLine } from '@shared/packs'
+import { APP_PACK_LIMITS, KIT_MAJORS, PACK_ID_PATTERN, PACK_MANIFEST_FILE, describePackPermissions, packAppEntryPath, packToolName, packUrl, type PackApp, type PackManifest, type PackPermissionLine } from '@shared/packs'
 import { isFlagOn } from '@shared/flags'
+import { looksLikeText } from '@shared/lineDiff'
 import { registerClientTool, type ClientTool, type ToolSetup } from '../agent/tools/registry'
 import type { AppContext } from '../features/types'
 import { mainT } from '../i18n/mainT'
@@ -32,6 +33,34 @@ export interface BuilderDeps {
   companionName(id: string): string | null
   /** Whether an installed pack is yours (signed with your author key, or installed from a draft). */
   isOwn(id: string): boolean
+  /** The Studio (docs/studio.md): a draft's history, the person's edits and the last check. */
+  studio?: BuilderStudio
+}
+
+/** What the builder tools tell the Studio, and ask it. */
+export interface BuilderStudio {
+  /** A companion is about to write `path` in its turn: the history keeps the file as it is (one change per turn). */
+  beforeWrite(id: string, path: string, by: { chatId: string; turnId: string | null; companion: string | null }): void
+  /** The files the person edited by hand since a companion last looked, once. */
+  takeHandEdits(id: string): string[]
+  /** A check ran: the Studio shows what it found, and keeps its pictures; the run they're under, or null. */
+  checked(id: string, outcome: DraftCheckOutcome, by: 'you' | 'companion'): string | null
+}
+
+/** What test_pack (and the Studio's Run checks) found. */
+export interface DraftCheckOutcome {
+  ok: boolean
+  problems: string[]
+  permissions: PackPermissionLine[]
+  tools: Array<{ name: string; agentName: string }>
+  panels: Array<{ panel: string; ok: boolean; errors: string[] }>
+  results: Array<{ tool: string; ok: boolean; result?: string | null; error?: string }>
+  playtest: (Record<string, unknown> & { ok: boolean }) | null
+  worlds: Array<{ world: string; ok: boolean; error?: string }> | null
+  log: string[]
+  images: Array<{ label: string; mediaType: 'image/jpeg'; data: string }>
+  /** How many of `images` are the played app's frames (they come first; world stills follow). */
+  played?: number
 }
 
 const id = z.string().regex(PACK_ID_PATTERN)
@@ -120,9 +149,9 @@ try {
  * built one sees it: each drawn off-screen in the test sandbox from the
  * world's own camera, by a kit page added to the test run only.
  */
-async function worldStills(runtime: PacksRuntime, packId: string, manifest: PackManifest, files: PackFiles): Promise<{ report: Array<{ world: string; ok: boolean; error?: string }>; images: Array<{ mediaType: 'image/jpeg'; data: string }> }> {
+async function worldStills(runtime: PacksRuntime, packId: string, manifest: PackManifest, files: PackFiles): Promise<{ report: Array<{ world: string; ok: boolean; error?: string }>; images: Array<{ label: string; mediaType: 'image/jpeg'; data: string }> }> {
   const report: Array<{ world: string; ok: boolean; error?: string }> = []
-  const images: Array<{ mediaType: 'image/jpeg'; data: string }> = []
+  const images: Array<{ label: string; mediaType: 'image/jpeg'; data: string }> = []
   for (const path of (manifest.contributes.worlds ?? []).slice(0, 2)) {
     const data = files.get(path)
     const check = data ? checkWorldFile(data) : null
@@ -152,7 +181,7 @@ async function worldStills(runtime: PacksRuntime, packId: string, manifest: Pack
       const image = await win.webContents.capturePage()
       if (image.isEmpty()) report.push({ world: path, ok: false, error: 'The still came out empty.' })
       else {
-        images.push({ mediaType: 'image/jpeg', data: image.toJPEG(78).toString('base64') })
+        images.push({ label: path, mediaType: 'image/jpeg', data: image.toJPEG(78).toString('base64') })
         report.push({ world: path, ok: true })
       }
     } catch (err) {
@@ -171,7 +200,7 @@ async function worldStills(runtime: PacksRuntime, packId: string, manifest: Pack
  * at, its console errors, its frame times and what it reported with
  * atelier.test.ready. The sandbox is the test one: nothing it stores is kept.
  */
-async function playtest(runtime: PacksRuntime, packId: string, manifest: PackManifest, o: { app?: string; width?: number; height?: number; steps?: PlayStep[] }, signal: AbortSignal): Promise<{ report: Record<string, unknown> & { ok: boolean }; images: Array<{ mediaType: 'image/jpeg'; data: string }> }> {
+async function playtest(runtime: PacksRuntime, packId: string, manifest: PackManifest, o: { app?: string; width?: number; height?: number; steps?: PlayStep[] }, signal: AbortSignal): Promise<{ report: Record<string, unknown> & { ok: boolean }; images: Array<{ label: string; mediaType: 'image/jpeg'; data: string }> }> {
   const app = (manifest.contributes.apps ?? []).find((a) => !o.app || a.id === o.app)
   if (!app) return { report: { ok: false, error: o.app ? `There is no app called ${o.app}.` : 'This draft has no app to play.' }, images: [] }
   const width = o.width ?? 1280
@@ -248,7 +277,7 @@ async function playtest(runtime: PacksRuntime, packId: string, manifest: PackMan
     captures: captures.map((c, i) => `image ${i + 1}: ${c.label}`),
     ...(state === null ? { hint: 'The app never called atelier.test.ready(state); report its state there so the playtest can see what happened.' } : {}),
   }
-  return { report, images: captures.map((c) => ({ mediaType: 'image/jpeg' as const, data: c.data })) }
+  return { report, images: captures.map((c) => ({ label: c.label, mediaType: 'image/jpeg' as const, data: c.data })) }
 }
 
 /**
@@ -290,8 +319,79 @@ async function openTestPage(app: AppContext, url: string): Promise<{ contents: W
   }
 }
 
+/**
+ * Checks a draft the way test_pack does (docs/packs.md › Companions as
+ * builders), for the companion and for the Studio's Run checks: validation,
+ * the permission lines, each panel loaded off-screen, a playtest, world
+ * stills, tool calls, all in the throwaway test sandbox.
+ */
+export async function runDraftChecks(
+  deps: Pick<BuilderDeps, 'store' | 'runtime' | 'app'>,
+  id: string,
+  o: { tests?: Array<{ tool: string; input: Record<string, unknown>; url?: string }>; playtest?: { app?: string; width?: number; height?: number; steps?: PlayStep[] }; chatId: string | null; companionId: string | null; signal: AbortSignal },
+): Promise<DraftCheckOutcome> {
+  const { store, runtime } = deps
+  const empty: DraftCheckOutcome = { ok: false, problems: [], permissions: [], tools: [], panels: [], results: [], playtest: null, worlds: null, log: [], images: [] }
+  const draft = store.draft(id)
+  const check = draft.files ? validatePack(draft.files) : null
+  if (!draft.files || !check || !check.ok) return { ...empty, problems: check && !check.ok ? check.problems : draft.problems.length > 0 ? draft.problems : ['The draft could not be read.'] }
+  const manifest = check.pack.manifest
+  runtime.setTestRun(id, manifest, draft.files)
+  const startedAt = Date.now()
+  try {
+    const panels = await checkPanels(runtime, id, manifest)
+    const play = o.playtest ? await playtest(runtime, id, manifest, o.playtest, o.signal) : null
+    const worlds = (manifest.contributes.worlds?.length ?? 0) > 0 ? await worldStills(runtime, id, manifest, draft.files) : null
+    const results: DraftCheckOutcome['results'] = []
+    for (const t of o.tests ?? []) {
+      o.signal.throwIfAborted()
+      const page = t.url ? await openTestPage(deps.app, t.url) : null
+      if (t.url && !page) {
+        results.push({ tool: t.tool, ok: false, error: 'A test page must be an http or https address, and a normal window must be open.' })
+        continue
+      }
+      try {
+        const outcome = await runtime.callTool(id, 'test', t.tool, t.input, { chatId: o.chatId, companionId: o.companionId, target: page?.contents ?? null, signal: o.signal })
+        const value = outcome.ok ? (typeof outcome.value === 'string' ? outcome.value : JSON.stringify(outcome.value)) : null
+        results.push(outcome.ok ? { tool: t.tool, ok: true, result: value && value.length > 4_000 ? `${value.slice(0, 4_000)}…` : value } : { tool: t.tool, ok: false, error: outcome.error })
+      } finally {
+        page?.close()
+      }
+    }
+    const log = store
+      .logLines(id)
+      .filter((l) => l.at >= startedAt)
+      .slice(-30)
+      .map((l) => `${l.level} ${l.source}: ${l.message}`)
+    return {
+      ok: panels.every((p) => p.ok) && results.every((r) => r.ok) && (!play || play.report.ok),
+      problems: [],
+      permissions: describePackPermissions(manifest),
+      tools: (manifest.contributes.tools ?? []).map((tool) => ({ name: tool.name, agentName: packToolName(id, tool.name) })),
+      panels,
+      results,
+      playtest: play?.report ?? null,
+      worlds: worlds?.report ?? null,
+      log,
+      images: [...(play?.images ?? []), ...(worlds?.images ?? [])],
+      played: play?.images.length ?? 0,
+    }
+  } finally {
+    runtime.endTestRun(id)
+  }
+}
+
 export function registerPackBuilderTools(deps: BuilderDeps): void {
   const { store, runtime } = deps
+  /** The person's edits by hand since the companion last looked, as a note in its next result (docs/studio.md). */
+  const handEdits = (id: string): { editedByHand?: string } => {
+    const paths = deps.studio?.takeHandEdits(id) ?? []
+    return paths.length > 0 ? { editedByHand: `The person changed ${paths.slice(0, 10).join(', ')}${paths.length > 10 ? ` and ${paths.length - 10} more` : ''} by hand in the Studio since you last looked: read them again before you change them.` } : {}
+  }
+  /** Keeps a file as it is before a companion writes it, so the turn can be undone. */
+  const keep = (id: string, path: string, ctx: { chatId: string; turnId?: string | null; companionId: string }): void => {
+    deps.studio?.beforeWrite(id, path, { chatId: ctx.chatId, turnId: ctx.turnId ?? null, companion: deps.companionName(ctx.companionId) })
+  }
 
   const create = z.object({ id, name: z.string().trim().min(1).max(80), description: z.string().trim().min(1).max(500), starter: z.enum(STARTERS).optional() }).strict()
   registerClientTool({
@@ -317,6 +417,8 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
       if (installed?.firstParty) return { content: `That id belongs to a pack that comes with ${BRAND_NAME}. Pick another id.`, isError: true }
       store.noteDraftChat(args.id, ctx.chatId)
       if (store.hasDraft(args.id)) return { content: `A draft called ${args.id} already exists: keep working on it with write_pack_file, or pick another id.`, isError: true }
+      // docs/studio.md: the card that opens the draft in the Studio, beside this chat (posted once the draft exists).
+      const card = (): void => ctx.emit({ type: 'pack-draft', id: randomUUID(), packId: args.id, name: args.name })
       // Someone else's pack can't be replaced by a draft of yours (it would be signed by another author): it becomes a remix.
       if (installed && !deps.isOwn(args.id)) {
         return { content: `${args.id} is someone else's pack. A draft of yours can't replace it; call create_pack again with a new id such as "${args.id.slice(0, 25)}-remix", then copy what you need with read_pack_file.`, isError: true }
@@ -327,11 +429,13 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
         const next = { ...installed.manifest, version: installed.manifest.version.replace(/(\d+)$/, (n) => String(Number(n) + 1)) }
         files.set(PACK_MANIFEST_FILE, Buffer.from(`${JSON.stringify(next, null, 2)}\n`))
         store.writeDraft(args.id, files)
+        card()
         return { content: json({ ok: true, id: args.id, startedFrom: `the installed ${installed.manifest.version}`, files: [...files.keys()], guide: BUILD_CONTEXT }) }
       }
       if (args.starter) {
         const files = starterFiles(args.starter, { id: args.id, name: args.name, description: args.description, ...(deps.companionName(ctx.companionId) ? { builtBy: deps.companionName(ctx.companionId) as string } : {}) })
         store.writeDraft(args.id, files)
+        card()
         return {
           content: json({
             ok: true,
@@ -344,44 +448,202 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
         }
       }
       store.createDraft({ id: args.id, name: args.name, description: args.description, builtBy: deps.companionName(ctx.companionId) ?? undefined })
+      card()
       return { content: json({ ok: true, id: args.id, files: [PACK_MANIFEST_FILE], guide: BUILD_CONTEXT, next: 'Write the manifest and files with write_pack_file, then test_pack.' }) }
     },
   } satisfies ClientTool<z.infer<typeof create>>)
 
-  const write = z.object({ id, path: z.string().min(1).max(300), content: z.string().max(2 * 1024 * 1024) }).strict()
+  // A file's text, as large as an app's file may be (a base64 file is a third larger than its bytes).
+  const write = z.object({ id, path: z.string().min(1).max(300), content: z.string().max(Math.ceil((APP_PACK_LIMITS.fileBytes * 4) / 3) + 4), encoding: z.enum(['utf8', 'base64']).optional() }).strict()
   registerClientTool({
     name: 'write_pack_file',
     group: 'packs',
-    description: 'Writes one file in a draft pack (creating folders as needed), replacing it if it exists. Paths are relative and use letters, digits, dot, dash and underscore, such as "tools/read-price.js" or "atelier-pack.json". Drafts only; an installed pack never changes.',
+    description:
+      'Writes one file in a draft pack (creating folders as needed), replacing it if it exists. Paths are relative and use letters, digits, dot, dash and underscore, such as "tools/read-price.js" or "atelier-pack.json". For a small change to a file that exists, use edit_pack_file instead. Give encoding "base64" for a binary file (a picture, a sound, a font). Drafts only; an installed pack never changes.',
     inputSchema: {
       type: 'object',
-      properties: { id: { type: 'string' }, path: { type: 'string' }, content: { type: 'string', description: 'The whole file.' } },
+      properties: {
+        id: { type: 'string' },
+        path: { type: 'string' },
+        content: { type: 'string', description: 'The whole file: its text, or its bytes in base64 with encoding "base64".' },
+        encoding: { type: 'string', enum: ['utf8', 'base64'], description: 'utf8 (the default) or base64 for a binary file.' },
+      },
       required: ['id', 'path', 'content'],
       additionalProperties: false,
     },
     parse: write,
     enabled,
-    async run(args) {
-      store.writeDraftFile(args.id, args.path, args.content)
-      return { content: json({ ok: true, path: args.path, bytes: Buffer.byteLength(args.content) }) }
+    async run(args, ctx) {
+      if (!store.hasDraft(args.id)) return { content: `There is no draft called ${args.id}. Call create_pack first.`, isError: true }
+      let data: string | Buffer = args.content
+      if (args.encoding === 'base64') {
+        if (!/^[A-Za-z0-9+/\r\n]*={0,2}\s*$/.test(args.content)) return { content: 'That is not base64: give the file\'s bytes in base64, or leave encoding out for text.', isError: true }
+        data = Buffer.from(args.content, 'base64')
+      }
+      keep(args.id, args.path, ctx)
+      store.writeDraftFile(args.id, args.path, data)
+      return { content: json({ ok: true, path: args.path, bytes: typeof data === 'string' ? Buffer.byteLength(data) : data.length, ...handEdits(args.id) }) }
     },
   } satisfies ClientTool<z.infer<typeof write>>)
 
-  const read = z.object({ id, path: z.string().max(300) }).strict()
+  const edit = z.object({ id, path: z.string().min(1).max(300), old: z.string().min(1).max(200_000), new: z.string().max(200_000), all: z.boolean().optional() }).strict()
+  registerClientTool({
+    name: 'edit_pack_file',
+    group: 'packs',
+    description:
+      'Changes part of one text file in a draft: replaces the exact text `old` with `new`. `old` must appear exactly once (copy enough of the lines around it to make it unique), or set `all` to replace every place it appears. Fails, saying why, when `old` is not in the file. Prefer this to rewriting a whole file.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        path: { type: 'string' },
+        old: { type: 'string', description: 'The exact text to replace, with its spacing and line breaks.' },
+        new: { type: 'string', description: 'The text to put in its place; empty removes it.' },
+        all: { type: 'boolean', description: 'Replace every place it appears.' },
+      },
+      required: ['id', 'path', 'old', 'new'],
+      additionalProperties: false,
+    },
+    parse: edit,
+    enabled,
+    async run(args, ctx) {
+      if (!store.hasDraft(args.id)) return { content: `There is no draft called ${args.id}. Call create_pack first.`, isError: true }
+      const data = store.readDraftBytes(args.id, args.path)
+      if (!data) return { content: `${args.path} is not in ${args.id}. Use write_pack_file to make it.`, isError: true }
+      const text = data.toString('utf8')
+      const count = text.split(args.old).length - 1
+      if (count === 0) {
+        // The usual slip is spacing or line endings: say so, and where the text's first line is if it is there.
+        const first = args.old.split(/\r?\n/)[0]?.trim() ?? ''
+        const near = first ? text.split(/\r?\n/).findIndex((l) => l.includes(first)) : -1
+        return { content: `That text is not in ${args.path}${near >= 0 ? `; its first line is on line ${near + 1}, so check the spacing and line breaks after it` : ''}. Read the file again with read_pack_file and copy the text exactly.`, isError: true }
+      }
+      if (count > 1 && !args.all) return { content: `That text appears ${count} times in ${args.path}. Add lines around it so it appears once, or set all to replace every place.`, isError: true }
+      if (args.old === args.new) return { content: 'old and new are the same: nothing would change.', isError: true }
+      keep(args.id, args.path, ctx)
+      store.writeDraftFile(args.id, args.path, args.all ? text.split(args.old).join(args.new) : text.replace(args.old, () => args.new))
+      return { content: json({ ok: true, path: args.path, replaced: args.all ? count : 1, ...handEdits(args.id) }) }
+    },
+  } satisfies ClientTool<z.infer<typeof edit>>)
+
+  const remove = z.object({ id, path: z.string().min(1).max(300) }).strict()
+  registerClientTool({
+    name: 'delete_pack_file',
+    group: 'packs',
+    description: 'Deletes one file from a draft (never the manifest). The person can bring it back from the draft\'s history.',
+    inputSchema: { type: 'object', properties: { id: { type: 'string' }, path: { type: 'string' } }, required: ['id', 'path'], additionalProperties: false },
+    parse: remove,
+    enabled,
+    async run(args, ctx) {
+      if (!store.hasDraft(args.id)) return { content: `There is no draft called ${args.id}.`, isError: true }
+      if (!store.readDraftBytes(args.id, args.path)) return { content: `${args.path} is not in ${args.id}.`, isError: true }
+      keep(args.id, args.path, ctx)
+      store.deleteDraftFile(args.id, args.path)
+      return { content: json({ ok: true, deleted: args.path, ...handEdits(args.id) }) }
+    },
+  } satisfies ClientTool<z.infer<typeof remove>>)
+
+  const move = z.object({ id, from: z.string().min(1).max(300), to: z.string().min(1).max(300) }).strict()
+  registerClientTool({
+    name: 'move_pack_file',
+    group: 'packs',
+    description: 'Moves or renames one file in a draft (never the manifest). Update the paths that point at it (the manifest, imports, links) yourself.',
+    inputSchema: { type: 'object', properties: { id: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' } }, required: ['id', 'from', 'to'], additionalProperties: false },
+    parse: move,
+    enabled,
+    async run(args, ctx) {
+      if (!store.hasDraft(args.id)) return { content: `There is no draft called ${args.id}.`, isError: true }
+      keep(args.id, args.from, ctx)
+      keep(args.id, args.to, ctx)
+      store.moveDraftFile(args.id, args.from, args.to)
+      return { content: json({ ok: true, from: args.from, to: args.to, ...handEdits(args.id) }) }
+    },
+  } satisfies ClientTool<z.infer<typeof move>>)
+
+  const search = z.object({ id, pattern: z.string().min(1).max(500), path: z.string().max(300).optional(), ignoreCase: z.boolean().optional() }).strict()
+  registerClientTool({
+    name: 'search_pack_files',
+    group: 'packs',
+    description: 'Searches the text files of a draft (or of an installed pack when there is no draft with that id) for a regular expression. Returns "path:line: text" for each match, at most 200. Give path to search one file, or a folder ("app/").',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        pattern: { type: 'string', description: 'A JavaScript regular expression, such as "atelier\\.fetch\\(" or "class \\w+Scene".' },
+        path: { type: 'string', description: 'One file, or a folder ending in /.' },
+        ignoreCase: { type: 'boolean' },
+      },
+      required: ['id', 'pattern'],
+      additionalProperties: false,
+    },
+    parse: search,
+    enabled,
+    async run(args) {
+      const files = store.hasDraft(args.id) ? store.draft(args.id).files : (store.get(args.id)?.files ?? null)
+      if (!files) return { content: `There is no draft or installed pack called ${args.id}.`, isError: true }
+      let re: RegExp
+      try {
+        re = new RegExp(args.pattern, args.ignoreCase ? 'i' : '')
+      } catch (err) {
+        return { content: `That pattern is not a valid regular expression: ${err instanceof Error ? err.message : String(err)}`, isError: true }
+      }
+      const hits: string[] = []
+      let more = 0
+      for (const [path, data] of files) {
+        if (args.path && path !== args.path && !(args.path.endsWith('/') && path.startsWith(args.path))) continue
+        if (!looksLikeText(data)) continue
+        const lines = data.toString('utf8').split(/\r?\n/)
+        for (let i = 0; i < lines.length; i++) {
+          if (!re.test(lines[i] as string)) continue
+          if (hits.length >= 200) more++
+          else hits.push(`${path}:${i + 1}: ${(lines[i] as string).trim().slice(0, 300)}`)
+        }
+      }
+      return { content: hits.length === 0 ? 'No matches.' : `${hits.join('\n')}${more > 0 ? `\n… and ${more} more matches; narrow the pattern or the path.` : ''}` }
+    },
+  } satisfies ClientTool<z.infer<typeof search>>)
+
+  /** What one read returns at most: a long file comes in parts. */
+  const READ_LINES = 2_000
+  const READ_CHARS = 40_000
+  const read = z.object({ id, path: z.string().max(300), offset: z.number().int().min(1).optional(), limit: z.number().int().min(1).max(5_000).optional() }).strict()
   registerClientTool({
     name: 'read_pack_file',
     group: 'packs',
-    description: 'Reads one file of a draft, or of an installed pack when there is no draft with that id (the example pack included). An empty path lists the files.',
-    inputSchema: { type: 'object', properties: { id: { type: 'string' }, path: { type: 'string' } }, required: ['id', 'path'], additionalProperties: false },
+    description:
+      'Reads one file of a draft, or of an installed pack when there is no draft with that id (the example pack included). An empty path lists the files. Give offset (the first line, from 1) and limit to read part of a long file: lines then come numbered. A file too long for one read comes in parts, and the result says where the next part starts.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string' }, path: { type: 'string' }, offset: { type: 'number', description: 'The first line to read, from 1.' }, limit: { type: 'number', description: 'How many lines.' } },
+      required: ['id', 'path'],
+      additionalProperties: false,
+    },
     parse: read,
     enabled,
     async run(args) {
       const files = store.hasDraft(args.id) ? store.draft(args.id).files : (store.get(args.id)?.files ?? null)
       if (!files) return { content: `There is no draft or installed pack called ${args.id}.`, isError: true }
-      if (!args.path || args.path === '.') return { content: json({ id: args.id, from: store.hasDraft(args.id) ? 'draft' : 'installed', files: [...files].map(([p, d]) => ({ path: p, bytes: d.length })) }) }
+      if (!args.path || args.path === '.') return { content: json({ id: args.id, from: store.hasDraft(args.id) ? 'draft' : 'installed', files: [...files].map(([p, d]) => ({ path: p, bytes: d.length })), ...handEdits(args.id) }) }
       const data = files.get(args.path)
       if (!data) return { content: `${args.path} is not in ${args.id}.`, isError: true }
-      return { content: data.toString('utf8') }
+      if (!looksLikeText(data)) return { content: `${args.path} is a binary file (${data.length} bytes); it can be replaced with write_pack_file and encoding "base64".` }
+      const text = data.toString('utf8')
+      const numbered = args.offset !== undefined || args.limit !== undefined
+      if (!numbered && text.length <= READ_CHARS) return { content: text }
+      // Numbered lines, as many as fit: a long file comes in parts.
+      const lines = text.split(/\r?\n/)
+      const from = Math.min(args.offset ?? 1, Math.max(1, lines.length))
+      const out: string[] = []
+      let chars = 0
+      let at = from
+      for (; at <= lines.length && out.length < (args.limit ?? READ_LINES); at++) {
+        const line = `${at}\t${lines[at - 1] as string}`
+        if (chars + line.length > READ_CHARS && out.length > 0) break
+        out.push(line)
+        chars += line.length + 1
+      }
+      const rest = at <= lines.length ? `\n[Lines ${from} to ${at - 1} of ${lines.length}. Read on with offset ${at}.]` : ''
+      return { content: `${out.join('\n')}${rest}` }
     },
   } satisfies ClientTool<z.infer<typeof read>>)
 
@@ -445,55 +707,30 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
     enabled,
     async run(args, ctx) {
       if (!store.hasDraft(args.id)) return { content: `There is no draft called ${args.id}. Call create_pack first.`, isError: true }
-      const draft = store.draft(args.id)
-      const check = draft.files ? validatePack(draft.files) : null
-      if (!draft.files || !check || !check.ok) return { content: json({ ok: false, problems: check && !check.ok ? check.problems : draft.problems }), isError: true }
-      const manifest = check.pack.manifest
-      runtime.setTestRun(args.id, manifest, draft.files)
-      const startedAt = Date.now()
-      try {
-        const panels = await checkPanels(runtime, args.id, manifest)
-        const play = args.playtest ? await playtest(runtime, args.id, manifest, args.playtest, ctx.signal) : null
-        const worlds = (manifest.contributes.worlds?.length ?? 0) > 0 ? await worldStills(runtime, args.id, manifest, draft.files) : null
-        const results: unknown[] = []
-        for (const t of args.tests ?? []) {
-          ctx.signal.throwIfAborted()
-          const page = t.url ? await openTestPage(deps.app, t.url) : null
-          if (t.url && !page) {
-            results.push({ tool: t.tool, ok: false, error: 'A test page must be an http or https address, and a normal window must be open.' })
-            continue
-          }
-          try {
-            const outcome = await runtime.callTool(args.id, 'test', t.tool, t.input, { chatId: ctx.chatId, companionId: ctx.companionId, target: page?.contents ?? null, signal: ctx.signal })
-            const value = outcome.ok ? (typeof outcome.value === 'string' ? outcome.value : JSON.stringify(outcome.value)) : null
-            results.push(outcome.ok ? { tool: t.tool, ok: true, result: value && value.length > 4_000 ? `${value.slice(0, 4_000)}…` : value } : { tool: t.tool, ok: false, error: outcome.error })
-          } finally {
-            page?.close()
-          }
-        }
-        const log = store
-          .logLines(args.id)
-          .filter((l) => l.at >= startedAt)
-          .slice(-30)
-          .map((l) => `${l.level} ${l.source}: ${l.message}`)
-        const ok = panels.every((p) => p.ok) && results.every((r) => (r as { ok: boolean }).ok) && (!play || play.report.ok)
-        return {
-          content: json({
-            ok,
-            problems: [],
-            permissions: describePackPermissions(manifest).map(lineText),
-            tools: (manifest.contributes.tools ?? []).map((tool) => ({ name: tool.name, agentName: packToolName(args.id, tool.name) })),
-            panels,
-            results,
-            ...(play ? { playtest: play.report } : {}),
-            ...(worlds ? { worlds: worlds.report } : {}),
-            log,
-            next: ok ? (play || worlds?.images.length ? 'Look at the images: if it looks (and plays) the way the person asked, call propose_pack.' : 'If it does what the person asked, call propose_pack.') : 'Fix what failed, then run test_pack again.',
-          }),
-          ...((play?.images.length ?? 0) + (worlds?.images.length ?? 0) > 0 ? { images: [...(play?.images ?? []), ...(worlds?.images ?? [])] } : {}),
-        }
-      } finally {
-        runtime.endTestRun(args.id)
+      const outcome = await runDraftChecks(deps, args.id, { tests: args.tests, playtest: args.playtest, chatId: ctx.chatId, companionId: ctx.companionId, signal: ctx.signal })
+      const run = deps.studio?.checked(args.id, outcome, 'companion') ?? null
+      // BS-09: the pictures it took, in the chat under this step (read from the draft's kept run, not carried in the log).
+      if (run && outcome.images.length > 0) {
+        const name = store.draft(args.id).manifest?.name ?? args.id
+        const app = typeof outcome.playtest?.app === 'string' ? (store.draft(args.id).manifest?.contributes.apps?.find((a) => a.id === outcome.playtest?.app)?.name ?? outcome.playtest.app) : null
+        ctx.emit({ type: 'pack-tested', id: randomUUID(), packId: args.id, name, run, ok: outcome.ok && outcome.problems.length === 0, app, count: outcome.images.length })
+      }
+      if (outcome.problems.length > 0) return { content: json({ ok: false, problems: outcome.problems, ...handEdits(args.id) }), isError: true }
+      return {
+        content: json({
+          ok: outcome.ok,
+          problems: [],
+          permissions: outcome.permissions.map(lineText),
+          tools: outcome.tools,
+          panels: outcome.panels,
+          results: outcome.results,
+          ...(outcome.playtest ? { playtest: outcome.playtest } : {}),
+          ...(outcome.worlds ? { worlds: outcome.worlds } : {}),
+          log: outcome.log,
+          ...handEdits(args.id),
+          next: outcome.ok ? (outcome.images.length > 0 ? 'Look at the images: if it looks (and plays) the way the person asked, call propose_pack.' : 'If it does what the person asked, call propose_pack.') : 'Fix what failed, then run test_pack again.',
+        }),
+        ...(outcome.images.length > 0 ? { images: outcome.images.map((i) => ({ mediaType: i.mediaType, data: i.data })) } : {}),
       }
     },
   } satisfies ClientTool<z.infer<typeof test>>)

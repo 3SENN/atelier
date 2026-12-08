@@ -168,9 +168,9 @@ lines the install card shows, each with a level:
 - *notice*: changes how listed sites look; shows notifications; copies to the clipboard;
   suggests questions for your companion, which you read and send yourself
   (`companion`); asks you for a key and says where it goes (`secrets`); runs a small web server
-  on this computer (`server`); opens pages in a hidden browser without your
-  sign-ins (`render`); works in the background while Atelier is open, and how
-  often (`contributes.jobs`).
+  on this computer (`server`); connects to servers you choose (`connections`); opens pages in a
+  hidden browser without your sign-ins (`render`); works in the background while Atelier is
+  open, and how often (`contributes.jobs`).
 - *warning*: reads pages on listed sites; runs scripts on listed sites; uses your
   model account (`model`); adds a connector; adds agent tools; runs a web server
   that phones and computers on your Wi-Fi can open (`server.lan`); may ask to
@@ -233,6 +233,7 @@ Each pack gets `persist:atelier-pack-<id>`, served only from its own files at
 | `atelier.clipboard.write(text)` | `clipboard` |
 | `atelier.open(url)` | the host in `network` (an address can carry what a pack read; 5 a minute) |
 | `atelier.companion.draft(text)` | `companion` (an app's or panel's page, right after a click; see [Questions for your companion](#questions-for-your-companion)) |
+| `atelier.connections.get/all/onChange/setUp` | `connections` in the manifest (the addresses the person or the organisation set; see studio.md › Connections) |
 | `atelier.log(...values)` | – (the pack's log) |
 | `atelier.tools.serve(handler)` | – (the tool host only) |
 | `atelier.server.start/stop/status/onRequest/onConnection/onStop/broadcast/sockets` | `server` (an app's own pages; see [A web server of its own](#a-web-server-of-its-own)) |
@@ -473,7 +474,11 @@ Security:
   172.16/12, 192.168/16, link-local, IPv6 unique and link-local). A request
   must name this server in its Host header (no DNS rebinding), and a socket's
   or a request's Origin must be the server's own page (or none: a program, not
-  a web page), so another site's page can't make the app act.
+  a web page), so another site's page can't make the app act. The one
+  exception: an installed pack that lists kinds in `contributes.serves` fills
+  other packs' connections while it serves on this computer, and the pages of
+  the packs whose connections point at it may call it, with CORS
+  (studio.md › Connections).
 - By default the path carries an unguessable token (128 bits): kept per app
   while Atelier runs, so phones reconnect after the app reloads; new when Atelier
   starts, and thrown away when the person presses Stop.
@@ -484,8 +489,9 @@ Security:
   `user-agent` reach the page; answers may set `content-type`, `cache-control`,
   `content-language`, `content-disposition`, `etag`, `last-modified`, `x-*` and a
   `location` on the same server; Atelier adds `nosniff`, `no-referrer`,
-  same-origin resource policy and `frame-ancestors 'self'`, and no CORS, so
-  other pages can't read the answers.
+  same-origin resource policy and `frame-ancestors 'self'`, and no CORS (but
+  for the packs it fills a connection of), so other pages can't read the
+  answers.
 - It lives as long as the page that started it: closing, reloading or leaving
   the page stops it, so does turning the pack off (or an update without the
   permission), the app's `stop()`, the person's Stop, and 15 minutes with no
@@ -528,8 +534,13 @@ carries the full format guide:
   version up; someone else's id is refused with a `-remix` id to use instead).
   The companion then writes files with `write_pack_file`. A draft's manifest id
   must match its folder.
-- `write_pack_file(id, path, content)` and `read_pack_file(id, path)`: files in
-  a draft only; never in an installed pack.
+- `write_pack_file(id, path, content, encoding?)`, `edit_pack_file(id, path,
+  old, new, all?)`, `move_pack_file`, `delete_pack_file`, `search_pack_files`
+  and `read_pack_file(id, path, offset?, limit?)`: files in a draft only; never
+  in an installed pack (reading and searching also work on an installed one).
+  Each write is kept in the draft's history first, one change per reply, and
+  the person's edits by hand are named in the next result
+  ([studio.md](studio.md)).
 - `test_pack(id, tests?)`: validates the draft, lists the permission lines,
   loads each panel off-screen and reports its console errors, and runs tool
   calls (`{ tool, input, url? }`) in a throwaway in-memory sandbox
@@ -549,8 +560,11 @@ A companion can't install, enable or grant anything, and pack tools can't call
 these. Remix copies an installed pack into `dev/` and opens a chat that edits
 it: your own pack keeps its id and goes up a patch version; anyone else's
 becomes `<id>-remix` with `forkedFrom` filled and no author or update address.
-A draft installs signed with your author key. Drafts also have Continue with a
-companion, Export, Show in Finder and Delete.
+A draft installs signed with your author key. Drafts also have Open in Studio
+(the draft running beside its chat, with its files, changes and checks:
+[studio.md](studio.md)), Export, Show in Finder and Delete. Add › Bring in a
+folder… copies a folder (a pack, or a web page with an `index.html`) into a new
+draft and opens it in the Studio.
 
 ## Sharing
 
@@ -559,6 +573,11 @@ companion, Export, Show in Finder and Delete.
   `path NUL sha256(file)` lines. The signature is Ed25519 over the hash with your
   author key, created on first export. Before export, a check refuses files that
   look like secrets (API keys, tokens, private keys).
+- **With your content:** an app's Share… offers *Include my content* once you
+  have changed any of its content fields. Your values become the shared copy's
+  defaults and your pictures its files; the copy is then yours, signed with
+  your key (or unsigned when the pack is someone else's) ([studio.md](studio.md)
+  › Edit mode and notes).
 - **Trust on first use:** the first install pins the pack id to its author
   key's full SHA-256 fingerprint (the 16-character id is only for people to
   read); a later install or update signed by another key is refused. Unsigned

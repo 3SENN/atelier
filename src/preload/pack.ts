@@ -12,10 +12,14 @@ import { BRAND_NAME } from '@shared/branding'
 import { contextBridge, ipcRenderer, webFrame } from 'electron'
 import { PACK_IPC, type PackBridgeReply, type PackEventMessage, type PackOpenedFile, type PackPageTheme, type PackServiceCallMessage, type PackToolCallMessage } from '@shared/packs'
 import { SERVER_EVENT_BATCH, type ServerEvent, type ServerRequestInfo, type ServerStopReason } from '@shared/localServer'
+import { setEditState, startContent, type PageContent, type PageEditState } from './packContent'
 
 type ToolHandler = (name: string, input: unknown, ctx: PackToolCallMessage['ctx']) => unknown
 
-const info = location.protocol === 'atelier-pack:' && window.top === window ? (ipcRenderer.sendSync(PACK_IPC.info) as { id: string; name: string; version: string; env?: Record<string, string>; theme?: PackPageTheme } | null) : null
+const info =
+  location.protocol === 'atelier-pack:' && window.top === window
+    ? (ipcRenderer.sendSync(PACK_IPC.info) as { id: string; name: string; version: string; env?: Record<string, string>; theme?: PackPageTheme; content?: PageContent | null; edit?: PageEditState | null } | null)
+    : null
 
 /**
  * The browser's look on <html> (PK-21): the accent's variables the kit's ui.css
@@ -46,6 +50,24 @@ const deliver = (files: PackOpenedFile[]): void => {
   }
 }
 ipcRenderer.on(PACK_IPC.opened, (_event, files: PackOpenedFile[]) => deliver(files))
+
+// atelier.connections.onChange (docs/studio.md › Connections): the person or the organisation changed where a server is.
+const serverPlaceHandlers = new Set<(all: unknown[]) => void>()
+ipcRenderer.on(PACK_IPC.connections, (_event, all: unknown[]) => {
+  if (!Array.isArray(all)) return
+  for (const fn of serverPlaceHandlers) {
+    try {
+      fn(all.map((c) => ({ ...(c as object) })))
+    } catch (err) {
+      void call('log', `An atelier.connections.onChange handler threw: ${text(err)}`).catch(() => undefined)
+    }
+  }
+})
+
+// Content fields and edit mode (docs/studio.md › Edit mode and notes): Atelier fills the page, and edit mode draws over it.
+const content = startContent(info?.content ?? null, (message) => void call('log', message).catch(() => undefined))
+if (info?.edit) setEditState(info.edit)
+ipcRenderer.on(PACK_IPC.editMode, (_event, next: PageEditState | null) => setEditState(next))
 
 async function call(op: string, ...args: unknown[]): Promise<unknown> {
   const reply = (await ipcRenderer.invoke(PACK_IPC.bridge, { op, args })) as PackBridgeReply | undefined
@@ -262,6 +284,40 @@ if (info) {
       status: () => call('secrets.status'),
       /** Opens the pack's page so the person can enter a key; resolves to { set } once they save it (or { set: false } after a while). */
       request: (id: string) => call('secrets.request', id),
+    },
+    /**
+     * The servers the manifest's connections name, where the person (or their
+     * organisation) says they are: { id, url, via, managed }, via being local,
+     * private, internet or pack. Use url as the base for fetch, WebSocket or
+     * atelier.fetch.
+     */
+    connections: {
+      /** One connection, or null until it is set (or while it is outside the pack's reach). */
+      get: (id: string) => call('connections.get', id),
+      /** Every connection that is set and usable. */
+      all: () => call('connections.all'),
+      /** Calls fn with all of them again whenever one changes; returns the stop. */
+      onChange: (fn: (all: unknown[]) => void) => {
+        if (typeof fn !== 'function') return () => undefined
+        serverPlaceHandlers.add(fn)
+        return () => void serverPlaceHandlers.delete(fn)
+      },
+      /** Opens the Connect sheet over the app (at one connection); resolves { set } once the person saves it, or closes it. */
+      setUp: (id?: string) => call('connections.setUp', id ?? null),
+    },
+    /**
+     * The app's content fields (apps[].content): what the person set, else the
+     * manifest's defaults. Pictures are addresses in the app's own origin.
+     * Atelier also fills [data-atelier-content] elements and --content-<id>
+     * variables, so most apps need no code for it.
+     */
+    content: {
+      /** One field's value, or null for a field the app doesn't have. */
+      get: (id: string) => content.get(id),
+      /** Every field's value: { id: value }. */
+      all: () => content.all(),
+      /** Calls fn with all of them again when the person changes one; returns the stop. */
+      onChange: (fn: (values: Record<string, unknown>) => void) => content.onChange(fn),
     },
     /**
      * The person's connectors named in permissions.connectors (atlassian,

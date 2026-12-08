@@ -189,6 +189,22 @@ describe('the bridge', () => {
     expect(await granted.bridge.run(sender, test, 'ask', ['q', {}])).toBe('answer')
   })
 
+  it('gives a draft in the Studio the test’s limits, but lets the person pick and save a file', async () => {
+    const m = manifest({ permissions: { ...NO_PACK_PERMISSIONS, network: ['evil.test', '127.0.0.1'], model: true, files: true } })
+    const draft = { ...ctx(m), mode: 'draft' as const }
+    const doFetch = vi.fn(async () => new Response('ok')) as unknown as typeof fetch
+    const { bridge, deps } = bridgeWith(null, { fetch: doFetch })
+    // Only this computer and hosts an installed version already uses, as in a test.
+    await expect(bridge.run(sender, draft, 'fetch', ['https://evil.test/', {}])).rejects.toThrow(/evil.test is not in this pack’s network/)
+    expect(await bridge.run(sender, draft, 'fetch', ['http://127.0.0.1:9/x', {}])).toMatchObject({ body: 'ok' })
+    expect(await bridge.run(sender, draft, 'ask', ['q', {}])).toMatch(/stands in/)
+    await bridge.run(sender, draft, 'files.open', [{ accept: ['.txt'] }])
+    expect(deps.plugin.files).toHaveBeenCalledWith(sender, draft, 'files.open', [{ accept: ['.txt'] }])
+    await expect(bridge.run(sender, draft, 'files.folder', [])).rejects.toThrow(/Before it is installed/)
+    await expect(bridge.run(sender, { ...draft, mode: 'test' as const }, 'files.open', [{ accept: ['.txt'] }])).rejects.toThrow(/test_pack/)
+    expect(await bridge.run(sender, draft, 'files.opened', [])).toEqual([])
+  })
+
   it('fetches listed hosts without cookies, re-checking every redirect', async () => {
     const calls: Array<{ url: string; init: RequestInit }> = []
     const doFetch = vi.fn(async (url: string, init: RequestInit) => {
@@ -206,6 +222,41 @@ describe('the bridge', () => {
     expect(calls[0]?.init).toMatchObject({ credentials: 'omit', redirect: 'manual', headers: { 'X-Key': 'k' } })
     expect((calls[0]?.init.headers as Record<string, string>).Cookie).toBeUndefined()
     await expect(packFetch({ url: 'https://api.test/leak', init: {}, network: ['api.test'], doFetch, refuse })).rejects.toThrow(/evil\.test is not in this pack’s network/)
+  })
+
+  it('gives an app its connections, and reaches only their origins within its reach (docs/studio.md › Connections)', async () => {
+    const m = manifest({
+      manifestVersion: 2,
+      contributes: { panels: [{ id: 'main', title: 'Main', html: 'p.html' }] },
+      permissions: { ...NO_PACK_PERMISSIONS, network: ['api.example.com'] },
+      connections: [
+        { id: 'api', name: 'Orders API' },
+        { id: 'models', name: 'Models', kind: 'ollama' },
+      ],
+    })
+    const doFetch = vi.fn(async (url: string) => new Response(`from ${url}`)) as unknown as typeof fetch
+    const setUp = vi.fn(async () => ({ set: true }))
+    const { bridge } = bridgeWith(null, {
+      fetch: doFetch,
+      connections: {
+        values: () => [{ id: 'api', url: 'http://192.168.1.20:3000', via: 'private', managed: false }],
+        origins: () => ['http://192.168.1.20:3000'],
+        refusal: async (_ctx, url) => (new URL(url).hostname === 'api.example.com' ? 'api.example.com is on the internet, and this pack reaches only your network.' : null),
+        setUp,
+      },
+    })
+    expect(await bridge.run(sender, ctx(m), 'connections.get', ['api'])).toEqual({ id: 'api', url: 'http://192.168.1.20:3000', via: 'private', managed: false })
+    expect(await bridge.run(sender, ctx(m), 'connections.get', ['models'])).toBeNull()
+    expect(await bridge.run(sender, ctx(m), 'connections.all', [])).toHaveLength(1)
+    expect(await bridge.run(sender, ctx(m), 'connections.setUp', ['models'])).toEqual({ set: true })
+    expect(setUp).toHaveBeenCalledWith(sender, expect.objectContaining({ packId: 'tracker' }), 'models')
+    await expect(bridge.run(sender, ctx(m), 'connections.setUp', ['other'])).rejects.toThrow(/other is not one of this pack’s connections/)
+    // A test reaches no server of the person's.
+    expect(await bridge.run(sender, { ...ctx(m), mode: 'test' }, 'connections.setUp', ['api'])).toEqual({ set: false })
+    expect(await bridge.run(sender, ctx(m), 'fetch', ['http://192.168.1.20:3000/orders', {}])).toMatchObject({ status: 200, body: 'from http://192.168.1.20:3000/orders' })
+    await expect(bridge.run(sender, ctx(m), 'fetch', ['http://192.168.1.21:3000/orders', {}])).rejects.toThrow(/not in this pack’s network/)
+    await expect(bridge.run(sender, ctx(m), 'fetch', ['https://api.example.com/x', {}])).rejects.toThrow(/reaches only your network/)
+    await expect(bridge.run(sender, ctx(manifest()), 'connections.setUp', [])).rejects.toThrow(/names no connections/)
   })
 })
 

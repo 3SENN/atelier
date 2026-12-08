@@ -17,8 +17,13 @@
 // service until the other provides it, calls it through its module and then
 // its open page, hears its events and sees its app's status in the sidebar.
 // Everything it adds is removed.
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { WebContents } from 'electron'
 import { NO_PACK_PERMISSIONS, PACK_MANIFEST_FILE, featuredNeedsReview, packToolName, packUrl, type PackManifest } from '@shared/packs'
+import { STUDIO_LIMITS } from '@shared/studio'
+import { chatUrl } from '@shared/url'
 import { clientTool, type ClientToolContext } from '../agent/tools/registry'
 import { omnibox } from '../omnibox'
 import { registerScenario } from '../smokeClient'
@@ -28,7 +33,7 @@ import { waitForPage } from '../smokeLoad'
 import type { SmokeGroup, SmokeContext } from '../smokeBrowser/types'
 import type { Tab } from '../tabs'
 import { packsRuntime } from './feature'
-import { encodeArchive, packHash } from './files'
+import { decodeArchive, encodeArchive, packHash } from './files'
 import type { PackFiles } from './manifest'
 import { AuthorKey } from './signing'
 import { NO_POLICY, parsePolicy } from './policy'
@@ -61,6 +66,59 @@ registerScenario(/^smoke-creator: make/, [
   { kind: 'text', text: 'Started your pack.' },
 ])
 const CONSUMER_ID = 'smoke-board'
+const ORDERS_ID = 'smoke-orders'
+const ORDERS_SERVER_ID = 'smoke-orders-server'
+const STUDIO_DRAFT = 'smoke-studio'
+const STUDIO_FOLDER_DRAFT = 'tip-jar'
+const MENU_ID = 'smoke-menu'
+const MENU_DRAFT = 'smoke-menu-draft'
+
+/** The Studio's draft (docs/studio.md): a small app a companion writes in one reply. */
+const STUDIO_MANIFEST = JSON.stringify(
+  {
+    format: 'atelier-pack',
+    manifestVersion: 2,
+    id: STUDIO_DRAFT,
+    name: 'Tip calculator',
+    version: '1.0.0',
+    description: 'Splits a bill and its tip between friends.',
+    contributes: { apps: [{ id: 'main', name: 'Tip calculator', root: 'app', entry: 'index.html', build: 'bundled', kind: 'tool' }] },
+    permissions: { ...NO_PACK_PERMISSIONS },
+  },
+  null,
+  2,
+)
+const STUDIO_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>Tip calculator</title><link rel="stylesheet" href="style.css"></head>
+<body><main><h1>Tip calculator</h1><label>Bill <input id="bill" type="number" value="80"></label><label>Tip % <input id="tip" type="number" value="15"></label><label>People <input id="people" type="number" value="4"></label><p id="each"></p></main><script src="main.js"></script></body></html>
+`
+const STUDIO_JS = `const field = (id) => document.getElementById(id)
+function update() {
+  const bill = Number(field('bill').value) || 0
+  const tip = Number(field('tip').value) || 0
+  const people = Math.max(1, Number(field('people').value) || 1)
+  field('each').textContent = 'Each pays ' + ((bill * (1 + tip / 100)) / people).toFixed(2)
+}
+for (const id of ['bill', 'tip', 'people']) field(id).addEventListener('input', update)
+update()
+`
+const STUDIO_CSS = `body { margin: 0; font: 16px system-ui; background: #f6f4ef; color: #222; }
+main { max-width: 360px; margin: 48px auto; display: grid; gap: 12px; }
+label { display: grid; gap: 4px; }
+#each { font-size: 22px; font-weight: 600; }
+`
+
+// A companion builds a small app in one reply: the Studio keeps that reply as one change.
+registerScenario(/^smoke-studio: make/, [
+  { kind: 'tool', name: 'creator_mode', input: {} },
+  { kind: 'tool', name: 'create_pack', input: { id: STUDIO_DRAFT, name: 'Tip calculator', description: 'Splits a bill and its tip between friends.' } },
+  { kind: 'tool', name: 'write_pack_file', input: { id: STUDIO_DRAFT, path: PACK_MANIFEST_FILE, content: STUDIO_MANIFEST } },
+  { kind: 'tool', name: 'write_pack_file', input: { id: STUDIO_DRAFT, path: 'app/index.html', content: STUDIO_HTML } },
+  { kind: 'tool', name: 'write_pack_file', input: { id: STUDIO_DRAFT, path: 'app/main.js', content: STUDIO_JS } },
+  { kind: 'tool', name: 'write_pack_file', input: { id: STUDIO_DRAFT, path: 'app/style.css', content: STUDIO_CSS } },
+  { kind: 'tool', name: 'test_pack', input: { id: STUDIO_DRAFT, playtest: { width: 800, height: 600, steps: [{ capture: 'start' }, { wait: 300 }, { capture: 'a moment later' }] } } },
+  { kind: 'tool', name: 'propose_pack', input: { id: STUDIO_DRAFT, note: 'It splits the bill and the tip. Try it in the Studio, then install it.' } },
+  { kind: 'text', text: 'Your tip calculator is ready to try in the Studio.' },
+])
 
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Pack fixture</title></head>
 <body style="font:16px system-ui;margin:0;padding:24px"><h1>Pack fixture page</h1><p id="promo">Hide me</p><p>Some words to count.</p></body></html>`
@@ -190,11 +248,11 @@ function need(): NonNullable<ReturnType<typeof packsRuntime>> {
 function cleanup(): void {
   const running = packsRuntime()
   if (!running) return
-  for (const id of [ID, APP_ID, CONSUMER_ID, PROVIDER_ID, SITE_ID, DEV_ID, WINTER_ID, DINER_ID, KIT_ID, NET_ID, PLACE_ID, ORG_ID]) if (running.store.get(id)) running.service.remove(id)
+  for (const id of [ID, APP_ID, CONSUMER_ID, PROVIDER_ID, SITE_ID, DEV_ID, WINTER_ID, DINER_ID, KIT_ID, NET_ID, PLACE_ID, ORG_ID, ORDERS_ID, ORDERS_SERVER_ID, MENU_ID]) if (running.store.get(id)) running.service.remove(id)
   for (const p of running.store.all()) if (p.manifest.id.startsWith(`world-${TOWN}-`)) running.service.remove(p.manifest.id)
   running.store.setPolicy(NO_POLICY)
   running.runtime.ownWorlds.remove(TOWN)
-  for (const id of [DRAFT, ID, STARTER_2D, STARTER_3D, CREATOR_DRAFT]) if (running.store.hasDraft(id)) running.store.removeDraft(id)
+  for (const id of [DRAFT, ID, STARTER_2D, STARTER_3D, CREATOR_DRAFT, STUDIO_DRAFT, STUDIO_FOLDER_DRAFT, MENU_DRAFT]) if (running.store.hasDraft(id)) running.store.removeDraft(id)
 }
 
 async function openFixture(ctx: SmokeContext): Promise<Tab> {
@@ -744,6 +802,144 @@ async function serversWork(ctx: SmokeContext): Promise<void> {
     net.close()
   }
   assert(need().store.secrets.get(NET_ID, 'NET_KEY') === null, 'a removed pack’s key was kept')
+}
+
+/**
+ * Connections (docs/studio.md › Connections): an app that names the server it
+ * needs opens behind the Connect sheet; the address the person types is tested
+ * and then reached, with its WebSocket, while another port on the same host
+ * stays closed; another pack's server fills a connection of its kind and
+ * answers the app with CORS; a narrower reach holds an internet address back
+ * and lists the hosts it leaves out; removing the pack forgets its choices.
+ */
+async function connectionsWork(ctx: SmokeContext): Promise<void> {
+  const { service, runtime, store } = need()
+  const { mkdtempSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const net = await startNetServer()
+  const other = await startNetServer()
+  const address = `http://127.0.0.1:${net.port}`
+  const author = new AuthorKey(mkdtempSync(join(tmpdir(), 'atelier-smoke-author-')), { encrypt: (b) => b, decrypt: (b) => b })
+  const install = (m: PackManifest, js: string): void => {
+    const files: PackFiles = new Map([
+      [PACK_MANIFEST_FILE, Buffer.from(JSON.stringify(m))],
+      ['app/index.html', Buffer.from(`<!doctype html><html><head><meta charset="utf-8"><title>${m.name}</title></head><body><h1>${m.name}</h1><script type="module" src="./main.js"></script></body></html>`)],
+      ['app/main.js', Buffer.from(js)],
+    ])
+    const review = service.reviewArchive(encodeArchive(files, author.sign(packHash(files))), { kind: 'file' })
+    assert(review.problems.length === 0, `${m.id} has problems: ${review.problems.join('; ')}`)
+    if (m.connections) assert(review.permissions.some((l) => l.kind === 'connections' && String(l.vars.names).includes('Orders server')), 'the review does not say it connects to servers the person chooses')
+    service.confirmInstall(review.token)
+  }
+  install(
+    {
+      format: 'atelier-pack',
+      manifestVersion: 2,
+      id: ORDERS_ID,
+      name: 'Smoke orders',
+      version: '1.0.0',
+      description: 'An app that names the servers it needs.',
+      contributes: { apps: [{ id: 'main', name: 'Smoke orders', root: 'app', entry: 'index.html', build: 'bundled', kind: 'tool' }] },
+      permissions: { ...NO_PACK_PERMISSIONS, network: ['example.com'] },
+      connections: [
+        { id: 'api', name: 'Orders server', description: 'Where the shop keeps its orders.', required: true, sockets: true },
+        { id: 'book', name: 'Order book', kind: 'smoke-orders' },
+      ],
+    },
+    'document.body.dataset.ready = "yes"\n',
+  )
+  install(
+    {
+      format: 'atelier-pack',
+      manifestVersion: 2,
+      id: ORDERS_SERVER_ID,
+      name: 'Smoke order book',
+      version: '1.0.0',
+      description: 'Keeps the order book on this computer.',
+      contributes: { apps: [{ id: 'main', name: 'Smoke order book', root: 'app', entry: 'index.html', build: 'bundled', kind: 'tool' }], serves: ['smoke-orders'] },
+      permissions: { ...NO_PACK_PERMISSIONS, server: {} },
+    },
+    "atelier.server.onRequest((req) => ({ status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ from: 'order book', path: req.path }) }))\nconst status = await atelier.server.start()\ndocument.body.dataset.serving = String(status.running)\n",
+  )
+  let tab: Tab | undefined
+  let serverTab: Tab | undefined
+  let packTab: Tab | undefined
+  const openTab = async (id: string, what: string): Promise<Tab> => {
+    runtime.openApp(id, 'main')
+    const url = packUrl(id, 'app/index.html')
+    let found: Tab | undefined
+    await waitFor(() => {
+      found = ctx.tabs.all().find((t) => t.requestedUrl === url)
+      return Boolean(found)
+    }, 5000, what)
+    await waitForPage((found as Tab).view.webContents, what, 10_000, (at) => at.startsWith(`atelier-pack://${id}/`))
+    return found as Tab
+  }
+  try {
+    // The app needs its server: the Connect sheet opens over it.
+    tab = await openTab(ORDERS_ID, 'the orders app')
+    const wc = tab.view.webContents
+    await ctx.chrome.until(`return Boolean(document.querySelector('.pk-connect .pk-connect__required'))`, 10_000, 'the Connect sheet over the app')
+    await ctx.chrome.type('.pk-connect .pk-connect__row input', `127.0.0.1:${net.port}`)
+    await ctx.chrome.click(/^Test$/, `document.querySelector('.pk-connect')`)
+    await ctx.chrome.until(`return Boolean(document.querySelector('.pk-connect .pk-connect__test--ok'))`, 10_000, 'the address to answer its test')
+    await ctx.shot('connect-sheet')
+    await ctx.chrome.click(/^Connect$/, `document.querySelector('.pk-connect')`)
+    await waitFor(() => runtime.connectionsView(ORDERS_ID, false).connections[0]?.url === address, 5000, 'the connection to be set')
+
+    // The app reloads with the address in its CSP and reaches it, its socket too; another port stays closed.
+    type Got = { status: number; body: { origin: string; from?: string; path?: string } } | string
+    const get = (url: string): Promise<Got> => js<Got>(wc, `fetch(${JSON.stringify(url)}).then(async (r) => ({ status: r.status, body: await r.json() }), (err) => 'blocked: ' + err.message)`)
+    await waitFor(async () => typeof (await get(`${address}/hello`)) === 'object', 10_000, 'the app to reach the address it was given')
+    const hello = (await get(`${address}/hello`)) as Exclude<Got, string>
+    assert(hello.body.origin === `atelier-pack://${ORDERS_ID}`, `the server saw ${hello.body.origin}`)
+    const value = await js<{ url: string; via: string } | null>(wc, "atelier.connections.get('api')")
+    assert(value?.url === address && value.via === 'local', `atelier.connections.get: ${JSON.stringify(value)}`)
+    const ws = await js<string>(wc, `new Promise((resolve) => { const s = new WebSocket(${JSON.stringify(`ws://127.0.0.1:${net.port}/ws`)}); s.onopen = () => s.send('hi'); s.onmessage = (e) => { resolve(String(e.data)); s.close() }; s.onerror = () => resolve('error'); setTimeout(() => resolve('timeout'), 5000) })`)
+    assert(ws.startsWith('echo:hi'), `the connection’s WebSocket: ${ws}`)
+    assert(typeof (await get(`http://127.0.0.1:${other.port}/hello`)) === 'string', 'the app reached a port it isn’t connected to')
+    const viaMain = await js<{ origin: string }>(wc, `atelier.fetch(${JSON.stringify(`${address}/hello`)}).then((r) => r.json())`)
+    assert(typeof viaMain.origin === 'string', 'atelier.fetch did not reach the connection')
+
+    // Another pack's server fills the order book, and answers the app with CORS.
+    serverTab = await openTab(ORDERS_SERVER_ID, 'the order book app')
+    await waitFor(() => js<boolean>((serverTab as Tab).view.webContents, 'document.body.dataset.serving === "true"').catch(() => false), 10_000, 'the order book to serve')
+    const options = await ctx.chrome.invoke<Array<{ packId: string; running: boolean }>>('packConnections', 'servers', 'smoke-orders')
+    assert(options.some((o) => o.packId === ORDERS_SERVER_ID && o.running), `the packs that serve the order book: ${JSON.stringify(options)}`)
+    await ctx.chrome.invoke('packConnections', 'set', ORDERS_ID, false, 'book', { pack: ORDERS_SERVER_ID })
+    let book: { url: string; via: string } | null = null
+    await waitFor(async () => {
+      book = await js<{ url: string; via: string } | null>(wc, "atelier.connections.get('book')").catch(() => null)
+      return book !== null
+    }, 10_000, 'the order book connection in the app')
+    assert((book as unknown as { via: string }).via === 'pack', `the order book: ${JSON.stringify(book)}`)
+    const bookUrl = (book as unknown as { url: string }).url
+    await waitFor(async () => typeof (await get(`${bookUrl}/list`)) === 'object', 10_000, 'the app to reach the order book')
+    const listed = (await get(`${bookUrl}/list`)) as Exclude<Got, string>
+    assert(listed.body.from === 'order book' && listed.body.path === '/list', `the order book answered ${JSON.stringify(listed.body)}`)
+
+    // A reach of this computer only: an internet address is held back, and the hosts it leaves out are listed.
+    await ctx.chrome.invoke('packConnections', 'setReach', ORDERS_ID, false, 'local')
+    await ctx.chrome.invoke('packConnections', 'set', ORDERS_ID, false, 'api', { url: 'https://example.com' })
+    await waitFor(() => runtime.connectionsView(ORDERS_ID, false).connections[0]?.blocked === 'reach', 10_000, 'the internet address to be held back')
+    const view = runtime.connectionsView(ORDERS_ID, false)
+    assert(view.notReached.some((h) => h.host === 'example.com'), `not reached: ${JSON.stringify(view.notReached)}`)
+    await waitFor(async () => (await js<unknown>(wc, "atelier.connections.get('api')").catch(() => 'gone')) === null, 10_000, 'the app to lose the held-back address')
+    await ctx.chrome.invoke('packConnections', 'set', ORDERS_ID, false, 'api', { url: address })
+
+    ctx.tabs.openInternal(`atelier://packs?pack=${ORDERS_ID}`)
+    await ctx.chrome.until(`return document.querySelectorAll('.pk-conn').length === 2 && Boolean(document.querySelector('.pk-reach__left'))`, 10_000, 'the pack’s Connections and reach')
+    await ctx.chrome.js(`document.querySelector('.pk-reach')?.scrollIntoView({ block: 'center' }); return true`)
+    await ctx.shot('packs-connections')
+    packTab = ctx.tabs.all().find((t) => (t.internalUrl ?? '').includes(`pack=${ORDERS_ID}`))
+  } finally {
+    for (const t of [packTab, serverTab, tab]) if (t && ctx.tabs.find(t.id)) ctx.tabs.close(t.id)
+    for (const id of [ORDERS_ID, ORDERS_SERVER_ID]) if (store.get(id)) service.remove(id)
+    net.close()
+    other.close()
+  }
+  assert(store.connections.choice(ORDERS_ID, 'api') === null && store.connections.reach(ORDERS_ID) === 'any', 'a removed pack’s connections were kept')
 }
 
 /** An app with an art slot and an asset pack that replaces part of it: the person picks, the app reloads, missing files come from the app. */
@@ -1709,6 +1905,318 @@ async function seoPackWorks(ctx: SmokeContext): Promise<void> {
   }
 }
 
+/**
+ * The Studio (docs/studio.md): a companion's reply that builds an app is one
+ * change; its card opens the draft running in a tab that holds the chat; the
+ * pill opens Files, Changes and Checks; an edit by hand reloads the app and is
+ * a change by You; going back restores the reply's version; a folder comes in
+ * as a draft.
+ */
+async function studioWorks(ctx: SmokeContext): Promise<void> {
+  const { store, studio } = need()
+  const chatId = ctx.host.start('smoke-studio: make me a tip calculator')
+  await waitFor(() => !ctx.host.isRunning(chatId), 45_000, 'the companion to build the draft')
+  assert(store.hasDraft(STUDIO_DRAFT) && store.draft(STUDIO_DRAFT).problems.length === 0, `the Studio draft: ${store.draft(STUDIO_DRAFT).problems.join('; ')}`)
+  const reply = studio.changes(STUDIO_DRAFT)
+  assert(reply.length === 1 && !reply[0]?.open && reply[0]?.author.kind === 'companion', `one closed change for the reply: ${JSON.stringify(reply)}`)
+  assert(reply[0]?.files.length === 4, `the reply's files: ${JSON.stringify(reply[0]?.files)}`)
+
+  // The chat shows the draft's card and the Studio pill; Open in Studio runs the draft beside the chat.
+  ctx.tabs.openInternal(chatUrl(chatId))
+  await ctx.chrome.until(`return Boolean(document.querySelector('.studio-card .ui-btn--primary:not([disabled])') && document.querySelector('.studio-pill'))`, 15_000, 'the draft card and the Studio pill')
+  await ctx.shot('studio-chat')
+
+  // BS-09: the playtest's pictures under its step, and the app's last picture on the proposal card.
+  const tested = studio.view(STUDIO_DRAFT).lastCheck
+  assert(tested?.by === 'companion' && tested.run, `the companion’s playtest kept no pictures: ${JSON.stringify(tested && { by: tested.by, run: tested.run, images: tested.images.length })}`)
+  assert(studio.runFrames(STUDIO_DRAFT, tested.run)?.frames.length === 2, 'the playtest’s run does not hold its two frames')
+  assert(studio.still(STUDIO_DRAFT)?.startsWith('data:image/jpeg') === true, 'the draft has no still')
+  const loaded = (sel: string): string => `[...document.querySelectorAll('${sel}')].filter((i) => i.complete && i.naturalWidth > 0).length`
+  await ctx.chrome.until(`return ${loaded('.studio-tested__thumb img')} === 2 && ${loaded('.pk-chat-card__still')} === 1`, 15_000, 'the playtest’s pictures and the proposal’s still')
+  await ctx.chrome.js(`document.querySelectorAll('.studio-tested__thumb')[1].click(); return true`)
+  await ctx.chrome.until(`return ${loaded('.studio-tested__big img')} === 1 && document.querySelector('.studio-tested__big figcaption')?.textContent === 'a moment later'`, 10_000, 'the picked frame, larger')
+  await ctx.chrome.js(`document.querySelector('.studio-tested').scrollIntoView({ block: 'center' }); return true`)
+  await ctx.shot('studio-playtest')
+  await ctx.chrome.js(`document.querySelector('.pk-chat-card__still').closest('.pk-chat-card').scrollIntoView({ block: 'center' }); return true`)
+  await ctx.shot('studio-proposal')
+  await ctx.chrome.js(`document.querySelector('.studio-card .ui-btn--primary').click(); return true`)
+  const findDraftTab = (): Tab | undefined => ctx.tabs.all().find((t) => (t.view.webContents.getURL() || t.requestedUrl).startsWith(packUrl(STUDIO_DRAFT, '')))
+  await waitFor(() => Boolean(findDraftTab()), 10_000, 'the draft’s tab')
+  const draftTab = findDraftTab() as Tab
+  await waitForPage(draftTab.view.webContents, 'the draft app', 10_000, (at) => at.includes('index.html'))
+  await waitFor(() => js<boolean>(draftTab.view.webContents, `document.getElementById('each')?.textContent === 'Each pays 23.00'`).catch(() => false), 10_000, 'the draft app to run')
+  assert(ctx.tabs.activeId() === draftTab.id, 'the draft’s tab is not in front')
+  await ctx.chrome.until(`return Boolean(document.querySelector('.chat-page .studio-pill'))`, 10_000, 'the chat held beside the running draft')
+  await ctx.shot('studio-beside')
+
+  // The sheet: Files, an edit by hand that reloads the app.
+  await ctx.chrome.js(`document.querySelector('.chat-page .studio-pill').click(); return true`)
+  await ctx.chrome.until(`return document.querySelectorAll('.studio-sheet .studio-file').length === 4`, 10_000, 'the Studio’s files')
+  await ctx.chrome.js(`[...document.querySelectorAll('.studio-sheet .studio-file')].find((b) => b.title === 'app/main.js').click(); return true`)
+  await ctx.chrome.until(`return document.querySelector('.studio-editor__text')?.value.includes('Each pays')`, 10_000, 'main.js in the editor')
+  await ctx.shot('studio-files')
+  const edited = STUDIO_JS.replace("'Each pays '", "'Everyone pays '")
+  await ctx.chrome.type('.studio-editor__text', edited)
+  await ctx.chrome.click(/^Save$/, `document.querySelector('.studio-sheet')`)
+  await waitFor(() => studio.changes(STUDIO_DRAFT).length === 2, 10_000, 'the edit by hand as a change')
+  assert(studio.changes(STUDIO_DRAFT)[0]?.author.kind === 'you', 'the edit by hand is not by You')
+  await waitFor(() => js<boolean>(draftTab.view.webContents, `document.getElementById('each')?.textContent === 'Everyone pays 23.00'`).catch(() => false), 10_000, 'the app to reload with the edit')
+
+  // Changes: both, newest first, with the diff of the edit.
+  await ctx.chrome.click(/^Changes/, `document.querySelector('.studio-sheet')`)
+  await ctx.chrome.until(`return document.querySelectorAll('.studio-sheet .studio-change').length === 2 && document.querySelector('.studio-diff__line--added')`, 10_000, 'the two changes and the edit’s diff')
+  await ctx.shot('studio-changes')
+
+  // Checks: the companion's playtest is there already; Run again runs them as You, with the app's pictures.
+  await ctx.chrome.click(/^Checks/, `document.querySelector('.studio-sheet')`)
+  await ctx.chrome.until(`return document.querySelectorAll('.studio-checks__frame img').length === 2`, 10_000, 'the companion’s playtest in Checks')
+  await ctx.chrome.click(/^Run again$/, `document.querySelector('.studio-sheet')`)
+  await waitFor(() => studio.view(STUDIO_DRAFT).lastCheck?.by === 'you', 30_000, 'the checks run by You')
+  await ctx.chrome.until(`return Boolean(document.querySelector('.studio-checks__verdict--ok') && document.querySelectorAll('.studio-checks__frame img').length >= 1)`, 30_000, 'the checks to pass with pictures')
+  await ctx.shot('studio-checks')
+  await ctx.chrome.escape()
+
+  // Going back to before the edit brings the reply's version back, as a third change.
+  const edit = studio.changes(STUDIO_DRAFT)[0]
+  await ctx.chrome.invoke('studio', 'goBack', STUDIO_DRAFT, edit?.seq)
+  assert(store.readDraftBytes(STUDIO_DRAFT, 'app/main.js')?.toString('utf8') === STUDIO_JS, 'going back did not restore main.js')
+  assert(studio.changes(STUDIO_DRAFT)[0]?.wentBackTo === edit?.seq, 'going back is not a change of its own')
+  await waitFor(() => js<boolean>(draftTab.view.webContents, `document.getElementById('each')?.textContent === 'Each pays 23.00'`).catch(() => false), 10_000, 'the app to reload after going back')
+  if (ctx.tabs.find(draftTab.id)) ctx.tabs.close(draftTab.id)
+
+  // Bring in a folder: a web page with an inline script becomes a draft app.
+  const folder = join(mkdtempSync(join(tmpdir(), 'atelier-smoke-studio-')), 'Tip Jar')
+  mkdirSync(folder)
+  writeFileSync(join(folder, 'index.html'), '<!doctype html><title>Tip jar</title><p id="out"></p><script>document.getElementById("out").textContent = "ready"</script>')
+  const before = process.env.ATELIER_SMOKE_STUDIO_FOLDER
+  process.env.ATELIER_SMOKE_STUDIO_FOLDER = folder
+  try {
+    const id = await ctx.chrome.invoke<string>('studio', 'importFolder')
+    assert(id === STUDIO_FOLDER_DRAFT, `the folder came in as ${id}`)
+    assert(store.draft(id).problems.length === 0 && store.readDraftBytes(id, 'app/index.inline-1.js') !== null, `the folder’s draft: ${store.draft(id).problems.join('; ')}`)
+  } finally {
+    if (before === undefined) delete process.env.ATELIER_SMOKE_STUDIO_FOLDER
+    else process.env.ATELIER_SMOKE_STUDIO_FOLDER = before
+  }
+  ctx.tabs.openInternal('atelier://packs')
+  await ctx.chrome.until(`return [...document.querySelectorAll('.pk-draft')].filter((d) => /Tip calculator|Tip Jar/.test(d.textContent)).length === 2`, 10_000, 'both drafts on the Packs page')
+  await ctx.shot('studio-packs')
+}
+
+// ---- edit mode and notes (docs/studio.md › Edit mode and notes) ----
+
+const MENU_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>Menu board</title><style>
+:root { color-scheme: light; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+body { margin: 0; background: #faf7f2; color: #2b2118; }
+main { max-width: 760px; margin: 0 auto; padding: 44px 36px; display: grid; gap: 22px; }
+header { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 28px; align-items: center; }
+h1 { margin: 0; font-size: 42px; line-height: 1.1; color: var(--content-accent, #c2410c); }
+.intro { margin: 10px 0 0; font-size: 17px; line-height: 1.5; color: #5c4a3b; }
+img { width: 220px; height: 150px; object-fit: cover; border-radius: 16px; background: #eee3d3; }
+ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+li { padding: 14px 18px; background: #fff; border-radius: 12px; box-shadow: 0 1px 2px rgba(43, 33, 24, 0.08); font-size: 17px; }
+.prices { margin: 0; font-weight: 600; color: var(--content-accent, #c2410c); }
+footer { color: #8a7666; font-size: 14px; }
+</style></head><body><main>
+<header><div><h1 data-atelier-content="title"></h1><p class="intro" data-atelier-content="intro"></p></div><img data-atelier-content="hero" alt=""></header>
+<ul data-atelier-content="dishes"></ul>
+<p class="prices" data-atelier-content="prices">Every dish €9.50</p>
+<footer>Open <span data-atelier-content="hours"></span></footer>
+</main><script type="module" src="./main.js"></script></body></html>`
+
+const MENU_JS = 'window.__mark = Math.random()\natelier.content.onChange((v) => { document.body.dataset.title = String(v.title) })\ndocument.body.dataset.ready = "yes"\n'
+
+const MENU_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="440" height="300" viewBox="0 0 440 300"><rect width="440" height="300" fill="#f4d8b4"/><circle cx="220" cy="170" r="104" fill="#fff"/><circle cx="220" cy="170" r="80" fill="#e86f2c"/><circle cx="190" cy="150" r="14" fill="#f9c74f"/><circle cx="246" cy="186" r="12" fill="#90be6d"/><circle cx="236" cy="138" r="9" fill="#fff3e0"/></svg>`
+
+const PICKED_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="440" height="300" viewBox="0 0 440 300"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1d4ed8"/><stop offset="1" stop-color="#60a5fa"/></linearGradient></defs><rect width="440" height="300" fill="url(#g)"/><path d="M60 230 L160 120 L230 190 L290 140 L380 230 Z" fill="#dbeafe"/><circle cx="330" cy="80" r="30" fill="#fde68a"/></svg>`
+
+function menuManifest(id: string, name: string): PackManifest {
+  return {
+    format: 'atelier-pack',
+    manifestVersion: 2,
+    id,
+    name,
+    version: '1.0.0',
+    description: 'A menu board whose words and pictures anyone can change.',
+    contributes: {
+      apps: [
+        {
+          id: 'main',
+          name,
+          root: 'app',
+          entry: 'index.html',
+          build: 'bundled',
+          kind: 'tool',
+          content: [
+            { id: 'title', name: 'Title', type: 'text', default: 'Today’s menu' },
+            { id: 'intro', name: 'Introduction', description: 'A line under the title.', type: 'longText', default: 'Fresh from the market, cooked this morning.' },
+            { id: 'hero', name: 'Picture', type: 'image', default: 'img/hero.svg' },
+            { id: 'dishes', name: 'Dishes', type: 'list', default: ['Tomato soup with basil', 'Mushroom risotto', 'Lemon tart'] },
+            { id: 'prices', name: 'Show prices', type: 'switch', default: true },
+            { id: 'accent', name: 'Accent colour', type: 'color', default: '#c2410c' },
+            { id: 'hours', name: 'Opening hours', type: 'text', default: '11:00–22:00' },
+          ],
+        },
+      ],
+    },
+    permissions: { ...NO_PACK_PERMISSIONS },
+  }
+}
+
+function menuFiles(m: PackManifest): PackFiles {
+  return new Map([
+    [PACK_MANIFEST_FILE, Buffer.from(JSON.stringify(m, null, 2))],
+    ['app/index.html', Buffer.from(MENU_HTML)],
+    ['app/main.js', Buffer.from(MENU_JS)],
+    ['app/img/hero.svg', Buffer.from(MENU_SVG)],
+  ])
+}
+
+/** A trusted click in a page at an element's centre (the edit overlay takes only trusted input). */
+async function clickAt(wc: WebContents, selector: string): Promise<void> {
+  const r = await js<{ x: number; y: number }>(wc, `(() => { const b = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) } })()`)
+  wc.sendInputEvent({ type: 'mouseMove', x: r.x, y: r.y })
+  wc.sendInputEvent({ type: 'mouseDown', x: r.x, y: r.y, button: 'left', clickCount: 1 })
+  wc.sendInputEvent({ type: 'mouseUp', x: r.x, y: r.y, button: 'left', clickCount: 1 })
+}
+
+const pressEnter = (wc: WebContents): void => {
+  wc.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' })
+  wc.sendInputEvent({ type: 'char', keyCode: '\r' })
+  wc.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' })
+}
+
+async function editModeWorks(ctx: SmokeContext): Promise<void> {
+  const { service, runtime, store, editor } = need()
+  const { readFileSync } = await import('node:fs')
+  const author = new AuthorKey(mkdtempSync(join(tmpdir(), 'atelier-smoke-author-')), { encrypt: (b) => b, decrypt: (b) => b })
+  const files = menuFiles(menuManifest(MENU_ID, 'Menu board'))
+  const review = service.reviewArchive(encodeArchive(files, author.sign(packHash(files))), { kind: 'file' })
+  assert(review.problems.length === 0, `the menu board has problems: ${review.problems.join('; ')}`)
+  service.confirmInstall(review.token)
+  const picked = join(mkdtempSync(join(tmpdir(), 'atelier-smoke-content-')), 'harbour.svg')
+  writeFileSync(picked, PICKED_SVG)
+  const before = process.env.ATELIER_SMOKE_CONTENT_IMAGE
+  process.env.ATELIER_SMOKE_CONTENT_IMAGE = picked
+  let tab: Tab | undefined
+  let draftTab: Tab | undefined
+  try {
+    // The installed app: Atelier fills its marked elements and CSS variables with the author's content.
+    runtime.openApp(MENU_ID, 'main')
+    const url = packUrl(MENU_ID, 'app/index.html')
+    await waitFor(() => Boolean((tab = ctx.tabs.all().find((t) => t.requestedUrl === url))), 5000, 'the menu board’s tab')
+    const wc = (tab as Tab).view.webContents
+    await waitForPage(wc, 'the menu board', 10_000, (at) => at.startsWith(`atelier-pack://${MENU_ID}/`))
+    await waitFor(() => js<boolean>(wc, `document.body.dataset.ready === 'yes' && document.querySelector('h1').textContent === 'Today’s menu' && document.querySelectorAll('li').length === 3`).catch(() => false), 10_000, 'the menu board to show its content')
+    assert((await js<string>(wc, `document.documentElement.style.getPropertyValue('--content-accent')`)).trim() === '#c2410c', 'the accent colour is not a CSS variable')
+    const mark = await js<number>(wc, 'window.__mark')
+
+    // A value set from outside reaches the open page where it is, without a reload.
+    await ctx.chrome.invoke('packContent', 'set', MENU_ID, false, 'main', 'accent', '#1d4ed8')
+    await waitFor(() => js<boolean>(wc, `document.documentElement.style.getPropertyValue('--content-accent').trim() === '#1d4ed8'`).catch(() => false), 10_000, 'the new accent in the page')
+    assert((await js<number>(wc, 'window.__mark')) === mark, 'the page reloaded for a content change')
+
+    // Right-click offers Edit this app; edit mode puts Atelier's bar under the app.
+    const section = pageMenuSections().find((sec) => sec.id === 'packs:edit')
+    const labels = (section?.build({} as never, tab as Tab, undefined as never) ?? []).map((i) => i.label)
+    assert(labels.includes('Edit this app') && !labels.includes('Leave notes'), `the page menu on an installed app: ${JSON.stringify(labels)}`)
+    await ctx.chrome.invoke('packContent', 'setMode', (tab as Tab).id, 'edit')
+    await waitFor(() => editor.stateOf((tab as Tab).id)?.bar === true, 10_000, 'the edit bar')
+
+    // Click the title, type, Enter: the person's value, kept outside the pack.
+    await clickAt(wc, 'h1')
+    await waitFor(() => js<boolean>(wc, `document.querySelector('h1').getAttribute('contenteditable') === 'plaintext-only'`).catch(() => false), 5000, 'the title to become editable')
+    wc.insertText('Lunch specials')
+    pressEnter(wc)
+    await waitFor(() => store.content.values(MENU_ID, 'main').title === 'Lunch specials', 10_000, 'the typed title to be kept')
+    await waitFor(() => js<boolean>(wc, `document.body.dataset.title === 'Lunch specials' && !document.querySelector('h1').hasAttribute('contenteditable')`).catch(() => false), 5000, 'atelier.content.onChange to hear of it')
+
+    // Click the picture: the person picks one (the smoke run's), the app shows it from its own origin.
+    await clickAt(wc, 'img')
+    await waitFor(() => String(store.content.values(MENU_ID, 'main').hero ?? '').startsWith('__atelier/content/main/'), 10_000, 'the picked picture to be kept')
+    await waitFor(() => js<boolean>(wc, `(() => { const img = document.querySelector('img'); return img.src.includes('/__atelier/content/main/') && img.complete && img.naturalWidth > 0 })()`).catch(() => false), 10_000, 'the picked picture in the app')
+    await waitFor(() => editor.stateOf((tab as Tab).id)?.drawn === true, 5000, 'the edit bar drawn under the app')
+    await ctx.shot('edit-mode')
+
+    // The bar's Content…: the sheet with every field, the changed ones marked.
+    await ctx.chrome.invoke('packContent', 'openSheet', MENU_ID, false, 'main', null)
+    await ctx.chrome.until(`return document.querySelectorAll('.ct-sheet .ct-field').length === 7 && document.querySelectorAll('.ct-sheet .ct-field__changed').length === 3`, 10_000, 'the Content sheet')
+    // The bar is the page's: it waits under the chrome's sheet, and comes back after it.
+    await waitFor(() => editor.stateOf((tab as Tab).id)?.drawn === false, 5000, 'the edit bar to wait under the Content sheet')
+    await ctx.shot('content-sheet')
+    await ctx.chrome.escape()
+    await waitFor(() => editor.stateOf((tab as Tab).id)?.drawn === true, 5000, 'the edit bar back after the Content sheet')
+    await ctx.chrome.invoke('packContent', 'setMode', (tab as Tab).id, 'off')
+    await waitFor(() => editor.stateOf((tab as Tab).id) === null, 5000, 'edit mode to end')
+    assert(!(await js<boolean>(wc, `document.querySelector('h1').hasAttribute('contenteditable')`)), 'the page is still editable after edit mode ended')
+
+    // The pack's page: its Content, with what the person changed.
+    ctx.tabs.openInternal(`atelier://packs?pack=${MENU_ID}`)
+    await ctx.chrome.until(`return Boolean(document.querySelector('.ct-app[data-app="main"]'))`, 10_000, 'the pack’s Content')
+    await ctx.chrome.js(`document.querySelector('.ct-app').scrollIntoView({ block: 'center' }); return true`)
+    await ctx.shot('packs-content')
+
+    // Share › Include my content: the person's values are the copy's defaults, their picture its file.
+    const saved = await ctx.chrome.invoke<string | null>('packs', 'exportPack', MENU_ID, 'installed', { includeContent: true })
+    assert(saved, 'the pack was not saved')
+    const shared = decodeArchive(readFileSync(saved as string))
+    const sharedManifest = JSON.parse(shared.files.get(PACK_MANIFEST_FILE)?.toString('utf8') ?? '{}') as PackManifest
+    const sharedFields = sharedManifest.contributes.apps?.[0]?.content ?? []
+    const hero = String(sharedFields.find((x) => x.id === 'hero')?.default ?? '')
+    assert(sharedFields.find((x) => x.id === 'title')?.default === 'Lunch specials' && sharedFields.find((x) => x.id === 'accent')?.default === '#1d4ed8', `the shared defaults: ${JSON.stringify(sharedFields.map((x) => [x.id, x.default]))}`)
+    assert(hero.startsWith('content/') && shared.files.get(`app/${hero}`)?.toString() === PICKED_SVG, `the shared picture: ${hero}`)
+    if (ctx.tabs.find((tab as Tab).id)) ctx.tabs.close((tab as Tab).id)
+
+    // A draft in the Studio: Leave notes, click where, type, Enter; Send to the companion with pictures.
+    store.writeDraft(MENU_DRAFT, menuFiles(menuManifest(MENU_DRAFT, 'Menu board')))
+    // The Studio takes a write in a moment later (STUDIO_LIMITS.reloadMs): opening after it, the page isn't reloaded mid-note.
+    await new Promise((r) => setTimeout(r, STUDIO_LIMITS.reloadMs * 3))
+    await ctx.chrome.invoke('packContent', 'edit', MENU_DRAFT, true, 'note')
+    const draftUrl = packUrl(MENU_DRAFT, '')
+    await waitFor(() => Boolean((draftTab = ctx.tabs.all().find((t) => (t.view.webContents.getURL() || t.requestedUrl).startsWith(draftUrl)))), 10_000, 'the draft’s tab')
+    const dwc = (draftTab as Tab).view.webContents
+    await waitFor(() => js<boolean>(dwc, `document.body.dataset.ready === 'yes'`).catch(() => false), 10_000, 'the draft app')
+    await waitFor(() => editor.stateOf((draftTab as Tab).id)?.mode === 'note' && editor.stateOf((draftTab as Tab).id)?.bar === true, 10_000, 'note mode and its bar on the draft')
+    await clickAt(dwc, 'h1')
+    await new Promise((r) => setTimeout(r, 150))
+    dwc.insertText('Make the title bigger and bolder')
+    pressEnter(dwc)
+    await waitFor(() => editor.notes(MENU_DRAFT).length === 1, 10_000, 'the first note')
+    await clickAt(dwc, 'li:nth-child(2)')
+    await new Promise((r) => setTimeout(r, 150))
+    dwc.insertText('Add a vegetarian mark to this dish')
+    pressEnter(dwc)
+    await waitFor(() => editor.notes(MENU_DRAFT).length === 2, 10_000, 'the second note')
+    assert(editor.notes(MENU_DRAFT)[0]?.element.length ? true : false, 'a note does not say what it is on')
+    await waitFor(() => editor.stateOf((draftTab as Tab).id)?.drawn === true, 5000, 'the edit bar drawn under the draft')
+    await ctx.shot('edit-notes')
+
+    const chatId = store.draftChat(MENU_DRAFT)
+    assert(chatId, 'the draft has no chat')
+    const sent = await ctx.chrome.invoke<number>('packContent', 'sendNotes', MENU_DRAFT)
+    assert(sent === 2 && editor.notes(MENU_DRAFT).every((n) => n.state === 'sent'), `notes sent: ${sent}, ${JSON.stringify(editor.notes(MENU_DRAFT).map((n) => n.state))}`)
+    await waitFor(() => !ctx.host.isRunning(chatId as string), 20_000, 'the companion’s reply')
+    const message = ctx.chats.load(chatId as string).log.find((e) => e.type === 'user-message' && e.text.includes('Make the title bigger'))
+    assert(message && message.type === 'user-message' && (message.attachments?.length ?? 0) >= 2, `the notes message: ${JSON.stringify(message ? { text: message.type === 'user-message' ? message.text : '', pictures: message.type === 'user-message' ? message.attachments?.length : 0 } : null)}`)
+
+    // The Studio's Content section: the notes and the fields.
+    ctx.tabs.openInternal(chatUrl(chatId as string))
+    await ctx.chrome.until(`return Boolean(document.querySelector('.chat-page .studio-pill'))`, 15_000, 'the Studio pill')
+    await ctx.chrome.js(`document.querySelector('.chat-page .studio-pill').click(); return true`)
+    await ctx.chrome.until(`return Boolean(document.querySelector('.studio-sheet'))`, 10_000, 'the Studio sheet')
+    await ctx.chrome.click(/^Content/, `document.querySelector('.studio-sheet')`)
+    await ctx.chrome.until(`return document.querySelectorAll('.studio-sheet .ct-note').length === 2 && document.querySelectorAll('.studio-sheet .ct-field').length === 7`, 10_000, 'the Studio’s Content section')
+    await ctx.shot('studio-content')
+    await ctx.chrome.escape()
+  } finally {
+    if (before === undefined) delete process.env.ATELIER_SMOKE_CONTENT_IMAGE
+    else process.env.ATELIER_SMOKE_CONTENT_IMAGE = before
+    for (const t of [draftTab, tab]) if (t && ctx.tabs.find(t.id)) ctx.tabs.close(t.id)
+  }
+  service.remove(MENU_ID)
+  assert(!store.content.has(MENU_ID), 'a removed pack’s content was kept')
+}
+
 export const packsSmoke: SmokeGroup = {
   group: 'PACKS',
   checks: [
@@ -1721,6 +2229,16 @@ export const packsSmoke: SmokeGroup = {
     { name: 'a build tool’s output runs as it is: its inline bootstrap, root paths, page files, client routes and cross-origin isolation', run: buildOutputRuns },
     { name: 'developer mode: a linked folder reloads its open app when a file changes, its .env fills atelier.env and is never served, and unlinking keeps the folder', run: devFolderReloads },
     { name: 'an app reaches its own server (fetch, preflight, image, WebSocket) with normal CORS and nothing else; the key the person enters goes to its host only', run: serversWork },
+    {
+      name: 'connections: an app that needs a server opens behind the Connect sheet, reaches the address the person tests and sets (and its socket) but no other port, another pack’s server fills a connection with CORS, and a narrower reach holds an internet address back',
+      run: async (ctx) => {
+        try {
+          await connectionsWork(ctx)
+        } finally {
+          cleanup()
+        }
+      },
+    },
     {
       name: 'an app’s own web server (phones as controllers): its folder and routes on this computer and over TLS on the Wi-Fi, a phone’s frames reach the page in order, a wrong token gets nothing, Atelier’s bar sits over the app with Stop, no Wi-Fi without lan, and closing the app stops it',
       run: serverWorks,
@@ -1766,6 +2284,26 @@ export const packsSmoke: SmokeGroup = {
       run: async (ctx) => {
         try {
           await pluginsWork(ctx)
+        } finally {
+          cleanup()
+        }
+      },
+    },
+    {
+      name: 'the Studio: a companion’s reply is one change, its card opens the draft running beside the chat, the sheet edits a file by hand (the app reloads), shows the changes and runs the checks, going back restores the reply, and a folder comes in as a draft',
+      run: async (ctx) => {
+        try {
+          await studioWorks(ctx)
+        } finally {
+          cleanup()
+        }
+      },
+    },
+    {
+      name: 'edit mode: an app’s content fills its page and changes in place, a click and typing edits the title, a picked picture shows from the app’s origin, the Content sheet and the pack’s page list the fields, Share includes the content, and a draft’s notes go to its chat with pictures',
+      run: async (ctx) => {
+        try {
+          await editModeWorks(ctx)
         } finally {
           cleanup()
         }

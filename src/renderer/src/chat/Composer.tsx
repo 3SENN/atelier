@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { SUGGESTION_DRAFT_EVENT, type SuggestionDraftDetail } from '../suggestions/suggestionData'
 import { ArrowUp, Check, ChevronDown, ListEnd, Mic, Square } from 'lucide-react'
 import { SHARED_OWNER } from '@shared/chats'
@@ -215,12 +215,32 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   // atelier.companion.draft: which pack typed the question in, shown while it waits for you to send it.
   const origin = state.summary?.draft && text.trim() ? draftOrigin(chatId) : null
 
-  useLayoutEffect(() => {
+  // The field fits its text, and fits again when its width changes: a chat held beside its tab (DS-65)
+  // slides in from no width, and the placeholder measured then would keep the field at its tallest.
+  const fitField = (): void => {
     const el = field.current
     if (!el) return
     el.style.height = 'auto'
     el.style.height = `${composerHeight(el.scrollHeight, compact ? 24 : MIN_HEIGHT, MAX_HEIGHT)}px`
-  }, [text, compact, hint])
+  }
+  const fitFieldRef = useRef(fitField)
+  fitFieldRef.current = fitField
+  useLayoutEffect(fitField, [text, compact, hint])
+  const fieldRef = useCallback((el: HTMLTextAreaElement | null) => {
+    field.current = el
+    if (!el || typeof ResizeObserver === 'undefined') return
+    let width = el.clientWidth
+    const watch = new ResizeObserver(() => {
+      if (el.clientWidth === width) return
+      width = el.clientWidth
+      fitFieldRef.current()
+    })
+    watch.observe(el)
+    return () => {
+      watch.disconnect()
+      field.current = null
+    }
+  }, [])
 
   // A site suggestion drafted into this chat lands here when the composer is on screen.
   const setTextRef = useRef(setText)
@@ -618,7 +638,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         }}
       >
         <textarea
-          ref={field}
+          ref={fieldRef}
           className="chat-composer__field"
           value={text}
           placeholder={locked ? tStatic('migrations.composer.locked') : hint}

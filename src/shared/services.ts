@@ -60,6 +60,9 @@ import type { WorkspaceEvent, WorkspaceServices } from './workspace'
 import type { MediaEvent, MediaServices } from './media' // media hub (MD-01)
 import type { TweaksEvent, TweaksServices } from './tweaks' // tweaks (TWK-01)
 import type { PackCardsEvent, PackLogEvent, PacksEvent, PacksServices, PackStatusEvent } from './packs' // packs (docs/packs.md)
+import type { StudioEvent, StudioServices } from './studio' // the Studio (docs/studio.md)
+import type { PackConnectEvent, PackConnectionServices } from './packConnections' // connections (docs/studio.md › Connections)
+import type { PackContentEvent, PackContentServices } from './packContent' // edit mode and notes (docs/studio.md › Edit mode and notes)
 import type { DecisionsServices } from './decisions' // quick decisions (docs/decisions.md)
 import type { PhoneLinkEvent, PhoneLinkServices } from './phoneLink' // the phone link (Settings › Your phone)
 import type { PrivacyPackServices } from './privacyPack' // privacy pack (HTTPS-First, cookie banners)
@@ -546,6 +549,8 @@ export interface Services extends TranslateServices {}
 export interface Services extends SystemPermissionsServices {}
 // ── packs services ── (docs/packs.md: install, review, export, remix, drafts, indexes and updates)
 export interface Services extends PacksServices {}
+// ── studio services ── (docs/studio.md: a draft beside its Creator chat, its files, history and checks)
+export interface Services extends StudioServices, PackConnectionServices, PackContentServices {}
 // ── quick decisions services ── (docs/decisions.md: the decision model's status, keys, test and comparisons)
 export interface Services extends DecisionsServices {}
 // ── phone link services ── (Settings › Your phone: pairing, paired phones, their switches, the questions they ask here)
@@ -593,6 +598,9 @@ export type AppEvent =
   | MediaEvent // media hub (MD-01)
   | TweaksEvent // tweaks (TWK-01)
   | PacksEvent // packs (docs/packs.md)
+  | StudioEvent // the Studio (docs/studio.md)
+  | PackConnectEvent // connections (docs/studio.md › Connections)
+  | PackContentEvent // edit mode and notes (docs/studio.md › Edit mode and notes)
   | PackLogEvent // a pack's log grew (its page reads it again)
   | PackCardsEvent // a new-tab card says something new
   | PackStatusEvent // an app's status on its sidebar row (docs/apps.md)

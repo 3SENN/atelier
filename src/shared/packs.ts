@@ -14,6 +14,7 @@ import { BRAND_NAME } from './branding'
 import type { MessageKey } from './i18n/core'
 import type { CompanionFileSchedule } from './companion'
 import { normalizeTweakHost } from './tweaks'
+import { originListed, type PackConnectionSpec } from './packConnections'
 
 export const PACK_FORMAT = 'atelier-pack'
 /** The newest manifest version this Atelier reads (2 added apps). */
@@ -198,6 +199,14 @@ export const PACK_IPC = {
   theme: 'atelier-pack:theme',
   /** main → an app page that called atelier.files.onOpen: files the person just sent it (PackOpenedFile[]). */
   opened: 'atelier-pack:opened',
+  /** main → a pack's pages: its connections changed (PackConnectionValue[], docs/studio.md › Connections). */
+  connections: 'atelier-pack:connections',
+  /** main → an app's pages: its content changed (PackContentValues, docs/studio.md › Edit mode and notes). */
+  content: 'atelier-pack:content',
+  /** main → an app's page: edit mode changed (its mode, words and notes). */
+  editMode: 'atelier-pack:edit-mode',
+  /** an app's page (its overlay) → main, while edit mode is on: set a field, pick a picture, open the Content sheet, a note, ask the companion. */
+  edit: 'atelier-pack:edit',
 } as const
 
 export type PackBridgeReply = { ok: true; value: unknown } | { ok: false; error: string }
@@ -329,6 +338,8 @@ export interface PackApp {
   kit?: number
   /** It casts the person's companions as characters (docs/apps.md › The cast): how many it can use. */
   cast?: { min: number; max: number }
+  /** What a person may change without code (docs/studio.md › Edit mode and notes): words, pictures, colours, switches, lists. */
+  content?: import('./packContent').PackContentField[]
 }
 
 /** A companion as an app sees it: a name and a look, under a ref that differs in every app. */
@@ -563,6 +574,8 @@ export interface PackContributions {
   openWith?: PackOpenWith[]
   /** Background work Atelier runs on a timer while it is open (manifest version 2). */
   jobs?: PackJob[]
+  /** Kinds of connection its app's server fills for other packs (docs/studio.md › Connections; needs permissions.server). */
+  serves?: string[]
 }
 
 /**
@@ -942,6 +955,13 @@ export const PACK_API: readonly PackApiEntry[] = [
   { call: 'atelier.env.NAME', op: null, needs: '– (public values from the manifest’s env; a linked folder’s .env overrides them while you develop)', status: 'available' },
   { call: 'atelier.secrets.status() → { NAME: true | false }', op: 'secrets.status', needs: 'secrets in the manifest (whether each has a value, never the value)', status: 'available' },
   { call: 'atelier.secrets.request(NAME) → { set }', op: 'secrets.request', needs: 'the secret in the manifest; opens the pack’s page so the person can enter it', status: 'available' },
+  { call: 'atelier.connections.get(id) → { id, url, via, managed } | null', op: 'connections.get', needs: 'the connection in the manifest’s connections; null until the person (or the organisation) sets where it is', status: 'available' },
+  { call: 'atelier.connections.all() → [{ id, url, via, managed }]', op: 'connections.all', needs: 'connections in the manifest (the ones that are set and within the pack’s reach)', status: 'available' },
+  { call: 'atelier.connections.onChange(fn)', op: null, needs: 'connections in the manifest; fn gets all of them again when one changes', status: 'available' },
+  { call: 'atelier.connections.setUp(id?) → { set }', op: 'connections.setUp', needs: 'connections in the manifest; opens the Connect sheet over the app', status: 'available' },
+  { call: 'atelier.content.get(id) → value', op: null, needs: 'the field in the app’s content (apps[].content); the person’s value, else the default; pictures as addresses', status: 'available' },
+  { call: 'atelier.content.all() → { id: value }', op: null, needs: 'content in the app; every field', status: 'available' },
+  { call: 'atelier.content.onChange(fn)', op: null, needs: 'content in the app; fn gets every value again when the person changes one', status: 'available' },
   { call: 'atelier.auth.status() → { id: { signedIn, user, accounts? } }', op: 'auth.status', needs: 'auth in the manifest (who is signed in, never a token; with accounts "many", accounts lists each as { id, user, signedIn })', status: 'available' },
   { call: 'atelier.auth.signIn(id) → { signedIn, user, account? }', op: 'auth.signIn', needs: `the sign-in in the manifest; opens the identity provider in a tab, then ${BRAND_NAME} sends the token to its hosts (accounts "many": adds an account, or signs one in again)`, status: 'available' },
   { call: 'atelier.auth.signOut(id, account?)', op: 'auth.signOut', needs: 'the sign-in in the manifest (with an account: only that one)', status: 'available' },
@@ -1076,6 +1096,8 @@ export interface PackManifest {
   env?: Record<string, string>
   /** Sign-ins Atelier runs for the pack's apps, whose access tokens go to their hosts (manifest version 2). */
   auth?: PackAuth[]
+  /** The servers it needs, which the person or the organisation points somewhere (docs/studio.md › Connections; manifest version 2). */
+  connections?: PackConnectionSpec[]
 }
 
 // ---- paths, hosts and names ----
@@ -1181,7 +1203,7 @@ export function packCoversHost(patterns: readonly string[], host: string): boole
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1'])
 
-/** Whether atelier.fetch may reach this address under a pack's `network` list. */
+/** Whether atelier.fetch may reach this address under a pack's `network` list (hosts, and connections' exact origins). */
 export function packFetchAllowed(network: readonly string[], url: string): boolean {
   let parsed: URL
   try {
@@ -1191,6 +1213,7 @@ export function packFetchAllowed(network: readonly string[], url: string): boole
   }
   if (parsed.username || parsed.password) return false
   const host = parsed.hostname.toLowerCase()
+  if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && originListed(network, url)) return true
   if (parsed.protocol === 'http:') return LOCAL_HOSTS.has(host) && packCoversHost(network, host)
   if (parsed.protocol !== 'https:') return false
   return packCoversHost(network, host)
@@ -1210,6 +1233,8 @@ export function packDirectAllowed(network: readonly string[], url: string): bool
   }
   if (parsed.username || parsed.password) return false
   const host = parsed.hostname.toLowerCase()
+  // A connection's address (docs/studio.md › Connections) is listed as its exact origin, http and ws included.
+  if (/^(https?|wss?):$/.test(parsed.protocol) && originListed(network, url)) return true
   if (parsed.protocol === 'http:' || parsed.protocol === 'ws:') return LOCAL_HOSTS.has(host) && packCoversHost(network, host)
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'wss:') return false
   return packCoversHost(network, host)
@@ -1319,6 +1344,8 @@ export type PackGrantKind =
   | 'secrets'
   /** Sign-ins Atelier runs, whose tokens go to their hosts. */
   | 'signIn'
+  /** Servers it needs, which the person points somewhere (docs/studio.md › Connections). */
+  | 'connections'
   /** The person's connectors its apps use (atelier.connectors). */
   | 'usesConnectors'
   /** World files it adds. */
@@ -1381,6 +1408,7 @@ const KEYS: Record<PackGrantKind, MessageKey> = {
   optional: 'packs.perm.optional',
   secrets: 'packs.perm.secrets',
   signIn: 'packs.perm.signIn',
+  connections: 'packs.perm.connections',
   usesConnectors: 'packs.perm.usesConnectors',
   worlds: 'packs.perm.worlds',
   openWith: 'packs.perm.openWith',
@@ -1405,7 +1433,7 @@ const KEYS: Record<PackGrantKind, MessageKey> = {
   companionDraft: 'packs.perm.companionDraft',
 }
 
-const ORDER: PackGrantKind[] = ['exfil', 'localConnector', 'scripts', 'read', 'network', 'anyHost', 'server', 'secrets', 'signIn', 'tools', 'model', 'usesConnectors', 'connector', 'prompts', 'agentService', 'speak', 'uses', 'eval', 'bundled', 'styles', 'notifications', 'clipboard', 'companionDraft', 'files', 'render', 'jobs', 'worldAccess', 'cast', 'apps', 'openWith', 'worlds', 'assets', 'skills', 'routines', 'companions', 'themes', 'panels', 'cards', 'commands', 'provides', 'requires', 'listens', 'optional']
+const ORDER: PackGrantKind[] = ['exfil', 'localConnector', 'scripts', 'read', 'network', 'anyHost', 'server', 'connections', 'secrets', 'signIn', 'tools', 'model', 'usesConnectors', 'connector', 'prompts', 'agentService', 'speak', 'uses', 'eval', 'bundled', 'styles', 'notifications', 'clipboard', 'companionDraft', 'files', 'render', 'jobs', 'worldAccess', 'cast', 'apps', 'openWith', 'worlds', 'assets', 'skills', 'routines', 'companions', 'themes', 'panels', 'cards', 'commands', 'provides', 'requires', 'listens', 'optional']
 
 /** Whether a pack has code that can call the bridge: a panel, an app, a tool or a new-tab card. */
 export function packHasCode(m: Pick<PackManifest, 'contributes'>): boolean {
@@ -1423,7 +1451,7 @@ function tweakHosts(tweaks: readonly PackTweak[], withJs: boolean): string[] {
 }
 
 /** What of a manifest its grants read. */
-export type PackGrantManifest = Pick<PackManifest, 'contributes' | 'permissions' | 'provides' | 'uses' | 'events' | 'requires' | 'optionalPermissions'> & Partial<Pick<PackManifest, 'secrets' | 'auth'>>
+export type PackGrantManifest = Pick<PackManifest, 'contributes' | 'permissions' | 'provides' | 'uses' | 'events' | 'requires' | 'optionalPermissions'> & Partial<Pick<PackManifest, 'secrets' | 'auth' | 'connections'>>
 
 /** Every atomic grant a manifest asks for. */
 export function packGrants(m: PackGrantManifest): PackGrant[] {
@@ -1478,6 +1506,8 @@ export function packGrants(m: PackGrantManifest): PackGrant[] {
   for (const secret of m.secrets ?? []) add('secrets', 'notice', `${secret.id}>${secret.hosts.join(',')}`)
   // Likewise a sign-in: a new issuer, a new host for its token, or more than one account asks again.
   for (const a of m.auth ?? []) add('signIn', 'notice', `${a.id}>${a.issuer}>${a.hosts.join(',')}${a.accounts === 'many' ? '>many' : ''}`)
+  // A server it needs: where it is stays the person's choice, so a new address never asks again; a new connection does.
+  if (packHasCode(m)) for (const c of m.connections ?? []) add('connections', 'notice', c.id)
   for (const t of c.tools ?? []) add('tools', 'warning', t.name)
   for (const conn of c.connectors ?? []) {
     if (conn.command) add('localConnector', 'danger', [conn.command, ...(conn.args ?? [])].join(' '))
@@ -1551,6 +1581,10 @@ export function describeGrants(grants: readonly PackGrant[], m: PackGrantManifes
       vars.count = list.length
       vars.names = listOf(list.map((s) => s.name))
       vars.hosts = listOf([...new Set(list.flatMap((s) => s.hosts))])
+    } else if (kind === 'connections') {
+      const list = (m.connections ?? []).filter((c) => subjects.includes(c.id))
+      vars.count = list.length
+      vars.names = listOf(list.map((c) => c.name))
     } else if (kind === 'usesConnectors') {
       vars.count = subjects.length
       vars.names = listOf(subjects.map((ref) => connectorName(ref)))
@@ -1821,6 +1855,8 @@ export interface PackReview {
 export interface PackShareInput {
   note?: string
   image?: string
+  /** Include my content (docs/studio.md › Edit mode and notes): the person's text and pictures become the copy's defaults. */
+  includeContent?: boolean
 }
 
 export interface PackIndexSource {

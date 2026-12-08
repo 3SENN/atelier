@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { NOT_EXECUTED, STOPPED, describeToolCall, runToolCalls, type ToolHandler } from '../src/main/agent/browserTool'
+import { stepKind } from '../src/renderer/src/chat/logic/work'
 import { memberSchemas } from '../src/main/agent/schemas'
 
 const ok: ToolHandler = { execute: async (name) => [{ type: 'text', text: `ran ${name}` }] }
@@ -84,5 +85,14 @@ describe('describeToolCall', () => {
     expect(describeToolCall('left_click', { target: { type: 'ref', ref: 'ref_4' } })).toBe('Click ref_4')
     expect(describeToolCall('left_click', { target: { type: 'coordinate', x: 5, y: 9 } })).toBe('Click (5, 9)')
     expect(describeToolCall('type', { text: 'hello' })).toBe('Type "hello"')
+  })
+
+  it('says what the builder does to a draft, never as reading a web page', () => {
+    expect(describeToolCall('edit_pack_file', { id: 'notes', path: 'app/main.js' })).toBe('Change app/main.js')
+    expect(describeToolCall('read_pack_file', { id: 'notes', path: 'app/main.js' })).toBe('Look at app/main.js')
+    expect(describeToolCall('read_pack_file', { id: 'notes', path: '' })).toBe('List the files of notes')
+    expect(describeToolCall('move_pack_file', { id: 'notes', from: 'a.js', to: 'lib/a.js' })).toBe('Move a.js to lib/a.js')
+    expect(describeToolCall('create_pack', { id: 'notes', name: 'Notes' })).toBe('Start the pack Notes')
+    expect(stepKind(describeToolCall('read_pack_file', { id: 'notes', path: 'app/main.js' }))).not.toBe('page')
   })
 })

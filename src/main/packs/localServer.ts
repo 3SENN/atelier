@@ -79,6 +79,12 @@ export interface LocalServerOptions {
   now?(): number
   /** How long the page has to answer (SERVER_LIMITS.requestTimeoutMs; tests shorten it). */
   requestTimeoutMs?: number
+  /**
+   * Other origins whose pages may call it, with CORS: the packs whose
+   * connections this server fills (docs/studio.md › Connections), as
+   * `atelier-pack://<id>`. Every other site's request is still refused.
+   */
+  origins?(): readonly string[]
 }
 
 interface OpenSocket {
@@ -215,6 +221,19 @@ export class LocalServer {
     return hostAllowed(host, this.#port, this.#opts.hostNames())
   }
 
+  /** The calling origin when it is one the server lets in from outside (a pack it fills a connection of), else null. */
+  #caller(origin: string | string[] | undefined): string | null {
+    if (typeof origin !== 'string' || !this.#opts.origins) return null
+    const o = origin.trim().toLowerCase()
+    return this.#opts.origins().some((allowed) => allowed.toLowerCase() === o) ? o : null
+  }
+
+  /** Whether a request may come from this Origin: none (a direct visit), the server's own, or a pack it fills a connection of. */
+  #originOk(origin: string | string[] | undefined, host: string | undefined): boolean {
+    if (origin !== undefined && typeof origin !== 'string') return false
+    return originAllowed(origin, host) || this.#caller(origin) !== null
+  }
+
   #plain(res: ServerResponse, status: number, text: string, extra: Record<string, string> = {}): void {
     if (res.headersSent) return void res.end()
     res.writeHead(status, { ...SERVER_FIXED_HEADERS, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', ...extra })
@@ -240,6 +259,21 @@ export class LocalServer {
     const rel = at.rel
     const method = (req.method ?? 'GET').toUpperCase()
     const reading = method === 'GET' || method === 'HEAD'
+    // A pack this server fills a connection of may read its answers (docs/studio.md › Connections).
+    const caller = this.#caller(req.headers.origin)
+    if (caller) {
+      res.setHeader('access-control-allow-origin', caller)
+      res.setHeader('vary', 'origin')
+      if (method === 'OPTIONS' && typeof req.headers['access-control-request-method'] === 'string') {
+        const asked = String(req.headers['access-control-request-headers'] ?? '')
+        const headers = asked
+          .split(',')
+          .map((h) => h.trim().toLowerCase())
+          .filter((h) => /^[a-z0-9-]{1,64}$/.test(h))
+          .slice(0, 20)
+        return this.#plain(res, 204, '', { 'access-control-allow-methods': 'GET, HEAD, POST, PUT, PATCH, DELETE', ...(headers.length ? { 'access-control-allow-headers': headers.join(', ') } : {}), 'access-control-max-age': '600' })
+      }
+    }
 
     if (rel === SERVER_CLIENT_PATH) return reading ? this.#send(res, method, 'text/javascript; charset=utf-8', Buffer.from(SERVER_CLIENT_JS)) : this.#plain(res, 405, 'Method not allowed.')
     if (rel === SERVER_SOCKET_PATH) return this.#plain(res, 426, 'Open a WebSocket here.', { upgrade: 'websocket' })
@@ -279,7 +313,7 @@ export class LocalServer {
   async #dynamic(req: IncomingMessage, res: ServerResponse, method: string, rel: string, url: URL): Promise<void> {
     if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) return this.#plain(res, 405, 'Method not allowed.')
     // Another site's page can send a request here without reading the answer; its Origin gives it away (CSRF).
-    if (!originAllowed(typeof req.headers.origin === 'string' ? req.headers.origin : undefined, req.headers.host)) return this.#plain(res, 403, 'Requests from other sites are refused.')
+    if (!this.#originOk(req.headers.origin, req.headers.host)) return this.#plain(res, 403, 'Requests from other sites are refused.')
     if (this.#pending >= SERVER_LIMITS.pendingRequests) return this.#plain(res, 503, 'The app is busy.')
     const type = String(req.headers['content-type'] ?? '')
     let body: string | null = null
@@ -327,7 +361,7 @@ export class LocalServer {
     const address = (socket as Socket).remoteAddress
     if (!this.#peerOk(address)) return void socket.destroy()
     if (!this.#hostOk(req.headers.host)) return refuse(421, 'Misdirected Request')
-    if (!originAllowed(req.headers.origin, req.headers.host)) return refuse(403, 'Forbidden')
+    if (!this.#originOk(req.headers.origin, req.headers.host)) return refuse(403, 'Forbidden')
     let url: URL
     try {
       url = new URL(req.url ?? '/', 'http://server')
