@@ -206,9 +206,14 @@ win:
       arch: [x64, arm64]
   icon: branding/official/icon.ico
   extraResources:
-    # The Windows speech helper, built only in CI (scripts/release/release.mjs).
-    - from: native/speech-win/build/atelier-speech.exe
+    # The Windows speech helper (scripts/build-speech-helper.mjs builds both architectures), each installer
+    # its own, with sherpa-onnx beside it for the on-device engine. That loads onnxruntime-node's ONNX Runtime,
+    # not one of its own (native/speech-win/NativeRuntime.cs). The files are HELPER_LIBRARIES in
+    # native/speech-win/build.mjs, and the exe.
+    - from: native/speech-win/build/win-${arch}/atelier-speech.exe
       to: atelier-speech.exe
+    - from: native/speech-win/build/win-${arch}/sherpa-onnx-c-api.dll
+      to: sherpa-onnx-c-api.dll
     # Document icons for build/installer.nsh's associations.
     - from: branding/official/html-document.ico
       to: html-document.ico

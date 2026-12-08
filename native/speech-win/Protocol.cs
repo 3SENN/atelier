@@ -15,8 +15,12 @@ internal static class Protocol
 {
     public const int Version = 2;
 
-    /// <summary>What this helper adds to v2, in `ready`: on-device words (a `model` on start and transcribe) and `diarize`.</summary>
-    public static readonly string[] Features = ["local-asr", "diarize"];
+    /// <summary>
+    /// What this helper adds to v2, in `ready`: on-device words (a `model` on
+    /// start and transcribe) and `diarize`, both only when their native
+    /// libraries are here (NativeRuntime).
+    /// </summary>
+    public static string[] Features => NativeRuntime.Available ? ["local-asr", "diarize"] : [];
 }
 
 /// <summary>A failure with one of the speech helper's error codes (HelperErrorCode).</summary>

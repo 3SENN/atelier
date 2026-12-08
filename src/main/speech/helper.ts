@@ -6,7 +6,8 @@
 import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { SpeechError, type HelperCommand, type HelperLine } from '@shared/speech'
 import { encodeCommand, helperVersionOk, parseHelperLine } from './protocol'
@@ -50,8 +51,37 @@ export interface HelperProcess {
 
 export type SpawnHelper = (path: string) => HelperProcess
 
+/**
+ * The ONNX Runtime the Windows helper's on-device engine loads (native/speech-win/NativeRuntime.cs): onnxruntime-node's,
+ * which Atelier already ships for its on-device decision model, so the app carries one copy, not two. Packaged, it is
+ * read from app.asar.unpacked, since a process outside Electron can't open the archive. Null when it isn't here: the
+ * helper then offers no on-device engine. Looked up when the helper starts, not before.
+ */
+export function helperOnnxRuntime(
+  arch: string = process.arch,
+  resolve: (id: string) => string = createRequire(__filename).resolve,
+  exists: (path: string) => boolean = existsSync,
+): string | null {
+  try {
+    const dir = dirname(resolve('onnxruntime-node/package.json')).replace(/([\\/])app\.asar(?=[\\/])/, '$1app.asar.unpacked')
+    const dll = join(dir, 'bin', 'napi-v6', 'win32', arch, 'onnxruntime.dll')
+    return exists(dll) ? dll : null
+  } catch {
+    return null
+  }
+}
+
+/** The helper's environment: Atelier's own plus, on Windows, ATELIER_ONNXRUNTIME (never one inherited from outside). */
+export function helperEnv(platform: NodeJS.Platform, env: NodeJS.ProcessEnv = process.env, runtime: () => string | null = helperOnnxRuntime): NodeJS.ProcessEnv {
+  if (platform !== 'win32') return env
+  const { ATELIER_ONNXRUNTIME: _inherited, ...rest } = env
+  const dll = runtime()
+  return dll ? { ...rest, ATELIER_ONNXRUNTIME: dll } : rest
+}
+
 // windowsHide: atelier-speech.exe is a console program, which would otherwise open a window of its own.
-export const spawnHelper: SpawnHelper = (path) => spawn(path, [], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
+export const spawnHelper: SpawnHelper = (path) =>
+  spawn(path, [], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, env: helperEnv(process.platform) })
 
 export type LinkState = 'idle' | 'starting' | 'ready' | 'missing' | 'outdated'
 

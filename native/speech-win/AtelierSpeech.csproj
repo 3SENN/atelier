@@ -20,10 +20,13 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>12</LangVersion>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
-    <!-- One self-contained file: Atelier ships no .NET runtime beside it. -->
+    <!-- One self-contained file: Atelier ships no .NET runtime beside it. Native
+         libraries stay out of it (a single file would unpack them into the temp
+         folder on each version's first run, used or not): sherpa-onnx-c-api.dll
+         ships beside it, and ONNX Runtime is Atelier's own (NativeRuntime.cs). -->
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
-    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <!-- System.Speech, COM interop and WinRT activation don't survive trimming. -->
     <PublishTrimmed>false</PublishTrimmed>
@@ -42,7 +45,7 @@
     <!-- SAPI desktop recognition for system audio and files, on this PC; MIT. -->
     <PackageReference Include="System.Speech" Version="8.0.0" />
     <!-- On-device words (Parakeet through ONNX Runtime), silero voice detection and speaker diarization; Apache-2.0.
-         Its native DLLs (sherpa-onnx-c-api, onnxruntime) load only when a model is first used. -->
+         Its native library loads only when a model is first used. -->
     <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.3" />
   </ItemGroup>
 </Project>

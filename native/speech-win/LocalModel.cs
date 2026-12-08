@@ -125,6 +125,7 @@ internal static class LocalModel
         OfflineRecognizer recognizer;
         try
         {
+            NativeRuntime.Load();
             recognizer = new OfflineRecognizer(config);
         }
         catch (Exception ex)
@@ -216,6 +217,7 @@ internal static class Sherpa
         VoiceActivityDetector vad;
         try
         {
+            NativeRuntime.Load();
             vad = new VoiceActivityDetector(config, 24);
         }
         catch (Exception ex)

@@ -118,19 +118,31 @@ It needs the .NET 8 SDK and Windows, so it is built in CI (the
 `windows-latest` release job), never on a Mac:
 
 ```sh
-node scripts/build-speech-helper.mjs              # this machine's architecture
-node scripts/build-speech-helper.mjs --arch=arm64 # or x64
+node scripts/build-speech-helper.mjs              # both architectures, for packaging
+node scripts/build-speech-helper.mjs --arch=arm64 # or x64: one, quicker
 ```
 
 `build.mjs` runs `dotnet publish` (self-contained, single file, not trimmed)
-into `build/win-<arch>/` and copies the result to `build/atelier-speech.exe`.
-The single file carries sherpa-onnx's two native DLLs; like any single-file
-.NET app with native libraries, the first run of each build extracts them to
-`%TEMP%\.net\atelier-speech\<hash>\` (about 23 MB), and later runs only check
-that they are there.
-Atelier runs that file in development (`speechHelperPath()` in
-`src/main/speech/helper.ts`), and electron-builder packages it as
-`resources/atelier-speech.exe`. On Linux the helper is unavailable, and Atelier
+into a fresh `build/win-<arch>/` for each architecture: `atelier-speech.exe`
+and `sherpa-onnx-c-api.dll` (about 5 MB) beside it. Native libraries stay out
+of the single file, which would unpack them into the temp folder on each
+build's first run, used or not. Each installer packages its own
+architecture's pair (`win-${arch}` in `electron-builder.yml`), and this
+machine's (or the one asked for) is copied to `build/` for development.
+
+ONNX Runtime isn't shipped with the helper: Atelier already ships it for its
+on-device decision model (onnxruntime-node), and passes that copy's path in
+`ATELIER_ONNXRUNTIME` (`helperEnv()` in `src/main/speech/helper.ts`). The
+helper loads it by that path before sherpa-onnx, on the first command that
+needs a model (`NativeRuntime.cs`), never by a search: some Windows builds
+keep an older `onnxruntime.dll` in System32 that sherpa-onnx can't use. Run on
+its own, the helper takes the `onnxruntime.dll` in its publish folder. Without
+either, or with one older than 1.28, `ready` lists no features and a `model`
+answers `model-failed`.
+
+Atelier runs `build/atelier-speech.exe` in development (`speechHelperPath()`
+in `src/main/speech/helper.ts`); packaged, it is `resources/atelier-speech.exe`,
+with `resources/sherpa-onnx-c-api.dll`. On Linux the helper is unavailable, and Atelier
 says so.
 
 ## Dependencies
@@ -139,3 +151,5 @@ says so.
 - System.Speech 8.0.0 (MIT): the desktop recogniser.
 - org.k2fsa.sherpa.onnx 2.0.3 (Apache-2.0): Parakeet, silero voice detection
   and speaker diarization through ONNX Runtime, for win-x64 and win-arm64.
+  Only its `sherpa-onnx-c-api.dll` ships; the ONNX Runtime is Atelier's
+  onnxruntime-node (1.31.1), newer than the 1.28 sherpa-onnx is built against.

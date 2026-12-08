@@ -63,6 +63,7 @@ internal static class Diarizer
     {
         try
         {
+            NativeRuntime.Load();
             var samples = Read(job.Path);
             using var diarization = new OfflineSpeakerDiarization(Config(job));
             if (!Sherpa.Created(diarization)) return Failed(job.Id, "The speaker models could not be loaded. Their files may be damaged.");

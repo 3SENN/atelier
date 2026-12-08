@@ -33,6 +33,7 @@ internal static class Program
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
             Out.Error("failed", $"The speech helper crashed: {(e.ExceptionObject as Exception)?.Message ?? "unknown error"}", fatal: true);
         TaskScheduler.UnobservedTaskException += (_, e) => e.SetObserved();
+        NativeRuntime.Register();
         try
         {
             MediaFoundationApi.Startup();

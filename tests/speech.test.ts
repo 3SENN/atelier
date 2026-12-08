@@ -4,11 +4,12 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { describe, expect, it } from 'vitest'
 import { SpeechError, type HelperLine } from '../src/shared/speech'
-import { HelperLink, LineSplitter, speechHelperPath, type HelperProcess } from '../src/main/speech/helper'
+import { HelperLink, LineSplitter, helperEnv, helperOnnxRuntime, speechHelperPath, type HelperProcess } from '../src/main/speech/helper'
 import { createFakeSpeechHelper } from '../src/main/speech/fake'
 
 // The helper process link (protocol v2): the version handshake, an
@@ -81,6 +82,51 @@ describe('speechHelperPath', () => {
     expect(speechHelperPath({ platform: 'linux', packaged: false, resourcesPath: '/r', appPath: '/a' })).toBeNull()
     expect(speechHelperPath({ platform: 'darwin', packaged: true, resourcesPath: '/r', appPath: '/a' })).toBe(join('/r', 'atelier-speech'))
     expect(speechHelperPath({ platform: 'darwin', packaged: false, resourcesPath: '/r', appPath: '/a' })).toBe(join('/a', 'native', 'speech', 'build', 'atelier-speech'))
+  })
+})
+
+describe("the Windows helper's ONNX Runtime", () => {
+  const dll = (dir: string, arch = 'x64') => join(dir, 'bin', 'napi-v6', 'win32', arch, 'onnxruntime.dll')
+
+  it("is onnxruntime-node's, read from app.asar.unpacked when packaged", () => {
+    const packaged = join('C:', 'Atelier', 'resources', 'app.asar', 'node_modules', 'onnxruntime-node')
+    const unpacked = join('C:', 'Atelier', 'resources', 'app.asar.unpacked', 'node_modules', 'onnxruntime-node')
+    const seen: string[] = []
+    const exists = (p: string) => (seen.push(p), true)
+    expect(helperOnnxRuntime('x64', () => join(packaged, 'package.json'), exists)).toBe(dll(unpacked))
+    expect(helperOnnxRuntime('arm64', () => join(packaged, 'package.json'), exists)).toBe(dll(unpacked, 'arm64'))
+    // In development: node_modules as it is.
+    const dev = join('C:', 'repo', 'node_modules', 'onnxruntime-node')
+    expect(helperOnnxRuntime('x64', () => join(dev, 'package.json'), exists)).toBe(dll(dev))
+    // Never inside the archive, which the helper can't open.
+    expect(seen.some((p) => p.includes(join('resources', 'app.asar', 'node_modules')))).toBe(false)
+  })
+
+  it('is null when the file or the package is missing', () => {
+    expect(helperOnnxRuntime('x64', () => join('C:', 'r', 'package.json'), () => false)).toBeNull()
+    expect(
+      helperOnnxRuntime('x64', () => {
+        throw new Error('Cannot find module')
+      }),
+    ).toBeNull()
+  })
+
+  it('reaches the helper through its environment on Windows only, never inherited', () => {
+    const env = { PATH: 'p', ATELIER_ONNXRUNTIME: 'C:/elsewhere/onnxruntime.dll' }
+    expect(helperEnv('darwin', env, () => 'x')).toBe(env)
+    expect(helperEnv('win32', env, () => 'C:/ours.dll')).toEqual({ PATH: 'p', ATELIER_ONNXRUNTIME: 'C:/ours.dll' })
+    expect(helperEnv('win32', env, () => null)).toEqual({ PATH: 'p' })
+  })
+
+  it('is no older than the one sherpa-onnx was built against (native/speech-win/NativeRuntime.cs)', () => {
+    const shipped = (JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')) as { dependencies: Record<string, string> }).dependencies['onnxruntime-node'] ?? ''
+    const version = /(\d+)\.(\d+)/.exec(shipped)
+    const min = /MinOnnxRuntime = new\((\d+), (\d+)\)/.exec(readFileSync(join(__dirname, '..', 'native', 'speech-win', 'NativeRuntime.cs'), 'utf8'))
+    expect(version, shipped).not.toBeNull()
+    expect(min).not.toBeNull()
+    const [major, minor] = [Number(version![1]), Number(version![2])]
+    const [minMajor, minMinor] = [Number(min![1]), Number(min![2])]
+    expect(major > minMajor || (major === minMajor && minor >= minMinor), `onnxruntime-node ${shipped} < ${minMajor}.${minMinor}`).toBe(true)
   })
 })
 

@@ -190,7 +190,10 @@ export function expectedResources(platform) {
   if (platform === 'win32') {
     return {
       required: [...icons, 'resources/tray/tray-light.ico', 'resources/tray/tray-dark.ico', 'html-document.ico', 'ateliercompanion.ico', 'atelierpack.ico', 'app.asar'],
-      optional: [{ path: 'atelier-speech.exe', source: 'native/speech-win/build/atelier-speech.exe' }],
+      optional: [
+        { path: 'atelier-speech.exe', source: 'native/speech-win/build/atelier-speech.exe' },
+        { path: 'sherpa-onnx-c-api.dll', source: 'native/speech-win/build/sherpa-onnx-c-api.dll' },
+      ],
     }
   }
   return { required: [...icons, 'resources/tray/tray.png', 'resources/tray/tray@2x.png', 'app.asar'], optional: [] }

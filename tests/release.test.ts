@@ -281,7 +281,9 @@ describe('electron-builder.yml', () => {
     // Sources built at release time, and the script that writes each one.
     const producers: Record<string, string> = {
       'native/speech/build/atelier-speech': 'scripts/build-speech-helper.mjs',
-      'native/speech-win/build/atelier-speech.exe': 'scripts/build-speech-helper.mjs',
+      // Each installer its own architecture's (electron-builder fills in ${arch}).
+      'native/speech-win/build/win-${arch}/atelier-speech.exe': 'scripts/build-speech-helper.mjs',
+      'native/speech-win/build/win-${arch}/sherpa-onnx-c-api.dll': 'scripts/build-speech-helper.mjs',
       'native/haptics/build/atelier_haptics.node': 'scripts/build-native.mjs',
       'native/calendar/build/atelier-calendar': 'scripts/build-calendar-helper.mjs',
       'native/translate/build/atelier-translate': 'scripts/build-translate-helper.mjs',

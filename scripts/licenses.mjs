@@ -47,9 +47,9 @@ export const NATIVE_PACKAGES = [
   { name: 'NAudio.Wasapi', version: '2.2.1', license: 'MIT', text: mit('Copyright 2020 Mark Heath') },
   { name: 'System.Speech', version: '8.0.0', license: 'MIT', text: mit(DOTNET_COPYRIGHT) },
   { name: '.NET Runtime', version: '8.0', license: 'MIT', text: mit(DOTNET_COPYRIGHT, 'The .NET runtime\'s third-party notices: https://github.com/dotnet/runtime/blob/main/THIRD-PARTY-NOTICES.TXT') },
-  // And sherpa-onnx (the own engine, MV-19), whose runtime package brings ONNX Runtime's DLL: 1.28.2 in sherpa-onnx 2.0.3.
+  // And sherpa-onnx (the own engine, MV-19). Its library ships beside the helper; the ONNX Runtime it runs on is
+  // onnxruntime-node's, an npm package listed from the lock (native/speech-win/NativeRuntime.cs).
   { name: 'org.k2fsa.sherpa.onnx', version: '2.0.3', license: 'Apache-2.0', text: `sherpa-onnx (https://github.com/k2-fsa/sherpa-onnx)\n\nCopyright 2019-2023 Xiaomi Corporation\n\n${APACHE}` },
-  { name: 'ONNX Runtime', version: '1.28.2', license: 'MIT', text: mit('Copyright (c) Microsoft Corporation') },
 ]
 /**
  * Atelier's own decision models (docs/decisions.md › On this computer), from the atelier-decisions project
