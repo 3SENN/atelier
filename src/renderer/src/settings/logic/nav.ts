@@ -104,7 +104,7 @@ export function pageAvailable(id: SettingsPageId, built: ReadonlySet<SettingsPag
  * ST-71: the pages that only set up the companion; the nav leaves them out while AI is off (their
  * addresses still open, and Settings › Features turns AI back on).
  */
-export const AI_SETTINGS_PAGES: ReadonlySet<SettingsPageId | 'connectors'> = new Set<SettingsPageId | 'connectors'>(['companions', 'model', 'decisions', 'permissions', 'connectors', 'voice', 'memory', 'activity'])
+export const AI_SETTINGS_PAGES: ReadonlySet<SettingsPageId | 'connectors'> = new Set<SettingsPageId | 'connectors'>(['companions', 'model', 'decisions', 'permissions', 'connectors', 'memory', 'activity'])
 
 /** The nav groups with only available pages; groups left empty are dropped. `platform` null shows every platform's rows; `ai` false leaves out the AI pages. */
 export function settingsNav(built: ReadonlySet<SettingsPageId> = BUILT_PAGES, platform: string | null = null, ai = true): NavGroup[] {

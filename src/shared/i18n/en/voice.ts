@@ -93,6 +93,7 @@ export const voice = {
 
   // ── Settings › Voice ──
   'voice.settings.description': 'Hold a key to talk to your companion or dictate into any field, and ask from any app.',
+  'voice.settings.descriptionAiOff': 'The voices that read articles aloud in the reader.',
   'voice.settings.holdSection': 'Hold to talk',
   'voice.settings.enable': 'Hold to talk',
   'voice.settings.enableHint': 'While {brand} is in front, hold the keys and talk. Let go to type into the field you’re in, or to ask your companion.',

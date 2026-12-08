@@ -86,6 +86,7 @@ export const voice = {
   'voice.launcher.hintClose': 'sluit',
   'voice.launcher.hintStop': 'stop',
   'voice.settings.description': 'Houd een toets ingedrukt om met je companion te praten of in elk veld te dicteren, en vraag vanuit elke app.',
+  'voice.settings.descriptionAiOff': 'De stemmen die artikelen voorlezen in de lezer.',
   'voice.settings.holdSection': 'Houd ingedrukt om te praten',
   'voice.settings.enable': 'Houd ingedrukt om te praten',
   'voice.settings.enableHint': 'Terwijl {brand} vooraan staat, houd je de toetsen ingedrukt en praat je. Laat los om te typen in het veld waar je in zit, of om je companion iets te vragen.',

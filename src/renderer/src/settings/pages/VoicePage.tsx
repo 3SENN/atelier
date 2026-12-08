@@ -158,6 +158,16 @@ export function VoicePage({ settings, update, onOpenSection }: VoicePageProps): 
     )
   const screenNote: MessageKey = screen === 'relaunch' ? 'voice.settings.screenRelaunch' : screen === 'denied' ? 'voice.settings.screenOff' : 'voice.settings.screenDenied'
 
+  // ST-71: with AI off, talking to the companion is gone, but the reader still reads articles aloud, so the Atelier voice stays here.
+  if (!settings.aiEnabled) {
+    return (
+      <>
+        <PageHeader title={t('voice.settings.title')} description={t('voice.settings.descriptionAiOff')} />
+        <TtsSection status={tts.status} reload={tts.reload} />
+      </>
+    )
+  }
+
   return (
     <>
       <PageHeader title={t('voice.settings.title')} description={t('voice.settings.description')} />
