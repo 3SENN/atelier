@@ -164,7 +164,8 @@ The draft to work on is "${id}". Start with read_pack_file("${id}", "${PACK_MANI
         const id = bound.cast?.activeId()
         return (id ? bound.companionName(id) : null) ?? mainT('content.companion')
       }
-      const packEditor = new PackEditor({ store, runtime, studio, app, companionName: companionNow, canAsk: () => true })
+      // ST-71: with AI off, edit mode still edits content by hand, but offers no Ask and no notes to the companion.
+      const packEditor = new PackEditor({ store, runtime, studio, app, companionName: companionNow, canAsk: () => app.settings.get().aiEnabled !== false })
       editor = packEditor
       runtime.content = { page: (sender, ctx) => packEditor.pageInfo(sender, ctx), edit: (sender, ctx, payload) => packEditor.onEdit(sender, ctx, payload) }
       stops.push(
