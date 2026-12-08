@@ -160,7 +160,7 @@ function InternalRoute({ url, tabId, settings, companion, isMac, onSettings }: I
       return <TweaksPage tabId={tabId} url={url} />
     // ── packs route ── (docs/packs.md: atelier://packs[?pack=|?draft=|?tab=|?install=])
     case 'packs':
-      return <PacksPage tabId={tabId} url={url} />
+      return <PacksPage tabId={tabId} url={url} ai={settings.aiEnabled} />
     // The viewer, and Library › Files
     case 'file':
       return <FileViewerPage url={url} tabId={tabId} />

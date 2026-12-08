@@ -10,6 +10,14 @@ All notable changes to Atelier. Versions follow [semantic versioning](https://se
 - **Workspace in the sidebar.** Workspace is now a sidebar row for everyone, not tucked into More.
 - **Your order at the top of the sidebar.** Drag All chats, Workspace, Packs, More or any other top row to where you want it, or press Alt+↑ or ↓ on it. Sidebar options can put them back.
 - **Organisations can set it.** The `AiEnabled` and `MeetingsEnabled` policies set these switches for everyone, next to the packs' policies.
+- **Tidier dictation.** Dictation is tidied on this computer before it's typed: spoken layout, fillers, taken-back words and addresses. Names are spelled as the page spells them, a field rewrite is checked first, and Atelier can learn from your corrections (off by default). A silent or clipping microphone is named, and Edit offers Paste Last Dictation.
+- **Atelier's own speech engine.** Settings › Transcription can use Parakeet on this computer, downloaded on request, and falls back to the system's engine when it can't load.
+- **Meetings tell voices apart.** With Tell speakers apart on, a finished meeting labels the others' lines Speaker 1, Speaker 2 and so on, which you can rename. Meetings also gain kinds that steer the summary, typed notes saved at their moment, and carrying on when you rejoin a call within ten minutes.
+- **The Atelier voice.** Natural voices read replies and articles aloud on this computer: English and Dutch, each an optional download in Settings › Voice.
+- **A private window, one click away.** New Tab, New Window and New Private Window lead the main menu, and the New Tab menus, the taskbar and a second launch offer a private window too. A private chat is never mistaken for one.
+- **The SEO pack.** A featured pack for keyword research, site audits, rankings and reports, and packs can now work on websites you name, render pages, run background jobs and sign in with more than one account.
+- **The Studio.** Build a pack beside its Creator chat: the draft runs in a tab with its files, changes and checks, and you decide which servers it connects to.
+- **Windows updates itself.** Like the Mac, Atelier on Windows downloads and installs its updates, checked against the release's SHA-512.
 - **The address bar suggests, you choose.** The address bar no longer types the rest of an address for you. A matching address shows in grey after what you typed, and Tab fills it in.
 - **Rounded page.** Settings › Appearance › Rounded page keeps the page a rounded card with a small gap around it all the time.
 - **A calmer edge reveal.** A hidden sidebar now slides out only when the pointer rests at the left edge for a moment, so passing over it no longer opens it. Turn it off in Settings › Appearance.

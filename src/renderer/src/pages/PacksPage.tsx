@@ -39,6 +39,8 @@ type BrowseKind = 'all' | 'app' | 'world' | 'pack'
 export interface PacksPageProps {
   tabId: string
   url: string
+  /** ST-71: with AI off no companion builds a pack, so New pack and the Studio (a draft beside its Creator chat) aren't offered. */
+  ai?: boolean
 }
 
 /** "Game · Comes with Atelier", "App · By Senne": what a pack is and who made it. */
@@ -47,7 +49,7 @@ export function packByline(p: PackSummary): string {
   return [t(`packs.kind.one.${packKind(p)}`), by].filter(Boolean).join(' · ')
 }
 
-export function PacksPage({ url }: PacksPageProps): ReactElement {
+export function PacksPage({ url, ai = true }: PacksPageProps): ReactElement {
   const toast = useToast()
   const state = useResource<PacksState>(() => call('packs', 'state'))
   useEvent('packs', (event) => state.set(event.state))
@@ -138,7 +140,7 @@ export function PacksPage({ url }: PacksPageProps): ReactElement {
         { id: 'sep', label: '', type: 'separator' },
         { id: 'folder', label: t('packs.add.folder') },
         // docs/studio.md: a folder (a pack, or a web page) copied into a draft and opened in the Studio.
-        { id: 'studio', label: t('studio.packs.import') },
+        ...(ai ? [{ id: 'studio', label: t('studio.packs.import') }] : []),
       ],
       anchor,
     )
@@ -174,9 +176,11 @@ export function PacksPage({ url }: PacksPageProps): ReactElement {
                 <ChevronDown className="pk-add__chevron" aria-hidden />
               </Button>
             )}
-            <Button variant="primary" icon={<Wand2 />} onClick={() => setBuilding(true)}>
-              {t('packs.page.new')}
-            </Button>
+            {ai && (
+              <Button variant="primary" icon={<Wand2 />} onClick={() => setBuilding(true)}>
+                {t('packs.page.new')}
+              </Button>
+            )}
           </>
         }
       />
@@ -257,7 +261,7 @@ export function PacksPage({ url }: PacksPageProps): ReactElement {
               </h2>
               <ul className="pk-drafts">
                 {drafts.map((d) => (
-                  <DraftRow key={d.id} draft={d} busy={busy} run={run} onReview={setReview} />
+                  <DraftRow key={d.id} draft={d} busy={busy} run={run} onReview={setReview} ai={ai} />
                 ))}
               </ul>
               {state.data.authorKey && <p className="pk-foot">{t('packs.page.authorKey', { key: state.data.authorKey })}</p>}
@@ -276,9 +280,11 @@ export function PacksPage({ url }: PacksPageProps): ReactElement {
                   </Button>
                 }
                 secondary={
-                  <Button variant="secondary" icon={<Wand2 />} onClick={() => setBuilding(true)}>
-                    {t('packs.page.new')}
-                  </Button>
+                  ai ? (
+                    <Button variant="secondary" icon={<Wand2 />} onClick={() => setBuilding(true)}>
+                      {t('packs.page.new')}
+                    </Button>
+                  ) : undefined
                 }
               />
             )
@@ -422,7 +428,7 @@ function UpdateRow({ pack, busy, onReview, onDetails }: { pack: PackSummary; bus
 }
 
 /** A pack being built: whether it's ready, who built it and when, Review and install, and the rest in a menu. */
-function DraftRow({ draft: d, busy, run, onReview }: { draft: PackDraftSummary; busy: string | null; run(what: string, action: () => Promise<unknown>): Promise<void>; onReview(review: PackReview): void }): ReactElement {
+function DraftRow({ draft: d, busy, run, onReview, ai }: { draft: PackDraftSummary; busy: string | null; run(what: string, action: () => Promise<unknown>): Promise<void>; onReview(review: PackReview): void; /** ST-71: the Studio holds the draft's Creator chat, so it needs AI. */ ai: boolean }): ReactElement {
   const toast = useToast()
   const confirm = useConfirm()
   const broken = d.problems.length > 0
@@ -476,15 +482,19 @@ function DraftRow({ draft: d, busy, run, onReview }: { draft: PackDraftSummary; 
       </span>
       <span className="pk-draft__actions">
         {broken ? (
-          <Button size="sm" variant="secondary" icon={<Wand2 />} loading={busy === `edit:${d.id}`} onClick={() => void run(`edit:${d.id}`, () => openStudio(d.id))}>
-            {t('packs.drafts.fix')}
-          </Button>
+          ai && (
+            <Button size="sm" variant="secondary" icon={<Wand2 />} loading={busy === `edit:${d.id}`} onClick={() => void run(`edit:${d.id}`, () => openStudio(d.id))}>
+              {t('packs.drafts.fix')}
+            </Button>
+          )
         ) : (
           <>
             {/* docs/studio.md: the draft running beside its chat, with its files, changes and checks. */}
-            <Button size="sm" variant="secondary" loading={busy === `edit:${d.id}`} onClick={() => void run(`edit:${d.id}`, () => openStudio(d.id))}>
-              {t('studio.packs.open')}
-            </Button>
+            {ai && (
+              <Button size="sm" variant="secondary" loading={busy === `edit:${d.id}`} onClick={() => void run(`edit:${d.id}`, () => openStudio(d.id))}>
+                {t('studio.packs.open')}
+              </Button>
+            )}
             <Button size="sm" variant="primary" loading={busy === `review:${d.id}`} onClick={() => void run(`review:${d.id}`, async () => onReview(await call('packs', 'reviewDraft', d.id)))}>
               {t('packs.drafts.review')}
             </Button>
