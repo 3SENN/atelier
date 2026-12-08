@@ -524,11 +524,12 @@ describe('the licence list', () => {
     expect(productionPackages(lock, root).map((p) => `${p.name}@${p.version}`)).toEqual(['alpha@1.0.0', 'beta@2.0.0'])
     const list = collectLicenses(root, { extra: ['react'], native: [], models: [] })
     expect(list.map((e) => `${e.name}:${e.license}`)).toEqual(['alpha:MIT', 'beta:ISC', 'react:MIT'])
-    // Atelier's own decision models are listed by default, each with what it is built from.
+    // Atelier's own models are listed by default, each with what it is built from: the decision models, then the voice.
     const withModels = collectLicenses(root, { extra: ['react'], native: [] })
-    expect(withModels.filter((e) => MODEL_LICENSES.some((m) => m.name === e.name)).map((e) => e.license)).toEqual(['Apache-2.0', 'Apache-2.0', 'Apache-2.0', 'CC-BY-4.0 AND MIT', 'MIT AND Apache-2.0'])
+    expect(withModels.filter((e) => MODEL_LICENSES.some((m) => m.name === e.name)).map((e) => e.license)).toEqual(['Apache-2.0', 'Apache-2.0', 'Apache-2.0', 'CC-BY-4.0 AND MIT', 'MIT AND Apache-2.0', 'CC-BY-4.0'])
     // The speech models credit what they come from; Parakeet's licence asks for it.
     expect(MODEL_LICENSES.find((m) => m.name.startsWith('On-device speech'))?.text).toMatch(/NVIDIA.*Creative Commons Attribution 4\.0/s)
+    expect(MODEL_LICENSES.find((m) => m.name.startsWith('atelier-voice'))?.text).toMatch(/Pocket TTS.*Creative Commons Attribution 4\.0.*VCTK/s)
     expect(MODEL_LICENSES.find((m) => m.name.startsWith('atelier-nano'))?.text).toMatch(/mmBERT-small.*MIT License/s)
     expect(list[0]!.text).toBe('MIT text')
     // The native helpers' packages are added as they are, in name order.

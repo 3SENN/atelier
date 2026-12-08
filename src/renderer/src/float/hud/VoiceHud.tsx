@@ -13,6 +13,7 @@ import { formatShortcut } from '../../ui/logic/shortcut'
 import { useMotion } from '../../ui/motion'
 import { LevelBars } from '../../voice/LevelBars'
 import { LightMarkdown } from '../../voice/LightMarkdown'
+import { languageName, type TtsUnavailable } from '../../voice/atelierVoice'
 import { plainText, speak } from '../../voice/speak'
 import { playTone, toneFor } from '../../voice/tones'
 import { companionColors, useFloatCompanion, VoiceBust } from '../../voice/VoiceBust'
@@ -63,6 +64,8 @@ export function VoiceHud(): ReactElement | null {
   const { reduced } = useMotion()
   const [word, setWord] = useState(0)
   const [talk, setTalk] = useState(0)
+  /** Why the system's voice reads this reply instead of the chosen Atelier voice, when that's worth saying. */
+  const [systemNote, setSystemNote] = useState<string | null>(null)
   const previous = useRef<{ state: string; turn: number } | null>(null)
   const mac = /Mac/i.test(navigator.platform)
   const state = payload?.state ?? 'idle'
@@ -90,12 +93,19 @@ export function VoiceHud(): ReactElement | null {
   useEffect(() => {
     if (state !== 'speaking' || !payload) return
     const report = (event: 'started' | 'boundary' | 'ended' | 'failed'): void => void floatInvoke(HUD_SPEECH, event).catch(() => undefined)
-    return speak(plainText(answerText), payload.voiceName, {
-      onStart: () => report('started'),
-      onBoundary: () => setTalk((n) => n + 1),
-      onEnd: () => report('ended'),
-      onError: () => report('failed'),
-    })
+    setSystemNote(null)
+    return speak(
+      plainText(answerText),
+      payload.voiceName,
+      {
+        onStart: () => report('started'),
+        onBoundary: () => setTalk((n) => n + 1),
+        onEnd: () => report('ended'),
+        onError: () => report('failed'),
+        onFallback: (why) => setSystemNote(fallbackNote(why)),
+      },
+      (method, ...args) => floatInvoke(`tts.${method}`, ...args),
+    )
   }, [state, turn])
 
   if (!payload || state === 'idle') return null
@@ -116,7 +126,7 @@ export function VoiceHud(): ReactElement | null {
         if (p.target === 'field') return t(p.inserted === 'rewritten' ? 'voice.hud.rewritten' : 'voice.hud.typed')
         return t('voice.hud.answered', { name })
       case 'speaking':
-        return t('voice.hud.speaking')
+        return systemNote ?? t('voice.hud.speaking')
       case 'error':
         return t(`voice.error.${p.error?.code ?? 'failed'}` as MessageKey)
       default:
@@ -250,5 +260,19 @@ function hostOf(url: string): string {
     return new URL(url).hostname.replace(/^www\./, '')
   } catch {
     return url
+  }
+}
+
+/** What the HUD says while the system's voice reads a reply the chosen Atelier voice can't: null to say nothing more. */
+function fallbackNote(why: TtsUnavailable): string | null {
+  switch (why.unavailable) {
+    case 'unsupported':
+      return why.lang ? t('tts.hud.system', { language: languageName(why.lang) }) : null
+    case 'device':
+      return t('tts.notice.device')
+    case 'slow':
+      return t('tts.notice.slow', { language: languageName(why.language ?? why.lang) })
+    default:
+      return null
   }
 }

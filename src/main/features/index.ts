@@ -60,6 +60,7 @@ import { createPacksFeature } from '../packs/feature'
 import { createSystemPermissionsFeature } from '../systemPermissions'
 import { createPageToolsFeature } from '../pageTools/feature'
 import { createPhoneLinkFeature } from '../phoneLink/feature' // the phone link
+import { createTtsFeature } from '../tts/feature' // the Atelier voice
 
 // Main-process wiring as a list of feature modules. The seven core features
 // come first, in this order; the rest follow in dependency order.
@@ -122,6 +123,8 @@ export const FEATURES: Feature[] = [
   // ── page tools feature ── (PT-01 to PT-04: Save image as, screenshots, the colour picker, Open with; after packs, whose apps open files)
   createPageToolsFeature(),
   createPhoneLinkFeature(),
+  // ── Atelier voice feature ── (ST-16, RD-06: on-device read-aloud voices, an optional download per language)
+  createTtsFeature(),
 ]
 
 /**

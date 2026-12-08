@@ -115,7 +115,8 @@ export const FLOAT_SPECS: Record<FloatKind, FloatSpec> = {
  */
 export const FLOAT_METHODS: Record<FloatKind, readonly string[]> = {
   launcher: ['voice.status', 'voice.launcherToggle', 'launcher:submit', 'launcher:type', 'launcher:screenshot', 'launcher:dismiss', 'launcher:listen', 'launcher:fix', 'launcher:presence'],
-  'voice-hud': ['voice.status', 'voice.hudAction', 'hud:speech'],
+  // The Atelier voice reads the answer aloud here (ST-16).
+  'voice-hud': ['voice.status', 'voice.hudAction', 'hud:speech', 'tts.start', 'tts.read', 'tts.stop'],
   'meeting-card': ['meetingCapture.status', 'card:action'],
   // The wrap-up's companion picker lists companions and starts the chat about the meeting (MV-11).
   recording: ['meetingCapture.status', 'meetingCapture.pause', 'meetingCapture.resume', 'meetingCapture.stop', 'wrapup:action', 'recording:moved', 'recording:fix-screen', 'recording:transcription-settings', 'companions.list', 'meetings.discuss'],

@@ -54,7 +54,9 @@ export const NATIVE_PACKAGES = [
 /**
  * Atelier's own decision models (docs/decisions.md › On this computer), from the atelier-decisions project
  * (https://huggingface.co/3SENN/atelier-decisions): atelier-nano ships with Atelier, atelier-mini and atelier-step
- * are downloads. Listed with what they are built from, so About shows where every model comes from.
+ * are downloads. Then the Atelier voice, a download per language from the atelier-voice project
+ * (https://huggingface.co/3SENN/atelier-voice). Listed with what they are built from, so About shows where every
+ * model comes from.
  */
 export const MODEL_LICENSES = [
   {
@@ -87,6 +89,12 @@ export const MODEL_LICENSES = [
     version: '3.0',
     license: 'MIT AND Apache-2.0',
     text: `pyannote segmentation 3.0 (https://huggingface.co/pyannote/segmentation-3.0), under the MIT License; converted to ONNX by the sherpa-onnx project:\n\n${mit('Copyright (c) 2022 CNRS')}\n\nERes2Net speaker embeddings from 3D-Speaker (https://github.com/modelscope/3D-Speaker), Alibaba, Apache License 2.0. ${APACHE}`,
+  },
+  {
+    name: 'atelier-voice (read-aloud voices, a download)',
+    version: '0.1',
+    license: 'CC-BY-4.0',
+    text: `The Atelier voice, an optional download per language in Settings › Voice, from the atelier-voice project (v0.1). Kyutai's Pocket TTS (https://huggingface.co/kyutai/pocket-tts), its English 18M and Dutch models, converted to ONNX and quantized, under the Creative Commons Attribution 4.0 International License (https://creativecommons.org/licenses/by/4.0/).\n\nVoices: alba (kyutai/tts-voices, CC BY 4.0); fantine (the VCTK corpus, speaker p244, CSTR, University of Edinburgh, CC BY 4.0); marius and javert (voice donations in kyutai/tts-voices, CC0); daan (CML-TTS, CC BY 4.0).`,
   },
 ]
 

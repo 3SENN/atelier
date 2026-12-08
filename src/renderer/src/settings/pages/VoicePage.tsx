@@ -27,6 +27,9 @@ import { Button, SegmentedControl, Select } from '../../ui'
 import { isMac } from '../../ui/hooks'
 import { formatShortcut } from '../../ui/logic/shortcut'
 import { speak, useVoices } from '../../voice/speak'
+import { chromeTts, ttsVoiceOptions, useTtsStatus } from '../../voice/ttsVoices'
+import { isTtsVoiceName, parseTtsVoice, TTS_SAMPLES } from '@shared/tts'
+import { TtsSection } from './TtsSection'
 import { LevelMeter, MicTest, useSpeechSession } from '../../speech'
 import '../../voice/voice.css'
 import { Card, Notice, PageHeader, Row, Section, SwitchRow } from '../kit'
@@ -103,6 +106,7 @@ export function VoicePage({ settings, update, onOpenSection }: VoicePageProps): 
   const { status, permissions, screen, refresh } = useSpeech()
   const shortcut = useShortcutStatus(settings)
   const voices = useVoices()
+  const tts = useTtsStatus()
   const [error, setError] = useState<string | null>(null)
   const set = (patch: Partial<typeof v>): void => void Promise.resolve(update({ voice: patch })).catch((err: unknown) => setError(errorText(err)))
 
@@ -114,13 +118,19 @@ export function VoicePage({ settings, update, onOpenSection }: VoicePageProps): 
 
   const voiceOptions = [
     { value: SYSTEM_VOICE, label: t('voice.settings.voiceDefault') },
+    ...ttsVoiceOptions(tts.status, v.voiceName, t),
     ...voices
       .filter((voice, i, all) => all.findIndex((o) => o.name === voice.name) === i)
       .map((voice) => ({ value: voice.name, label: `${voice.name} · ${voice.lang}` })),
   ]
   // A saved voice that this Mac no longer has still shows, so the select never lies.
   if (v.voiceName && !voiceOptions.some((o) => o.value === v.voiceName)) voiceOptions.splice(1, 0, { value: v.voiceName, label: v.voiceName })
-  const sample = (name: string | null): void => void speak(t('voice.settings.voiceSample'), name)
+  const sample = (name: string | null): void => {
+    // An Atelier voice speaks one language: its sample is in that language.
+    const atelier = parseTtsVoice(name)
+    if (atelier) speak(TTS_SAMPLES[atelier.language], name, {}, chromeTts, atelier.language)
+    else speak(t('voice.settings.voiceSample'), name)
+  }
 
   // macOS asks only the first time, so Allow asks then; System Settings opens only once it was refused.
   const askScreen = async (): Promise<void> => {
@@ -229,7 +239,12 @@ export function VoicePage({ settings, update, onOpenSection }: VoicePageProps): 
           <Row anchor="voice-modifier" title={t('voice.settings.modifier')} description={t('voice.settings.modifierHint')} htmlFor="voice-modifier">
             <Select id="voice-modifier" value={modifier} options={modifiers} onChange={(m: ReadAloudModifier) => set({ readAloudModifier: m })} />
           </Row>
-          <Row anchor="voice-voice" title={t('voice.settings.voice')} description={t('voice.settings.voiceHint')} htmlFor="voice-voice">
+          <Row
+            anchor="voice-voice"
+            title={t('voice.settings.voice')}
+            description={isTtsVoiceName(v.voiceName) ? `${t('voice.settings.voiceHint')} ${t('tts.settings.otherLanguages')}` : t('voice.settings.voiceHint')}
+            htmlFor="voice-voice"
+          >
             <div className="voice-settings__voice">
               <Select
                 id="voice-voice"
@@ -248,6 +263,8 @@ export function VoicePage({ settings, update, onOpenSection }: VoicePageProps): 
           </Row>
         </Card>
       </Section>
+
+      <TtsSection status={tts.status} reload={tts.reload} />
 
       <Section title={t('voice.settings.launcherSection')}>
         <Card>

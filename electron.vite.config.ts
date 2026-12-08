@@ -37,6 +37,8 @@ export default defineConfig({
           filterWorker: resolve('src/main/privacy/filterWorker.ts'),
           // The on-device decision model's utility process, out/main/decisionsDevice.js (src/main/decisions/device.ts)
           decisionsDevice: resolve('src/main/decisions/deviceHelper.ts'),
+          // The Atelier voice's utility process, out/main/ttsHelper.js (src/main/tts/device.ts)
+          ttsHelper: resolve('src/main/tts/helper.ts'),
         },
       },
     },

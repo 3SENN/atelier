@@ -66,6 +66,7 @@ import type { PrivacyPackServices } from './privacyPack' // privacy pack (HTTPS-
 import type { ReaderServices } from './reader' // reader (RD-01)
 import type { TranslateServices } from './translate' // translate (TR-01)
 import type { SystemPermissionsServices } from './systemPermissions' // this Mac's permissions
+import type { TtsServices } from './tts' // the Atelier voice (ST-16, RD-06)
 
 export type { Companion, CompanionImportPreview, CompanionPreset, CompanionProfile } from './companion'
 export type { ChatFeedback, ChatListFilter, ChatSummary, ChatView, FeedbackRating, MessageDetails, NewChatOptions, QueuedMessage } from './chats'
@@ -549,6 +550,8 @@ export interface Services extends PacksServices {}
 export interface Services extends DecisionsServices {}
 // ── phone link services ── (Settings › Your phone: pairing, paired phones, their switches, the questions they ask here)
 export interface Services extends PhoneLinkServices {}
+// ── Atelier voice services ── (ST-16, RD-06: on-device read-aloud voices, their downloads, and reading aloud with them)
+export interface Services extends TtsServices {}
 
 export type ServiceName = keyof Services
 export type MethodName<S extends ServiceName> = keyof Services[S] & string

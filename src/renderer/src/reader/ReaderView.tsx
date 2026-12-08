@@ -5,7 +5,7 @@
 
 import { BRAND_NAME } from '@shared/branding'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactElement } from 'react'
-import { AArrowDown, AArrowUp, BookOpen, Headphones, MessageCircle, Pause, Play, Square, Type, X } from 'lucide-react'
+import { AArrowDown, AArrowUp, BookOpen, Download, Headphones, MessageCircle, Pause, Play, Square, Type, X } from 'lucide-react'
 import type { TabInfo } from '@shared/ipc'
 import { currentLocale } from '@shared/i18n/core'
 import { articleForChat, type ReaderArticle } from '@shared/reader'
@@ -15,9 +15,12 @@ import { pushQuote } from '../chat/quoteInbox'
 import { useSettingsView } from '../chat/hooks'
 import { useCompanions, useShell } from '../components/shellContext'
 import { useT } from '../i18n/useT'
-import { IconButton, SegmentedControl, Select, Spinner, cx, toast, useReducedMotion, useResolvedTheme } from '../ui'
+import { Button, IconButton, SegmentedControl, Select, Spinner, cx, toast, useReducedMotion, useResolvedTheme } from '../ui'
 import { ReaderBody, READER_ID_PREFIX } from './ReaderBody'
 import { ReadAloud, speechAvailable } from './readAloud'
+import { defaultTtsVoice, isTtsVoiceName, ttsLanguageFor, ttsVoiceName, type TtsLanguage } from '@shared/tts'
+import { atelierVoiceAvailable, type TtsUnavailable } from '../voice/atelierVoice'
+import { chromeTts, ttsBusy, ttsCanDownload, ttsNotice, ttsReady, ttsSize, ttsVoiceOptions, useTtsStatus } from '../voice/ttsVoices'
 import { nearestRate, readerLook, ScrollMemory, sizeBounds } from './logic/view'
 import { sortVoices, speechQueue, type QueueState } from './logic/speech'
 import './reader.css'
@@ -109,6 +112,11 @@ function ReaderPage({ tab, article }: { tab: TabInfo; article: ReaderArticle }):
   const [panelOpen, setPanelOpen] = useState(false)
   const [speech, setSpeech] = useState<QueueState>(speechQueue.initial())
   const voices = useVoices()
+  const tts = useTtsStatus()
+  /** Why the system voice reads although an Atelier voice is chosen. */
+  const [ttsWhy, setTtsWhy] = useState<TtsUnavailable | null>(null)
+  /** A language downloaded from the listen bar: its voice is picked once it is ready. */
+  const [ttsPending, setTtsPending] = useState<TtsLanguage | null>(null)
   const reader = useRef<ReadAloud | null>(null)
   const memoryKey = ScrollMemory.key(tab.id, article.url)
 
@@ -133,7 +141,15 @@ function ReaderPage({ tab, article }: { tab: TabInfo; article: ReaderArticle }):
   reducedRef.current = reduced
   useEffect(() => {
     if (!articleEl.current || !scroller.current) return
-    const r = new ReadAloud({ root: articleEl.current, scroller: scroller.current, lang: article.lang, onChange: setSpeech, reducedMotion: () => reducedRef.current })
+    const r = new ReadAloud({
+      root: articleEl.current,
+      scroller: scroller.current,
+      lang: article.lang,
+      onChange: setSpeech,
+      reducedMotion: () => reducedRef.current,
+      invoke: chromeTts,
+      onNotice: setTtsWhy,
+    })
     reader.current = r
     return () => {
       r.dispose()
@@ -142,6 +158,20 @@ function ReaderPage({ tab, article }: { tab: TabInfo; article: ReaderArticle }):
   }, [article])
   useEffect(() => reader.current?.setRate(settings.readerRate), [settings.readerRate, article])
   useEffect(() => reader.current?.setVoice(settings.readerVoice), [settings.readerVoice, article])
+  // A language downloaded from the listen bar: once this computer passes its check, its voice reads from here on (the
+  // chosen one, when it is that language's). One this computer is too slow for says so above the listen bar.
+  useEffect(() => {
+    if (!ttsPending || !tts.status) return
+    const state = tts.status.languages[ttsPending].state
+    if (state === 'ready') {
+      if (!isTtsVoiceName(settings.readerVoice)) save({ readerVoice: ttsVoiceName(defaultTtsVoice(ttsPending)) })
+      else reader.current?.atelierReady()
+      setTtsPending(null)
+    } else if (state === 'slow') {
+      setTtsWhy({ unavailable: 'slow', lang: ttsPending, language: ttsPending })
+      setTtsPending(null)
+    } else if (!ttsBusy(tts.status, ttsPending)) setTtsPending(null)
+  }, [tts.status, ttsPending])
 
   // The text and page panel closes on Escape and on a click outside it.
   useEffect(() => {
@@ -204,7 +234,21 @@ function ReaderPage({ tab, article }: { tab: TabInfo; article: ReaderArticle }):
   const date = publishedDate(article.publishedTime)
   const bounds = sizeBounds(look.size)
   const sortedVoices = useMemo(() => sortVoices(voices, article.lang), [voices, article.lang])
-  const canSpeak = speechAvailable()
+  const atelierVoices = ttsVoiceOptions(tts.status, settings.readerVoice, t)
+  const canSpeak = speechAvailable() || (isTtsVoiceName(settings.readerVoice) && atelierVoiceAvailable())
+  // The Atelier voice, offered where it would read this article: its language is one it speaks, not downloaded yet.
+  const articleLanguage = ttsLanguageFor(article.lang ?? currentLocale())
+  // Offered only where this computer can run the voice and hasn't turned out too slow for the language (ST-16a).
+  const offer =
+    articleLanguage && !isTtsVoiceName(settings.readerVoice) && (ttsCanDownload(tts.status, articleLanguage) || ttsBusy(tts.status, articleLanguage)) ? articleLanguage : null
+  const offerSize = offer ? ttsSize(tts.status, offer) : null
+  const missing = ttsWhy?.unavailable === 'missing' && ttsWhy.language && !ttsReady(tts.status, ttsWhy.language) ? ttsWhy.language : null
+  const download = (language: TtsLanguage): void => {
+    setTtsPending(language)
+    void call('tts', 'install', language)
+      .then(tts.reload)
+      .catch((err: unknown) => toast.show({ message: errorText(err), tone: 'error' }))
+  }
   const style = { '--reader-size': `${look.size}px`, '--reader-measure': `${look.measure}em`, '--reader-leading': String(look.leading) } as CSSProperties
   const fontLabel: Record<ReaderFont, string> = { serif: t('reader.font.serif'), sans: t('reader.font.sans') }
   const widthLabel: Record<ReaderWidth, string> = { narrow: t('reader.width.narrow'), medium: t('reader.width.medium'), wide: t('reader.width.wide') }
@@ -319,6 +363,17 @@ function ReaderPage({ tab, article }: { tab: TabInfo; article: ReaderArticle }):
           </footer>
         </article>
 
+        {speaking && ttsWhy && (
+          <p className="reader__listen-note" role="status" data-reader-silent>
+            <span>{ttsNotice(ttsWhy, t)}</span>
+            {missing && ttsCanDownload(tts.status, missing) && (
+              <Button size="sm" variant="ghost" onClick={() => download(missing)}>
+                {t('tts.notice.download', { size: ttsSize(tts.status, missing) ?? '' })}
+              </Button>
+            )}
+            {missing && ttsBusy(tts.status, missing) && <Spinner size={12} />}
+          </p>
+        )}
         {speaking && (
           <div className="reader__listen" role="region" aria-label={t('reader.view.listen')} data-reader-silent>
             <IconButton
@@ -337,17 +392,23 @@ function ReaderPage({ tab, article }: { tab: TabInfo; article: ReaderArticle }):
               options={READER_RATES.map((r) => ({ value: String(r), label: t('reader.view.speedValue', { rate: r }) }))}
               onChange={(r) => save({ readerRate: Number(r) })}
             />
-            {sortedVoices.length > 0 ? (
+            {sortedVoices.length > 0 || atelierVoices.length > 0 ? (
               <Select
                 aria-label={t('reader.view.voice')}
                 size="sm"
                 className="reader__voice"
                 value={settings.readerVoice ?? ''}
-                options={[{ value: '', label: t('reader.view.voiceAuto') }, ...sortedVoices.map((v) => ({ value: v.voiceURI, label: `${v.name} (${v.lang})` }))]}
+                options={[{ value: '', label: t('reader.view.voiceAuto') }, ...atelierVoices, ...sortedVoices.map((v) => ({ value: v.voiceURI, label: `${v.name} (${v.lang})` }))]}
                 onChange={(uri) => save({ readerVoice: uri || null })}
               />
             ) : (
               <span className="reader__listen-status">{t('reader.view.noVoices')}</span>
+            )}
+            {offer && (
+              <Button size="sm" variant="ghost" title={t('tts.offer.title', { size: offerSize ?? '' })} disabled={ttsBusy(tts.status, offer)} onClick={() => download(offer)}>
+                {ttsBusy(tts.status, offer) ? <Spinner size={12} /> : <Download size={14} aria-hidden />}
+                {t('tts.offer')}
+              </Button>
             )}
           </div>
         )}

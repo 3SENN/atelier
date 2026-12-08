@@ -3,14 +3,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { isTtsVoiceName } from '@shared/tts'
+import { atelierVoiceAvailable, speakAtelier, type TtsInvoke, type TtsUnavailable } from '../voice/atelierVoice'
 import { pickVoice, resumeOffset, speechQueue, wordRange, type QueueState, type VoiceLike } from './logic/speech'
 
 // Read aloud in the reader (RD-06): the system voices through
-// speechSynthesis, one utterance per paragraph, starting at the first
-// paragraph in view. Boundary events mark the spoken word with the CSS
-// Custom Highlight API, so the article's DOM is never changed, and the page
-// follows along. Pause keeps the word; Resume and a speed change start again
-// at that word.
+// speechSynthesis, or the Atelier voice on this computer (voice/atelierVoice.ts),
+// one paragraph at a time, starting at the first paragraph in view. Each word
+// read is marked with the CSS Custom Highlight API, so the article's DOM is
+// never changed, and the page follows along. Pause keeps the word; Resume and a
+// speed change start again at that word. An article the Atelier voice can't
+// read (its language, a missing download) is read by the system voice, and
+// onNotice says why.
 
 /** Elements that read as one utterance each. */
 const BLOCKS = 'h1, h2, h3, h4, h5, h6, p, li, dt, dd, blockquote, figcaption, pre, caption, th, td, summary, [data-reader-block]'
@@ -89,6 +93,10 @@ export interface ReadAloudOptions {
   lang: string | null
   onChange(state: QueueState): void
   reducedMotion(): boolean
+  /** Calls Services.tts, for the Atelier voice. */
+  invoke?: TtsInvoke
+  /** Why the system voice reads although an Atelier voice is chosen; null when it doesn't (any more). */
+  onNotice?(notice: TtsUnavailable | null): void
 }
 
 export class ReadAloud {
@@ -99,6 +107,9 @@ export class ReadAloud {
   #voiceUri: string | null = null
   #rate = 1
   #timer: ReturnType<typeof setTimeout> | null = null
+  #stopAtelier: (() => void) | null = null
+  /** The Atelier voice couldn't read this article: the system voice reads the rest. */
+  #systemOnly = false
 
   constructor(options: ReadAloudOptions) {
     this.#o = options
@@ -111,6 +122,16 @@ export class ReadAloud {
   setVoice(uri: string | null): void {
     if (uri === this.#voiceUri) return
     this.#voiceUri = uri
+    this.#systemOnly = false
+    this.#o.onNotice?.(null)
+    if (this.#state.status === 'playing') this.#speak()
+  }
+
+  /** A language of the Atelier voice was just downloaded: it reads again, from the word being read. */
+  atelierReady(): void {
+    if (!this.#systemOnly) return
+    this.#systemOnly = false
+    this.#o.onNotice?.(null)
     if (this.#state.status === 'playing') this.#speak()
   }
 
@@ -121,7 +142,7 @@ export class ReadAloud {
   }
 
   play(): void {
-    if (!speechAvailable()) return
+    if (!speechAvailable() && !this.#atelier()) return
     if (this.#state.status === 'playing') return
     if (this.#state.status === 'idle') this.#blocks = collectBlocks(this.#o.root)
     if (this.#blocks.length === 0) return
@@ -157,7 +178,14 @@ export class ReadAloud {
   #cancel(): void {
     if (this.#timer) clearTimeout(this.#timer)
     this.#timer = null
+    this.#stopAtelier?.()
+    this.#stopAtelier = null
     if (speechAvailable()) window.speechSynthesis.cancel()
+  }
+
+  /** An Atelier voice is chosen and can play here. */
+  #atelier(): boolean {
+    return isTtsVoiceName(this.#voiceUri) && Boolean(this.#o.invoke) && atelierVoiceAvailable() && !this.#systemOnly
   }
 
   #clear(): void {
@@ -210,6 +238,46 @@ export class ReadAloud {
     const line = rangeOf(block, 0, block.text.length)
     if (registry && line && typeof Highlight !== 'undefined') registry.set(LINE, new Highlight(line))
     this.#follow(block.el)
+    const word = (at: number, length?: number): void => {
+      const range = wordRange(block.text, at, length)
+      this.#state = speechQueue.word(this.#state, index, at)
+      if (range) this.#mark(block, range[0], range[1])
+    }
+    const ended = (): void => {
+      const next = speechQueue.finished(this.#state, this.#blocks.length)
+      this.#set(next)
+      if (next.status === 'playing') this.#speak()
+      else this.#clear()
+    }
+    // The rest of the article goes to the system voice, from this paragraph.
+    const fallBack = (why: TtsUnavailable): void => {
+      this.#systemOnly = true
+      this.#o.onNotice?.(why)
+      if (speechAvailable()) this.#speak()
+      else this.stop()
+    }
+    if (this.#atelier() && this.#o.invoke) {
+      this.#stopAtelier = speakAtelier({
+        text,
+        voice: this.#voiceUri as string,
+        lang: this.#o.lang ?? '',
+        rate: this.#rate,
+        invoke: this.#o.invoke,
+        onWord: (i, length) => generation === this.#generation && word(start + i, length),
+        onEnd: () => generation === this.#generation && ended(),
+        onError: (_message, started) => {
+          if (generation !== this.#generation) return
+          if (started) this.stop()
+          else fallBack({ unavailable: 'runtime', lang: this.#o.lang ?? '', language: null })
+        },
+        onUnavailable: (why) => generation === this.#generation && fallBack(why),
+      })
+      return
+    }
+    if (!speechAvailable()) {
+      this.stop()
+      return
+    }
     const utterance = new SpeechSynthesisUtterance(text)
     const voice = this.#voice()
     if (voice) utterance.voice = voice
@@ -217,17 +285,11 @@ export class ReadAloud {
     utterance.rate = this.#rate
     utterance.onboundary = (e) => {
       if (generation !== this.#generation || (e.name && e.name !== 'word')) return
-      const at = start + e.charIndex
-      const range = wordRange(block.text, at, e.charLength)
-      this.#state = speechQueue.word(this.#state, index, at)
-      if (range) this.#mark(block, range[0], range[1])
+      word(start + e.charIndex, e.charLength)
     }
     utterance.onend = () => {
       if (generation !== this.#generation) return
-      const next = speechQueue.finished(this.#state, this.#blocks.length)
-      this.#set(next)
-      if (next.status === 'playing') this.#speak()
-      else this.#clear()
+      ended()
     }
     utterance.onerror = (e) => {
       if (generation !== this.#generation || e.error === 'interrupted' || e.error === 'canceled') return

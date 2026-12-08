@@ -13,6 +13,7 @@ import { Card, Row, Section, SwitchRow } from '../settings/kit'
 import { nearestRate } from './logic/view'
 import { sortVoices } from './logic/speech'
 import { speechAvailable } from './readAloud'
+import { ttsVoiceOptions, useTtsStatus } from '../voice/ttsVoices'
 
 // Settings › Appearance › Reader (RD-05): the reader's defaults, the same
 // choices as the reader's own Text and page panel, plus the pill button and
@@ -34,6 +35,7 @@ export function ReaderSettings({ settings, update }: { settings: SettingsView; u
   const t = useT()
   const voices = useVoiceList()
   const sorted = useMemo(() => sortVoices(voices, currentLocale()), [voices])
+  const tts = useTtsStatus()
   const [before, after] = t('reader.settings.button.description').split('{keys}')
   const set = (patch: SettingsPatch): void => void update(patch)
   return (
@@ -96,7 +98,7 @@ export function ReaderSettings({ settings, update }: { settings: SettingsView; u
             id="settings-reader-voice"
             size="sm"
             value={settings.readerVoice ?? ''}
-            options={[{ value: '', label: t('reader.view.voiceAuto') }, ...sorted.map((v) => ({ value: v.voiceURI, label: `${v.name} (${v.lang})` }))]}
+            options={[{ value: '', label: t('reader.view.voiceAuto') }, ...ttsVoiceOptions(tts.status, settings.readerVoice, t), ...sorted.map((v) => ({ value: v.voiceURI, label: `${v.name} (${v.lang})` }))]}
             onChange={(uri) => set({ readerVoice: uri || null })}
           />
         </Row>

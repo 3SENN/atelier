@@ -65,6 +65,7 @@ import { READER_SCHEMAS } from './reader/schemas' // reader (RD-01)
 import { PRIVACY_PACK_SCHEMAS } from './privacy/schemas' // privacy pack
 import { TRANSLATE_SCHEMAS } from './translate/schemas' // translate (TR-01)
 import { SYSTEM_PERMISSIONS_SCHEMAS } from './systemPermissions' // this Mac's permissions
+import { TTS_SCHEMAS } from './tts/schemas' // the Atelier voice (ST-16, RD-06)
 
 // One invoke channel for the chrome's feature services. Every method has an
 // argument schema; calls from anything but the chrome's main frame, unknown
@@ -364,6 +365,7 @@ export const SERVICE_SCHEMAS: { [S in ServiceName]: { [M in keyof Services[S]]: 
   ...PACKS_SCHEMAS, // packs (docs/packs.md)
   ...DECISIONS_SCHEMAS, // quick decisions (docs/decisions.md)
   ...PHONE_LINK_SCHEMAS, // the phone link (Settings › Your phone)
+  ...TTS_SCHEMAS, // the Atelier voice (ST-16, RD-06)
 }
 
 const request = z.tuple([z.string(), z.string(), z.array(z.unknown())])

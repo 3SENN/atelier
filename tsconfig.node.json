@@ -72,6 +72,7 @@
     "src/renderer/src/connectors/logic/**/*",
     "src/renderer/src/activity/logic.ts",
     "src/renderer/src/reader/logic/**/*",
+    "src/renderer/src/voice/ttsTiming.ts",
     "src/renderer/src/brand/wordmark.ts",
     "tests/**/*",
     // The engines' main-process and shared code (their renderer parts are tsconfig.web.json's).

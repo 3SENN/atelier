@@ -542,6 +542,27 @@
   max-width: 220px;
 }
 
+/* Why the system voice reads although an Atelier voice is chosen: just above the listen bar. */
+.reader__listen-note {
+  position: sticky;
+  bottom: 64px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: min(560px, calc(100% - 32px));
+  margin: 0 auto 8px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--reader-bar-border);
+  border-radius: 10px;
+  background: var(--reader-bar);
+  color: var(--reader-ink-2);
+  box-shadow: var(--shadow-sm);
+  backdrop-filter: blur(16px) saturate(1.3);
+  font: var(--text-sm, 12px) / 1.35 var(--font);
+}
+
 /* ---- loading and failure ---- */
 
 .reader--state {

@@ -56,6 +56,7 @@ import { phoneLink } from './phoneLink'
 import { permissionsHub } from './permissionsHub'
 import { pageTools } from './pageTools'
 import { features } from './features'
+import { tts } from './tts'
 // The engines a build adds besides the API key (empty from the public stubs).
 import { engines } from '@engines/i18n/en'
 
@@ -111,6 +112,7 @@ export const EN_FRAGMENTS = {
   features,
   decisions,
   phoneLink,
+  tts,
   engines,
 } as const
 
