@@ -10,9 +10,9 @@ import { looksLikeAddress } from '@shared/url'
 // so the rules are tested on their own.
 
 export interface EnterState {
-  /** The field's text (an inline completion included). */
+  /** The field's text (a suggestion included once Tab filled it in). */
   value: string
-  /** What was typed, without the inline completion. */
+  /** What was typed, or the suggestion Tab filled in. */
   typed: string
   completion: OmniboxCompletion | null
   /** The text the shown rows answer, or null when none have arrived. */
@@ -21,8 +21,8 @@ export interface EnterState {
 }
 
 /**
- * The action for Enter with no row picked: the inline completion when it is
- * showing, else the top row when it answers what is typed now. Null means the
+ * The action for Enter with no row picked: a suggestion once Tab filled it in,
+ * else the top row when it answers what is typed now. Null means the
  * rows are missing or stale (Enter came faster than they did), and the caller
  * asks main for fresh rows for the text instead.
  */
@@ -59,14 +59,38 @@ export function hintQuery(typed: string, isPrivate: boolean): string | null {
   return text
 }
 
-/** The completion is written into the field after what was typed (not a typo hint). */
-export function completesInline(completion: OmniboxCompletion | null, typed: string): completion is OmniboxCompletion {
-  return completion !== null && !completion.typo && completion.text.length > typed.length && completion.text.toLowerCase().startsWith(typed.toLowerCase())
+// ── SH-35b: a suggested address waits for Tab ──
+// The completion is never written into the field. It shows as grey text after
+// what you typed (or, for a typo, as a hint beside the field), and only Tab
+// (or → at the end of the field) fills it in. Enter without it runs what you typed.
+
+/** The suggestion for exactly what is typed now, or null (none, an older one, or nothing left to add). */
+export function suggestionFor(completion: OmniboxCompletion | null, typed: string): OmniboxCompletion | null {
+  const text = typed.trim()
+  if (!completion || completion.input !== text) return null
+  if (completion.text.toLowerCase() === text.toLowerCase()) return null
+  return completion
 }
 
-/** The hint stands: an "ask" for exactly what is typed now, with no inline completion turning the field into an address. */
-export function askHinted(hint: AskHint | null, typed: string, completion: OmniboxCompletion | null): boolean {
-  return hint !== null && hint.kind === 'ask' && hint.text === typed.trim() && !completesInline(completion, typed)
+/** The grey rest drawn after the typed text: only when the suggestion goes on from it (a typo hint has none). */
+export function ghostRest(completion: OmniboxCompletion | null, typed: string): string {
+  const s = suggestionFor(completion, typed)
+  if (!s || s.typo || typed !== typed.trimEnd()) return ''
+  const text = typed.trim()
+  if (!s.text.toLowerCase().startsWith(text.toLowerCase())) return ''
+  return s.text.slice(text.length)
+}
+
+/** What Tab writes into the field: what was typed plus the rest (your casing kept), or the corrected address for a typo. */
+export function acceptSuggestion(completion: OmniboxCompletion, typed: string): OmniboxCompletion {
+  const text = typed.trim()
+  const full = completion.typo || !completion.text.toLowerCase().startsWith(text.toLowerCase()) ? completion.text : text + completion.text.slice(text.length)
+  return { input: full, text: full, url: completion.url, typo: false }
+}
+
+/** The hint stands: an "ask" for exactly what is typed now. A suggested address doesn't change it: it isn't in the field until Tab. */
+export function askHinted(hint: AskHint | null, typed: string): boolean {
+  return hint !== null && hint.kind === 'ask' && hint.text === typed.trim()
 }
 
 /** The Ask group first and the rest in main's order; a copy as it was when there is no Ask row. */

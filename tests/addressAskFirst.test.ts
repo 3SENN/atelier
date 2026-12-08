@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { flattenGroups, type OmniboxCompletion, type OmniboxGroup, type OmniboxRow } from '@shared/omnibox'
-import { askFirst, askHinted, completesInline, enterAction, hintQuery, type AskHint } from '../src/renderer/src/overlay/surfaces/address/enter'
+import { acceptSuggestion, askFirst, askHinted, enterAction, ghostRest, hintQuery, suggestionFor, type AskHint } from '../src/renderer/src/overlay/surfaces/address/enter'
 
 // DC-14: the address bar's Ask row follows the decision model. A sure "ask"
 // for the text in the field puts the Ask row first and Enter asks; a stale
@@ -46,23 +46,47 @@ describe('the Ask row first (DC-14)', () => {
 
 describe('when the hint stands (DC-14)', () => {
   it('stands only for an "ask" about exactly what is typed now', () => {
-    expect(askHinted(ask, text, null)).toBe(true)
-    expect(askHinted(ask, `${text} `, null)).toBe(true)
-    expect(askHinted(null, text, null)).toBe(false)
-    expect(askHinted({ text, kind: 'search' }, text, null)).toBe(false)
+    expect(askHinted(ask, text)).toBe(true)
+    expect(askHinted(ask, `${text} `)).toBe(true)
+    expect(askHinted(null, text)).toBe(false)
+    expect(askHinted({ text, kind: 'search' }, text)).toBe(false)
     // Typed on after the pause: the hint is for older text and is dropped.
-    expect(askHinted(ask, `${text} in may`, null)).toBe(false)
-    expect(askHinted(ask, 'plan a weekend', null)).toBe(false)
+    expect(askHinted(ask, `${text} in may`)).toBe(false)
+    expect(askHinted(ask, 'plan a weekend')).toBe(false)
+  })
+})
+
+describe('a suggested address waits for Tab (SH-35b)', () => {
+  const inline: OmniboxCompletion = { input: 'weather', text: 'weather.com', url: 'https://weather.com/', typo: false }
+
+  it('suggests only for exactly what is typed now', () => {
+    expect(suggestionFor(inline, 'weather')).toBe(inline)
+    expect(suggestionFor(inline, ' weather ')).toBe(inline)
+    expect(suggestionFor(inline, 'weath')).toBeNull()
+    expect(suggestionFor(inline, 'weather.com')).toBeNull()
+    expect(suggestionFor(null, 'weather')).toBeNull()
   })
 
-  it('gives way to an inline completion, but not to a typo hint', () => {
-    const inline: OmniboxCompletion = { input: 'weather', text: 'weather.com', url: 'https://weather.com/', typo: false }
-    expect(completesInline(inline, 'weather')).toBe(true)
-    expect(completesInline(inline, 'weather.com')).toBe(false)
-    expect(completesInline({ ...inline, typo: true }, 'weather')).toBe(false)
-    expect(completesInline(null, 'weather')).toBe(false)
-    expect(askHinted({ text: 'weather', kind: 'ask' }, 'weather', inline)).toBe(false)
-    expect(askHinted({ text: 'weather', kind: 'ask' }, 'weather', { ...inline, typo: true })).toBe(true)
+  it('draws the rest in grey after the typed text, never for a typo or after a space', () => {
+    expect(ghostRest(inline, 'weather')).toBe('.com')
+    expect(ghostRest({ ...inline, input: 'Weather' }, 'Weather')).toBe('.com')
+    expect(ghostRest(inline, 'weather ')).toBe('')
+    expect(ghostRest({ ...inline, typo: true }, 'weather')).toBe('')
+  })
+
+  it('fills in on Tab, keeping your casing, and Enter then opens its address', () => {
+    const filled = acceptSuggestion({ ...inline, input: 'Weather' }, 'Weather')
+    expect(filled).toEqual({ input: 'Weather.com', text: 'Weather.com', url: 'https://weather.com/', typo: false })
+    expect(enterAction({ value: filled.text, typed: filled.text, completion: filled, rowsFor: null, rows: [] })).toEqual({ kind: 'navigate', url: 'https://weather.com/' })
+    const typo = { input: 'githbu', text: 'github.com', url: 'https://github.com/', typo: true }
+    expect(acceptSuggestion(typo, 'githbu').text).toBe('github.com')
+  })
+
+  it('leaves Enter on what you typed while the suggestion only shows', () => {
+    const rows = [{ id: 'typed:weather', group: 'typed', title: 'weather', action: { kind: 'navigate', url: 'https://search.example/?q=weather' } } as OmniboxRow]
+    expect(enterAction({ value: 'weather', typed: 'weather', completion: inline, rowsFor: 'weather', rows })).toEqual({ kind: 'navigate', url: 'https://search.example/?q=weather' })
+    // A sure "ask" stands beside a suggestion: the address isn't in the field until Tab.
+    expect(askHinted({ text: 'weather', kind: 'ask' }, 'weather')).toBe(true)
   })
 })
 

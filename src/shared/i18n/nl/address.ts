@@ -39,6 +39,8 @@ export const address = {
   'address.pill.label': 'Adres en zoeken',
   'address.pill.blankHint': 'Vraag',
   'address.pill.blankHintLabel': 'Druk op Tab om {companion} iets te vragen',
+  'address.pill.suggestionShort': 'om in te vullen',
+  'address.pill.suggestionLabel': 'Druk op Tab om {address} in te vullen',
   'address.pill.stillLoading': 'Nog aan het laden',
   'address.pill.stop': 'Stop',
   'address.pill.zoom': 'Zoom {percent}%',

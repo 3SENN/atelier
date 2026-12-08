@@ -111,7 +111,15 @@
   color: var(--text-primary);
 }
 
-.cb-field__typo,
+/* SH-35b: the suggested address as grey text after what you typed; Tab fills it in. */
+.cb-ghost__typed {
+  color: transparent;
+}
+
+.cb-ghost__rest {
+  color: var(--text-tertiary);
+}
+
 .cb-field__hint {
   display: inline-flex;
   align-items: center;

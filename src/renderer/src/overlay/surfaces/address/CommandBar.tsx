@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
 import type { CommandBarProps, CommandBarResult } from '@shared/overlay/address'
 import { copyValue, flattenGroups, stepSelection, type OmniboxAction, type OmniboxCompletion, type OmniboxGroup, type OmniboxRow } from '@shared/omnibox'
 import { displayHost } from '@shared/domains'
@@ -12,7 +12,7 @@ import { atelier, call, errorText } from '../../../api'
 import { useT } from '../../../i18n/useT'
 import { cx } from '../../../ui'
 import type { SurfaceComponentProps } from '../../types'
-import { askFirst, askHinted, completesInline, enterAction, enterOptions, hintQuery, type AskHint } from './enter'
+import { acceptSuggestion, askFirst, askHinted, enterAction, enterOptions, ghostRest, hintQuery, suggestionFor, type AskHint } from './enter'
 import { groupLabel, highlight } from './rows'
 import { windowViewport } from '../../host/windowSize'
 
@@ -90,14 +90,24 @@ export function CommandBar({ props, resolve, close, anchorRect, viewport }: Surf
   latest.current = { value, touched, typed, selected }
 
   // A sure "ask" for the text in the field puts the Ask row first, so Enter asks; arrows move through that order.
-  const askOn = askHinted(hint, typed, completion)
+  const askOn = askHinted(hint, typed)
+  // SH-35b: the suggested address waits beside what you typed until Tab fills it in; a picked row hides it.
+  const suggestion = selected < 0 && value === typed ? suggestionFor(completion, typed) : null
+  const rest = ghostRest(suggestion, typed)
+  /** The grey rest is drawn only while the typed text fits the field (a scrolled field would misplace it). */
+  const [ghostFits, setGhostFits] = useState(true)
+  useLayoutEffect(() => {
+    const field = input.current
+    setGhostFits(!field || field.scrollWidth <= field.clientWidth)
+  }, [value, rest])
   const shown = useMemo(() => {
     const visible = groups.map((g) => ({ ...g, rows: g.rows.filter((r) => !removed.has(r.id)) })).filter((g) => g.rows.length > 0)
     return askOn ? askFirst(visible) : visible
   }, [groups, removed, askOn])
   const rows = useMemo(() => flattenGroups(shown), [shown])
 
-  const runQuery = (text: string): void => {
+  /** Fresh rows for `text`, and a suggested address unless `suggest` is false (Tab just filled one in). */
+  const runQuery = (text: string, suggest = true): void => {
     const id = ++seq.current
     setError(null)
     if (!text.trim()) {
@@ -116,24 +126,31 @@ export function CommandBar({ props, resolve, close, anchorRect, viewport }: Surf
       },
       () => undefined,
     )
+    if (!suggest) return
     if (deleting.current) {
       setCompletion(null)
       return
     }
+    // SH-35b: the suggestion is only kept; nothing is written into the field until Tab.
     void call('omnibox', 'complete', text).then(
       (c) => {
-        if (id !== seq.current) return
-        setCompletion(c)
-        const field = input.current
-        // Inline only when it extends what was typed; a typo shows as a hint instead.
-        if (completesInline(c, text) && field) {
-          const full = text + c.text.slice(text.length)
-          setValue(full)
-          requestAnimationFrame(() => field.setSelectionRange(text.length, full.length))
-        }
+        if (id === seq.current) setCompletion(c)
       },
       () => undefined,
     )
+  }
+
+  /** Tab (or → at the end) fills the suggestion in: it becomes what you typed, and Enter then opens its address. */
+  const accept = (s: NonNullable<typeof suggestion>): void => {
+    const next = acceptSuggestion(s, typed)
+    setValue(next.text)
+    setTyped(next.text)
+    setTouched(true)
+    setHint(null)
+    setCompletion(next)
+    runQuery(next.text, false)
+    const field = input.current
+    if (field) requestAnimationFrame(() => field.setSelectionRange(next.text.length, next.text.length))
   }
 
   useEffect(() => {
@@ -231,6 +248,11 @@ export function CommandBar({ props, resolve, close, anchorRect, viewport }: Surf
       void commit(selected >= 0 ? (rows[selected] ?? null) : null, enterOptions(e))
     } else if (e.key === 'Tab') {
       e.preventDefault()
+      // SH-35b: a suggested address showing is what Tab fills in, before anything else.
+      if (suggestion && !e.shiftKey) {
+        accept(suggestion)
+        return
+      }
       // DS-110: on an empty new tab, Tab hands the text to the page's ask field.
       if (props.blank && !e.shiftKey) {
         finish({ kind: 'focus-ask', text: value })
@@ -254,14 +276,10 @@ export function CommandBar({ props, resolve, close, anchorRect, viewport }: Surf
       const field = e.currentTarget
       const start = field.selectionStart ?? 0
       const end = field.selectionEnd ?? 0
-      // → and ← accept an inline completion: it becomes what you typed.
-      if (completion && !completion.typo && field.value === completion.text && start < end && end === field.value.length) {
+      // → at the end of the field fills in the grey rest, as Tab does.
+      if (e.key === 'ArrowRight' && suggestion && rest && start === end && end === field.value.length) {
         e.preventDefault()
-        const at = e.key === 'ArrowRight' ? field.value.length : start
-        setTyped(field.value)
-        setTouched(true)
-        setCompletion(null)
-        field.setSelectionRange(at, at)
+        accept(suggestion)
         return
       }
       if (e.key === 'ArrowRight' && !touched && !revealed) {
@@ -282,8 +300,8 @@ export function CommandBar({ props, resolve, close, anchorRect, viewport }: Surf
     }
   }
 
-  const typo = completion?.typo && completion.input === typed ? completion : null
   const mirror = !touched && !revealed && props.selectAll ? addressMirror(value) : null
+  const ghost = rest && ghostFits && !mirror ? rest : ''
   // The ring sits 2 px outside the pill, so the surface is 4 px wider than its anchor.
   const width = (anchorRect?.width ?? 516) + 4
   const maxCard = Math.max(160, (viewport?.height ?? windowViewport().height) - (anchorRect?.y ?? 0) - 64)
@@ -299,6 +317,12 @@ export function CommandBar({ props, resolve, close, anchorRect, viewport }: Surf
               {mirror}
             </div>
           )}
+          {ghost && (
+            <div className="cb-mirror cb-ghost" aria-hidden>
+              <span className="cb-ghost__typed">{value}</span>
+              <span className="cb-ghost__rest">{ghost}</span>
+            </div>
+          )}
           <input
             ref={input}
             data-autofocus
@@ -309,7 +333,8 @@ export function CommandBar({ props, resolve, close, anchorRect, viewport }: Surf
             role="combobox"
             aria-expanded={open}
             aria-controls="cb-list"
-            aria-autocomplete="both"
+            aria-autocomplete="list"
+            aria-describedby={suggestion ? 'cb-suggestion' : undefined}
             aria-activedescendant={selected >= 0 ? `cb-row-${selected}` : undefined}
             spellCheck={false}
             autoComplete="off"
@@ -323,8 +348,14 @@ export function CommandBar({ props, resolve, close, anchorRect, viewport }: Surf
             onKeyDown={onKeyDown}
           />
         </div>
-        {typo && <span className="cb-field__typo">{t('address.row.open')} {displayHost(typo.url).display}</span>}
-        {props.blank && (
+        {suggestion && (
+          <span className="cb-field__hint" id="cb-suggestion" title={t('address.pill.suggestionLabel', { address: displayHost(suggestion.url).display })}>
+            <kbd className="cb-kbd">Tab</kbd>
+            {/* The grey rest already shows the address; a typo or a field too full for it names it here. */}
+            {ghost ? <span className="cb-field__hintText">{t('address.pill.suggestionShort')}</span> : displayHost(suggestion.url).display}
+          </span>
+        )}
+        {props.blank && !suggestion && (
           <span className="cb-field__hint" title={t('address.pill.blankHintLabel', { companion: props.companion })}>
             <kbd className="cb-kbd">Tab</kbd>
             {t('address.pill.blankHint')}

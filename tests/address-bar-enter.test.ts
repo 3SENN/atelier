@@ -38,7 +38,7 @@ describe('command bar Enter', () => {
     expect(enterAction({ value: 'hello', typed: 'hello', completion: null, rowsFor: null, rows: [] })).toBeNull()
   })
 
-  it('takes the inline completion while it shows, and not a typo hint', () => {
+  it('takes a suggestion once Tab filled it in, and not a typo hint', () => {
     const completion = { input: 'exa', text: 'example.com', url: 'https://example.com/', typo: false }
     expect(enterAction({ value: 'example.com', typed: 'exa', completion, rowsFor: 'exa', rows: [row('https://exa/')] })).toEqual({ kind: 'navigate', url: 'https://example.com/' })
     const typo = { ...completion, typo: true }
