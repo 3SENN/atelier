@@ -202,7 +202,11 @@ export async function profileFromInterview(deps: InterviewDeps & { skills(): rea
 export interface ApplyDeps {
   setDestinations(next: Record<Destination, boolean>): void
   saveRoutine(draft: RoutineDraft): unknown
-  /** ST-77: called when the kept rows include Meetings (you said you have calls), so it isn't a row for a feature that's off. */
+  /**
+   * ST-77: setup's review kept a Meetings row you asked for (you said you have
+   * calls, or ticked it yourself), so Meetings itself goes on. Absent outside
+   * setup's review: matching the sidebar never turns a feature on.
+   */
   turnOnMeetings?(): void
 }
 
@@ -212,7 +216,9 @@ export function applyWorkspace(plan: WorkspacePlan, choice: WorkspaceChoice, cur
   // Chats stay: the sidebar's own list of conversations.
   destinations.chats = true
   deps.setDestinations(destinations)
-  if (destinations.meetings) deps.turnOnMeetings?.()
+  // A row that is only there by default (a profile that says nothing about calls) turns nothing on (ST-73: off for a new install).
+  const asked = plan.calls || (choice.destinations.meetings === true && !plan.destinations.meetings)
+  if (destinations.meetings && asked) deps.turnOnMeetings?.()
   let routines = 0
   for (const r of plan.routines) {
     if (!choice.routines.includes(r.id)) continue

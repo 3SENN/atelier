@@ -286,7 +286,9 @@ export function createOnboardingService(deps: OnboardingDeps): OnboardingMethods
     applyPlan(choice) {
       const p = you.store.get()
       if (!p) return { routines: 0 }
-      return applyWorkspace(planFor(p), choice, you.destinations(), { setDestinations: you.setDestinations, saveRoutine: you.saveRoutine, turnOnMeetings: you.turnOnMeetings })
+      // ST-77: only setup's review turns Meetings on; Settings › You's "match the sidebar" leaves the feature as it is.
+      const review = store.state().step === 'workspace'
+      return applyWorkspace(planFor(p), choice, you.destinations(), { setDestinations: you.setDestinations, saveRoutine: you.saveRoutine, ...(review && you.turnOnMeetings ? { turnOnMeetings: you.turnOnMeetings } : {}) })
     },
   }
 }

@@ -192,13 +192,16 @@ describe('an off feature is offered where it helps, not left in Settings (ST-77)
     expect(offerCardFor({ ...input(), settings: { ...input().settings, meetingCards: { all: true, kinds: [], sites: [] } } })).toBeNull()
   })
 
-  it('turns Meetings on when setup keeps its row', () => {
-    const plan = { destinations: { chats: true, meetings: true } as never, showcase: [], guided: false, routines: [], skills: [], connectors: [] }
+  it('turns Meetings on when setup keeps the row you asked for', () => {
+    const plan = { destinations: { chats: true, meetings: true } as never, showcase: [], guided: false, routines: [], skills: [], connectors: [], calls: true }
     const turnOnMeetings = vi.fn()
     applyWorkspace(plan as never, { destinations: {}, routines: [] } as never, {} as never, { setDestinations: () => undefined, saveRoutine: () => undefined, turnOnMeetings })
     expect(turnOnMeetings).toHaveBeenCalledTimes(1)
     // Unticked in the review: Meetings stays off.
     applyWorkspace(plan as never, { destinations: { meetings: false }, routines: [] } as never, {} as never, { setDestinations: () => undefined, saveRoutine: () => undefined, turnOnMeetings })
+    expect(turnOnMeetings).toHaveBeenCalledTimes(1)
+    // A row there only by default (you said nothing about calls) turns nothing on.
+    applyWorkspace({ ...plan, calls: false } as never, { destinations: { meetings: true }, routines: [] } as never, {} as never, { setDestinations: () => undefined, saveRoutine: () => undefined, turnOnMeetings })
     expect(turnOnMeetings).toHaveBeenCalledTimes(1)
   })
 

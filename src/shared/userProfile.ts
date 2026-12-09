@@ -227,6 +227,8 @@ export interface WorkspacePlan {
   skills: string[]
   /** Directory connector ids: the apps you named, else (a few) for what you do. */
   connectors: string[]
+  /** ST-77: you said you have calls (the meetings interest), so keeping the Meetings row in setup's review turns Meetings on. */
+  calls: boolean
 }
 
 const INTEREST_SKILLS: Readonly<Partial<Record<Interest, readonly string[]>>> = {
@@ -298,7 +300,7 @@ export function workspacePlan(p: UserProfile, ctx: PlanContext, defaults: Readon
   const routines = p.habits.slice(0, 3).map((habit, i) => ({ id: `habit-${i}`, draft: habitRoutine(habit, ctx), habit }))
 
   if (profileIsEmpty(p)) {
-    return { destinations: { ...defaults }, showcase: ['tabs', 'meetings', 'documents', 'research', 'routines', 'memory'], guided: false, routines, skills, connectors }
+    return { destinations: { ...defaults }, showcase: ['tabs', 'meetings', 'documents', 'research', 'routines', 'memory'], guided: false, routines, skills, connectors, calls: false }
   }
 
   const destinations = Object.fromEntries(DESTINATIONS.map((d) => [d, false])) as Record<Destination, boolean>
@@ -321,5 +323,5 @@ export function workspacePlan(p: UserProfile, ctx: PlanContext, defaults: Readon
     if (routines.length > 0 || has('routines')) slides.push('routines')
     slides.push('memory')
   }
-  return { destinations, showcase: slides.slice(0, 4), guided: level === 'simple', routines, skills, connectors }
+  return { destinations, showcase: slides.slice(0, 4), guided: level === 'simple', routines, skills, connectors, calls: has('meetings') }
 }

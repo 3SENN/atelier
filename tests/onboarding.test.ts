@@ -317,4 +317,27 @@ describe('the setup conversation and your profile (ON-18)', () => {
     expect(DESTINATIONS.filter((d) => rows[d])).toEqual(['chats', 'routines', 'meetings', 'workspace'])
     expect(writes.routines).toEqual([expect.objectContaining({ name: 'Weekly review', skillId: 'weekly-review' })])
   })
+
+  it('turns Meetings on only when the review keeps a Meetings row you asked for (ST-73, ST-77)', async () => {
+    const run = async (answers: Record<string, string | string[]>, step: 'workspace' | 'launch', tick?: boolean): Promise<number> => {
+      const dir = tempDir()
+      const { deps } = profileDeps(dir)
+      const turnOnMeetings = vi.fn()
+      const store = new SetupStore({ dataDir: dir })
+      store.save({ answers, step })
+      const s = createOnboardingService({ store, host: new FakeHost(), activeCompanionId: () => 'c1', companionExists: () => true, profile: { ...deps, turnOnMeetings } })
+      const { plan } = await s.finishInterview(null)
+      s.applyPlan({ destinations: tick === undefined ? plan.destinations : { ...plan.destinations, meetings: tick }, routines: [] })
+      return turnOnMeetings.mock.calls.length
+    }
+    // Only a name: the Meetings row is there by default, but nobody said anything about calls.
+    expect(await run({ 'call-you': 'Ada' }, 'workspace')).toBe(0)
+    // Said they have calls, and kept the row.
+    expect(await run({ 'call-you': 'Ada', 'use-cases': ['meetings'] }, 'workspace')).toBe(1)
+    expect(await run({ 'call-you': 'Ada', 'use-cases': ['meetings'] }, 'workspace', false)).toBe(0)
+    // Ticked the row themselves.
+    expect(await run({ 'call-you': 'Ada', 'use-cases': ['shopping'] }, 'workspace', true)).toBe(1)
+    // Settings › You matching the sidebar after setup leaves Meetings as it is.
+    expect(await run({ 'call-you': 'Ada', 'use-cases': ['meetings'] }, 'launch')).toBe(0)
+  })
 })
