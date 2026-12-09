@@ -143,7 +143,7 @@ describe('learning from corrections (MV-17)', () => {
       platform.corrected = 'We deploy on Kubernetes.'
       await dictate('we deploy on cooper netties')
     }
-    expect(turns.learned().view().words).toEqual([{ from: 'cooper netties', to: 'Kubernetes', seen: 2 }])
+    expect(turns.learned().view().words).toEqual([{ from: 'cooper netties', to: 'Kubernetes', seen: 2, waiting: false }])
     turns.dispose()
   })
 

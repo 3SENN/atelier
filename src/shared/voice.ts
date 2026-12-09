@@ -152,11 +152,11 @@ export interface VoiceStatus {
 export const IDLE_VOICE: VoiceStatus = { enabled: false, state: 'idle', target: null, chatId: null, queued: 0, launcherOpen: false, speaking: false }
 
 
-/** MV-17: what dictation learned from corrections, for Settings › Voice. */
+/** MV-17: everything voice-learned.json keeps, for Settings › Voice: what is used, and what is still being counted. */
 export interface LearnedView {
-  /** Fixes in use: `from` as heard is typed as `to`. */
-  words: Array<{ from: string; to: string; seen: number }>
-  /** Sites whose habits hold. */
+  /** Fixes: `from` as heard is typed as `to`; `waiting` while it was seen once and isn't used yet. */
+  words: Array<{ from: string; to: string; seen: number; waiting: boolean }>
+  /** Sites with their habits; a site whose dictations don't agree on one yet has neither. */
   sites: Array<{ host: string; noFinalStop: boolean; lowerStart: boolean }>
 }
 

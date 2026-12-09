@@ -121,7 +121,7 @@ describe('the learned file', () => {
     expect(existsSync(file)).toBe(false)
     vi.advanceTimersByTime(5000)
     expect(JSON.parse(readFileSync(file, 'utf8')).words).toHaveLength(1)
-    expect(store.view().words).toEqual([{ from: 'figma', to: 'Figma', seen: 2 }])
+    expect(store.view().words).toEqual([{ from: 'figma', to: 'Figma', seen: 2, waiting: false }])
     expect(store.vocabulary()).toEqual(['Figma'])
 
     const again = new LearnStore(dir)
@@ -130,6 +130,29 @@ describe('the learned file', () => {
     again.forget({ from: 'figma', to: 'Figma' })
     again.flush()
     expect(existsSync(file)).toBe(false)
+  })
+
+  it('lists everything it keeps, what is still being counted too, so all of it can be forgotten', async () => {
+    vi.useFakeTimers()
+    dir = mkdtempSync(join(tmpdir(), 'atelier-learn-'))
+    const { LearnStore } = await import('../src/main/voice/learnStore')
+    const store = new LearnStore(dir)
+    // A fix seen once, and a site where one dictation kept its full stop: kept in the file, not used.
+    store.add({ corrections: [{ from: 'kuber netties', to: 'Kubernetes' }], finalStop: -1, lowerStart: 0 }, 'mail.example.com')
+    store.add({ corrections: [{ from: 'figma', to: 'Figma' }], finalStop: 0, lowerStart: 0 }, null)
+    store.add({ corrections: [{ from: 'figma', to: 'Figma' }], finalStop: 0, lowerStart: 0 }, null)
+    store.flush()
+    expect(store.view()).toEqual({
+      words: [
+        { from: 'figma', to: 'Figma', seen: 2, waiting: false },
+        { from: 'kuber netties', to: 'Kubernetes', seen: 1, waiting: true },
+      ],
+      sites: [{ host: 'mail.example.com', noFinalStop: false, lowerStart: false }],
+    })
+    store.forget({ host: 'mail.example.com' })
+    store.forget({ from: 'kuber netties', to: 'Kubernetes' })
+    store.flush()
+    expect(JSON.parse(readFileSync(join(dir, 'voice-learned.json'), 'utf8'))).toEqual({ words: [{ from: 'figma', to: 'Figma', seen: 2, learnedAt: expect.any(Number) }], sites: {} })
   })
 
   it('is deleted by Reset Atelier', async () => {

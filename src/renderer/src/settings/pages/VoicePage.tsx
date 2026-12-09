@@ -297,7 +297,7 @@ export function VoicePage({ settings, update, onOpenSection }: VoicePageProps): 
   )
 }
 
-/** MV-17: what dictation learned, each fix and site with Forget; nothing shows until something is learned. */
+/** MV-17: everything dictation keeps from corrections, each fix and site with Forget; nothing shows while nothing is kept. */
 function LearnedRows({ onError }: { onError(message: string): void }): ReactElement | null {
   const [learned, setLearned] = useState<LearnedView | null>(null)
   useEffect(() => {
@@ -310,7 +310,7 @@ function LearnedRows({ onError }: { onError(message: string): void }): ReactElem
   if (!learned || (learned.words.length === 0 && learned.sites.length === 0)) return null
   const forget = (what: ForgetLearned): void => void call('voice', 'forgetLearned', what).catch((err: unknown) => onError(errorText(err)))
   const habits = (s: LearnedView['sites'][number]): string =>
-    [s.noFinalStop ? t('voice.settings.habit.noFinalStop') : null, s.lowerStart ? t('voice.settings.habit.lowerStart') : null].filter(Boolean).join(', ')
+    [s.noFinalStop ? t('voice.settings.habit.noFinalStop') : null, s.lowerStart ? t('voice.settings.habit.lowerStart') : null].filter(Boolean).join(', ') || t('voice.settings.habit.none')
   return (
     <Row anchor="voice-learned" title={t('voice.settings.learned')} stack>
       <ul className="voice-settings__learned" aria-label={t('voice.settings.learned')}>
@@ -318,6 +318,7 @@ function LearnedRows({ onError }: { onError(message: string): void }): ReactElem
           <li key={`w:${w.from}:${w.to}`}>
             <span>
               {w.from} → <strong>{w.to}</strong>
+              {w.waiting && <> · {t('voice.settings.learnedWaiting')}</>}
             </span>
             <Button size="sm" variant="ghost" aria-label={t('voice.settings.learnedForgetOne', { from: w.from, to: w.to })} onClick={() => forget({ from: w.from, to: w.to })}>
               {t('voice.settings.learnedForget')}

@@ -74,13 +74,14 @@ export class LearnStore {
     this.#schedule()
   }
 
+  /** Everything the file keeps (fixes in use first, then those seen once; sites with habits first), so all of it can be seen and forgotten. */
   view(): LearnedView {
     const s = this.#load()
+    const words = s.words.map((w) => ({ from: w.from, to: w.to, seen: w.seen, waiting: w.learnedAt === null }))
+    const sites = Object.entries(s.sites).map(([host, v]) => ({ host, noFinalStop: v.stop >= HABIT_AFTER, lowerStart: v.lower >= HABIT_AFTER }))
     return {
-      words: s.words.filter((w) => w.learnedAt !== null).map((w) => ({ from: w.from, to: w.to, seen: w.seen })),
-      sites: Object.entries(s.sites)
-        .map(([host, v]) => ({ host, noFinalStop: v.stop >= HABIT_AFTER, lowerStart: v.lower >= HABIT_AFTER }))
-        .filter((h) => h.noFinalStop || h.lowerStart),
+      words: [...words.filter((w) => !w.waiting), ...words.filter((w) => w.waiting)],
+      sites: [...sites.filter((h) => h.noFinalStop || h.lowerStart), ...sites.filter((h) => !h.noFinalStop && !h.lowerStart)],
     }
   }
 
