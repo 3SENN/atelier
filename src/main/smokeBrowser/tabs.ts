@@ -245,7 +245,8 @@ const workingGlow: SmokeCheck = {
       await ctx.chrome.until(`return document.querySelector('.tabstrip [data-tab-ids="${tab.id}"] .tab__icon [data-agent-sweep]') ? true : null`, 5000, 'the arc round the strip’s favicon')
       assert(await turning('.tabstrip'), 'the arc in the strip turns')
       ctx.tabs.setAgentControlled(tab.id, false)
-      await ctx.chrome.until(`return document.querySelector('[data-agent-sweep]') ? null : true`, 5000, 'the arc gone when the work ends')
+      // Only this tab's arc: another tab in the smoke window may be driven by a chat.
+      await ctx.chrome.until(`return document.querySelector('[data-tab-ids="${tab.id}"] [data-agent-sweep]') ? null : true`, 5000, 'the arc gone when the work ends')
     } finally {
       if (ctx.tabs.find(tab.id)) {
         ctx.tabs.setNeedsInput(tab.id, false)
