@@ -10,6 +10,8 @@ import { join } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { LocalModelId, LocalModelPaths, LocalModelStatus } from '@shared/speech'
+import { mainT } from '../i18n/mainT'
+import { log } from '../log'
 
 // Atelier's own speech models (MV-19, MV-20), under userData/speech-models.
 // Nothing is downloaded until the person asks in Settings › Transcription;
@@ -18,6 +20,16 @@ import type { LocalModelId, LocalModelPaths, LocalModelStatus } from '@shared/sp
 // and only then put in place. A model counts as ready when every file is
 // there at its size and listed in verified.json, so checking is a few stats,
 // never a hash of 700 MB.
+
+/** A failure the manager names itself, in the app's language; anything else is described by modelErrorMessage. */
+class ModelError extends Error {}
+
+/** What Settings shows for a failed download or removal: the manager's own words, a full disk, or a dropped connection. */
+export function modelErrorMessage(err: unknown): string {
+  if (err instanceof ModelError) return err.message
+  if (err && typeof err === 'object' && 'code' in err && (err as { code?: unknown }).code === 'ENOSPC') return mainT('speech.model.error.disk')
+  return mainT('speech.model.error.interrupted')
+}
 
 export interface ModelFile {
   /** The name it's saved under. */
@@ -191,9 +203,11 @@ export class ModelManager {
         void this.#emit(id)
         // Cancel and Remove end it on purpose: not a failure to report.
         if (run.abort.signal.aborted) return
-        this.#failed.set(id, err instanceof Error ? err.message : String(err))
+        const message = modelErrorMessage(err)
+        if (!(err instanceof ModelError)) log.warn('speech', 'model download failed', { id, error: err instanceof Error ? err.message : String(err) })
+        this.#failed.set(id, message)
         void this.#emit(id)
-        throw err
+        throw new Error(message)
       },
     )
     this.#running.set(id, run)
@@ -218,7 +232,8 @@ export class ModelManager {
       } catch (err) {
         // Some files may be gone: what's left is checked again next time.
         this.#ready.delete(id)
-        throw new Error(`The model’s files couldn’t all be deleted (${err instanceof Error ? err.message : String(err)}). Try again in a minute.`)
+        log.warn('speech', 'model files not all deleted', { id, error: err instanceof Error ? err.message : String(err) })
+        throw new Error(mainT('speech.model.error.remove'))
       }
       this.#failed.delete(id)
       this.#ready.set(id, false)
@@ -263,7 +278,7 @@ export class ModelManager {
     let needed = 0
     for (const f of todo) needed += f.bytes - Math.min(f.bytes, await stat(join(dir, `${f.name}.part`)).then((s) => s.size, () => 0))
     const free = await (this.#deps.freeBytes ?? diskFree)(dir).catch(() => Number.POSITIVE_INFINITY)
-    if (needed + SPARE_BYTES > free) throw new Error('There isn’t enough free disk space for the model.')
+    if (needed + SPARE_BYTES > free) throw new ModelError(mainT('speech.model.error.disk'))
     const now = this.#deps.now ?? Date.now
     let lastEmit = 0
     const progress = (): void => {
@@ -291,7 +306,7 @@ export class ModelManager {
     if (have > 0) await hashFile(part, hash)
     if (have < f.bytes) {
       const res = await this.#deps.fetch(f.url, { headers: have > 0 ? { Range: `bytes=${have}-` } : {}, signal: run.abort.signal })
-      if (!res.ok || !res.body) throw new Error(`The model download failed (HTTP ${res.status}).`)
+      if (!res.ok || !res.body) throw new ModelError(mainT('speech.model.error.http', { status: res.status }))
       // A server that ignores the range sends it all again: the file starts over.
       const resumed = have > 0 && res.status === 206
       if (!resumed) {
@@ -304,7 +319,7 @@ export class ModelManager {
       const count = new Transform({
         transform(chunk: Buffer, _enc, done) {
           written += chunk.length
-          if (written > f.bytes) return done(new Error('The model download was larger than expected.'))
+          if (written > f.bytes) return done(new ModelError(mainT('speech.model.error.tooLarge')))
           digest.update(chunk)
           run.received += chunk.length
           progress()
@@ -312,7 +327,7 @@ export class ModelManager {
         },
       })
       await pipeline(Readable.fromWeb(res.body as import('node:stream/web').ReadableStream<Uint8Array>), count, createWriteStream(part, { flags: resumed ? 'a' : 'w' }), { signal: run.abort.signal })
-      if (written !== f.bytes) throw new Error('The model download stopped early.')
+      if (written !== f.bytes) throw new ModelError(mainT('speech.model.error.short'))
     } else {
       run.received += have
     }
@@ -334,5 +349,5 @@ async function check(part: string, hash: Hash, f: ModelFile): Promise<void> {
   if (hash.digest('hex') === f.sha256) return
   // A damaged download is thrown away, so the next try starts clean.
   await rm(part, { force: true })
-  throw new Error(`The downloaded ${f.name} didn’t match its checksum.`)
+  throw new ModelError(mainT('speech.model.error.checksum', { file: f.name }))
 }

@@ -34,6 +34,8 @@ import {
   type SpeechStopResult,
   type TranscriptionSettings,
 } from '@shared/speech'
+import { mainT } from '../i18n/mainT'
+import { log } from '../log'
 import type { HelperLink } from './helper'
 import type { ModelManager } from './models'
 import { lineSession } from './protocol'
@@ -84,6 +86,12 @@ export interface SpeechBrokerHost extends SpeechBroker {
 
 /** MV-19: why the model failed when the helper stopped while loading it (a crash, or this computer out of memory). */
 const HELPER_STOPPED_LOADING = 'The speech helper stopped while loading the model.'
+
+/** MV-19: what Settings says of a model that failed to load (the helper's own words go to the log). */
+function loadFailure(message: string): string {
+  log.warn('speech', 'the speech model failed to load', { error: message })
+  return message === HELPER_STOPPED_LOADING ? mainT('speech.model.error.helperStopped') : mainT('speech.model.error.load')
+}
 
 /** Telling speakers apart runs on one low-priority thread at a few times real time: the longest recording it takes (DIARIZE_MAX_MS) needs this on a slow PC. */
 const DIARIZE_TIMEOUT_MS = 60 * 60_000
@@ -538,7 +546,7 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
       const line = await startWith(model).catch(async (err: unknown) => {
         // A model that won't load: the system's engine takes over, now and until it's downloaded again.
         if (!model || !(err instanceof SpeechError) || err.code !== 'model-failed') throw err
-        deps.models?.markFailed('speech', err.message)
+        deps.models?.markFailed('speech', loadFailure(err.message))
         // A helper that stopped while loading it is started again first.
         await link.ensure()
         return startWith(null)
@@ -628,7 +636,7 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
       if (secondary) merge(s, locale, secondary, false)
       await run(model).catch(async (err: unknown) => {
         if (!model || !(err instanceof SpeechError) || err.code !== 'model-failed') throw err
-        deps.models?.markFailed('speech', err.message)
+        deps.models?.markFailed('speech', loadFailure(err.message))
         await link.ensure()
         return run(null)
       })

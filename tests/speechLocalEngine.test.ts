@@ -134,6 +134,26 @@ describe('ModelManager', () => {
     expect(await m.status('speakers')).toMatchObject({ state: 'failed' })
   })
 
+  it('says what went wrong in the app’s language, a dropped connection included', async () => {
+    const { setLanguage } = await import('../src/shared/i18n/core')
+    setLanguage('nl')
+    try {
+      const corrupt = fixture({ corrupt: true })
+      const m = new ModelManager({ dir: tempDir(), fetch: corrupt.fetch, catalog: corrupt.catalog })
+      await expect(m.download('speakers')).rejects.toThrow('b.onnx klopte niet met zijn controlesom en is weggegooid. Probeer opnieuw om hem opnieuw te downloaden.')
+      expect(await m.status('speakers')).toMatchObject({ state: 'failed', error: 'b.onnx klopte niet met zijn controlesom en is weggegooid. Probeer opnieuw om hem opnieuw te downloaden.' })
+      const offline: FetchLike = async () => {
+        throw new TypeError('net::ERR_INTERNET_DISCONNECTED')
+      }
+      const n = new ModelManager({ dir: tempDir(), fetch: offline, catalog: corrupt.catalog })
+      await expect(n.download('speakers')).rejects.toThrow(/onderbroken/)
+      const full = new ModelManager({ dir: tempDir(), fetch: corrupt.fetch, catalog: corrupt.catalog, freeBytes: async () => 0 })
+      await expect(full.download('speakers')).rejects.toThrow('Er is niet genoeg vrije schijfruimte voor het model.')
+    } finally {
+      setLanguage('en')
+    }
+  })
+
   it('stops using a model the helper couldn’t load, and removes one', async () => {
     const dir = tempDir()
     const f = fixture()
