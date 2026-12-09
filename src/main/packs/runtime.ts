@@ -490,7 +490,12 @@ export class PacksRuntime {
       connections: {
         values: (ctx) => connectionValues(this.connectionStatesOf(ctx.packId, ctx.mode, ctx.manifest)),
         origins: (ctx) => connectionAllowance(this.connectionStatesOf(ctx.packId, ctx.mode, ctx.manifest)),
-        refusal: async (ctx, url) => reachRefusalText(await requestRefusal(url, this.reachOf(ctx.packId), (h) => this.reach.where(h)), url, this.reachOf(ctx.packId)),
+        refusal: async (ctx, url, how) => {
+          const reach = this.reachOf(ctx.packId)
+          // atelier.render loads public pages only (render.ts), which a pack held to this computer or your networks never reaches.
+          if (how?.render && reach !== 'any') return reachRefusalText('reach', url, reach)
+          return reachRefusalText(await requestRefusal(url, reach, (h) => this.reach.where(h), how?.site === true), url, reach)
+        },
         setUp: (sender, ctx, id) => this.#requestConnection(sender, ctx, id),
       },
       booted: (sender, ctx) => this.#bootedPage(sender, ctx),

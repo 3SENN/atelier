@@ -11,9 +11,16 @@
 // lets a pack do and, above all, what it doesn't.
 
 import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('electron', () => ({
+  ipcMain: { handle: vi.fn(), on: vi.fn(), off: vi.fn(), removeHandler: vi.fn() },
+}))
+
 import { NO_PACK_PERMISSIONS, PACK_API, PACK_JOB_LIMITS, PACK_LIMITS, PACK_MANIFEST_FILE, describeOptional, describePackPermissions, permissionDiff, publicHostProblem, type PackManifest } from '@shared/packs'
 import { authorizeUrl } from '../src/main/connectors/oauth'
-import { packFetch, siteAllowed, type PackFetchInit } from '../src/main/packs/bridge'
+import { createBridge, packFetch, siteAllowed, type BridgeDeps, type PackContext, type PackFetchInit } from '../src/main/packs/bridge'
+import { requestRefusal } from '../src/main/packs/connections'
+import type { WebContents } from 'electron'
 import { PackJobs, readAnswer } from '../src/main/packs/jobs'
 import { validatePack, type PackFiles } from '../src/main/packs/manifest'
 import { effectiveAuth } from '../src/main/packs/signIns'
@@ -110,6 +117,22 @@ describe('websites the person names (anyHost)', () => {
     expect(headersFor).not.toHaveBeenCalled()
     expect(siteFetch.mock.calls[0]?.[1]).toMatchObject({ headers: { 'X-A': '1' } })
     await expect(packFetch({ url: 'https://other.example.nl/', init: {}, network: ['api.example.com'], sites: ['shop.example.nl'], siteFetch, doFetch: doFetch as unknown as typeof fetch, refuse })).rejects.toThrow(/not in this pack/)
+  })
+
+  it('reaches a granted site over plain http too, while a host from the list stays https', async () => {
+    const internet = async (): Promise<'internet'> => 'internet'
+    expect(await requestRefusal('http://shop.example.nl/', 'any', internet, true)).toBeNull()
+    expect(await requestRefusal('http://shop.example.nl/', 'any', internet)).toBe('insecure')
+    expect(await requestRefusal('http://shop.example.nl/', 'private', internet, true)).toBe('reach')
+    const siteFetch = vi.fn(async (url: string) => (url.startsWith('http://') ? new Response(null, { status: 301, headers: { location: 'https://shop.example.nl/' } }) : new Response('shop', { status: 200 })))
+    const refuse = (why: string): never => {
+      throw new Error(why)
+    }
+    // As the runtime checks it: the reach, with plain http allowed for a website the person named.
+    const refusal = async (url: string, site: boolean): Promise<string | null> => ((await requestRefusal(url, 'any', internet, site)) ? 'plain http only reaches this computer or a private network' : null)
+    const res = await packFetch({ url: 'http://shop.example.nl/', init: {}, network: ['api.example.com'], sites: ['shop.example.nl'], siteFetch, doFetch: vi.fn() as unknown as typeof fetch, refuse, refusal })
+    expect(res).toMatchObject({ status: 200, body: 'shop', url: 'https://shop.example.nl/' })
+    expect(siteFetch.mock.calls.map((c) => c[0])).toEqual(['http://shop.example.nl/', 'https://shop.example.nl/'])
   })
 })
 
@@ -298,5 +321,37 @@ describe('rendering pages', () => {
 
   it('is not on by default', () => {
     expect(NO_PACK_PERMISSIONS.render).toBeUndefined()
+  })
+
+  it('stays within the pack’s reach, like every other way out', async () => {
+    const check = validatePack(pack(manifest({ permissions: { network: ['api.example.com'], render: true }, optionalPermissions: { anyHost: true } })))
+    if (!check.ok) throw new Error(check.problems.join('; '))
+    const ctx: PackContext = { packId: 'web-pack', mode: 'installed', manifest: check.pack.manifest, hosts: ['shop.example.nl'] }
+    const render = vi.fn(async () => ({ url: '', status: 200, title: '', html: '', ms: 1 }))
+    let reason: string | null = null
+    const refusal = vi.fn(async () => reason)
+    const deps = {
+      contextOf: () => ctx,
+      targetFor: () => null,
+      isToolHost: () => false,
+      storage: { read: () => ({}), write: vi.fn() },
+      log: vi.fn(),
+      notify: vi.fn(),
+      ask: vi.fn(async () => ''),
+      copy: vi.fn(),
+      open: vi.fn(),
+      installedGrants: () => null,
+      connections: { values: () => [], origins: () => [], refusal, setUp: vi.fn() },
+      plugin: { render },
+    } as unknown as BridgeDeps
+    const bridge = createBridge(deps)
+    const sender = {} as WebContents
+    await bridge.run(sender, ctx, 'render', ['http://shop.example.nl/', {}])
+    expect(refusal).toHaveBeenLastCalledWith(ctx, 'http://shop.example.nl/', { site: true, render: true })
+    expect(render).toHaveBeenCalledTimes(1)
+    reason = 'shop.example.nl is on the internet, and this pack may reach only this computer.'
+    await expect(bridge.run(sender, ctx, 'render', ['https://api.example.com/', {}])).rejects.toThrow(/may reach only this computer/)
+    expect(refusal).toHaveBeenLastCalledWith(ctx, 'https://api.example.com/', { site: false, render: true })
+    expect(render).toHaveBeenCalledTimes(1)
   })
 })

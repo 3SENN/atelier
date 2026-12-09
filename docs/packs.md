@@ -293,7 +293,9 @@ const { granted } = await atelier.permissions.request({ network: ['shop.example.
   in all.
 - A granted website is reached only through `atelier.fetch` and
   `atelier.render`, never straight from the page: it isn't in the CSP or the
-  session's allowed hosts. No key, sign-in token or cookie ever goes to it.
+  session's allowed hosts. No key, sign-in token or cookie ever goes to it,
+  so plain `http://` reaches it too (a site that has no https yet), within
+  the pack's reach like any request.
 - Each request resolves the name as its connection opens and refuses an
   answer that points at this computer, a private or shared network,
   link-local, multicast or another reserved range (IPv4 and IPv6, mapped forms
@@ -317,7 +319,8 @@ must see a page the way a browser does, such as an audit checking what
 JavaScript adds.
 
 - Only pages the pack may already reach: a host in `network` or a website you
-  allowed.
+  allowed, and only within the pack's reach. It loads public pages only, so a
+  pack you hold to *This computer* or *My networks* doesn't render.
 - The window lives in a throwaway in-memory session of the pack's own: none
   of your cookies, sign-ins, storage or permissions, and what one page leaves
   behind is cleared before the next. Pop-ups, downloads, dialogs and sound are

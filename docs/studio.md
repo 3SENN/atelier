@@ -253,7 +253,7 @@ Each pack has a reach, which the person sets under **Connections** on its page o
 - **Anywhere** (the default): every host it asks for.
 
 The reach narrows everything the pack reaches: its connections and its manifest's `network` hosts,
-on every path (an app page's own requests, `atelier.fetch` and `atelier.open`). A host outside the
+on every path (an app page's own requests, `atelier.fetch`, `atelier.open` and `atelier.render`). A host outside the
 reach is left out, and the pack's page lists it under *Not reached*, with where it is. A connection
 outside it shows why and gives the page nothing.
 

@@ -94,8 +94,12 @@ export interface BridgeDeps {
   connections?: {
     values(ctx: PackContext): PackConnectionValue[]
     origins(ctx: PackContext): string[]
-    /** Why an address is outside the pack's reach (after looking its name up), or null. */
-    refusal(ctx: PackContext, url: string): Promise<string | null>
+    /**
+     * Why an address is outside the pack's reach (after looking its name up), or null. `site`: a
+     * website the person named (anyHost), which plain http may reach too; `render`: for
+     * atelier.render, which loads public pages only, so only a pack that may reach anywhere renders.
+     */
+    refusal(ctx: PackContext, url: string, how?: { site?: boolean; render?: boolean }): Promise<string | null>
     setUp(sender: WebContents, ctx: PackContext, id: string | null): Promise<{ set: boolean }>
   }
   /** A pack page just started (its preload asked for its info): an app whose required connection isn't set gets the Connect sheet. */
@@ -522,7 +526,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
           doFetch,
           refuse: (why) => refuse(ctx, op, why),
           headersFor: deps.requestHeaders ? (at, h) => deps.requestHeaders?.(ctx, at, h, init.account) ?? null : undefined,
-          refusal: deps.connections ? (at) => deps.connections?.refusal(ctx, at) ?? Promise.resolve(null) : undefined,
+          refusal: deps.connections ? (at, site) => deps.connections?.refusal(ctx, at, { site }) ?? Promise.resolve(null) : undefined,
           now,
         })
       }
@@ -531,7 +535,11 @@ export function createBridge(deps: BridgeDeps): Bridge {
         if (isTrial(ctx.mode)) return refuse(ctx, op, 'atelier.render doesn’t run before the pack is installed.')
         const [url, options] = args as [string, { timeout?: number; device?: 'desktop' | 'mobile' }]
         // Only pages it may already reach: a host from its list, or a website the person allowed.
-        if (!packFetchAllowed(networkFor(ctx), url) && !siteAllowed(ctx.hosts ?? [], url)) return refuse(ctx, op, `${hostOf(url) || 'That address'} is not a host this pack may reach.`)
+        const site = !packFetchAllowed(networkFor(ctx), url) && siteAllowed(ctx.hosts ?? [], url)
+        if (!site && !packFetchAllowed(networkFor(ctx), url)) return refuse(ctx, op, `${hostOf(url) || 'That address'} is not a host this pack may reach.`)
+        // And only within the pack's reach (docs/studio.md › Connections), like every other way out.
+        const outside = await deps.connections?.refusal(ctx, url, { site, render: true })
+        if (outside) return refuse(ctx, op, outside)
         return deps.plugin.render(ctx, url, options)
       }
       case 'jobs.run': {
@@ -874,8 +882,8 @@ export async function packFetch(input: {
   /** The headers to send to one address: the pack's keys added for their hosts (docs/apps.md › Keys); null when unchanged. */
   headersFor?(url: string, headers: Record<string, string>): Record<string, string> | null
   now?: () => number
-  /** Why an address is outside the pack's reach (docs/studio.md › Connections), or null: checked hop by hop, after its name is looked up. */
-  refusal?(url: string): Promise<string | null>
+  /** Why an address is outside the pack's reach (docs/studio.md › Connections), or null: checked hop by hop, after its name is looked up; `site` for a website the person named. */
+  refusal?(url: string, site: boolean): Promise<string | null>
 }): Promise<{ status: number; statusText: string; headers: Record<string, string>; body: string; url: string; ms: number }> {
   const now = input.now ?? Date.now
   const started = now()
@@ -898,7 +906,7 @@ export async function packFetch(input: {
       }
       return input.refuse(`${host} is not in this pack’s network permission (https only, or http on localhost).`)
     }
-    const outside = await input.refusal?.(url)
+    const outside = await input.refusal?.(url, site)
     if (outside) return input.refuse(outside)
     const send = body !== undefined && method !== 'GET' && method !== 'HEAD' ? body : undefined
     const res = site

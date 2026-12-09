@@ -312,15 +312,19 @@ export function requestAllowed(url: string, reach: PackReach, peek: PeekWhere): 
   return reachAllows(reach, where)
 }
 
-/** The same check for a request that can wait (atelier.fetch, atelier.open): why it can't go, or null. */
-export async function requestRefusal(url: string, reach: PackReach, where: (host: string) => Promise<PackAddressClass | null>): Promise<'reach' | 'insecure' | 'unknown' | null> {
+/**
+ * The same check for a request that can wait (atelier.fetch, atelier.open): why it can't go, or
+ * null. `plainOk`: a website the person named (anyHost), reached through Atelier with no keys,
+ * sign-ins or cookies, may be plain http on the internet too.
+ */
+export async function requestRefusal(url: string, reach: PackReach, where: (host: string) => Promise<PackAddressClass | null>, plainOk = false): Promise<'reach' | 'insecure' | 'unknown' | null> {
   let u: URL
   try {
     u = new URL(url)
   } catch {
     return 'unknown'
   }
-  const plain = u.protocol === 'http:' || u.protocol === 'ws:'
+  const plain = (u.protocol === 'http:' || u.protocol === 'ws:') && !plainOk
   if (!plain && reach === 'any') return null
   const at = await where(u.hostname)
   if (at === null) return 'unknown'
