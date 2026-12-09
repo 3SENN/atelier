@@ -18,6 +18,16 @@ export const AI_DESTINATIONS: readonly Destination[] = ['chats', 'routines', 'co
 /** The commands that open or talk to the companion: unavailable while AI is off (ST-71). */
 export const AI_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>(['toggle-panel', 'new-chat', 'voice-hold-to-talk'])
 
+/**
+ * ST-71: the Settings pages that only set up the companion. The nav and the
+ * command bar leave them out while AI is off (their addresses still open, and
+ * Settings › Features turns AI back on).
+ */
+export const AI_SETTINGS_PAGES: ReadonlySet<string> = new Set(['companions', 'model', 'decisions', 'permissions', 'connectors', 'memory', 'activity'])
+
+/** Settings › Features' rows that belong to AI: with AI off its section shows one line instead (ST-72). */
+export const AI_FEATURE_ROWS: ReadonlySet<string> = new Set(['features-memory', 'features-chat-tips', 'features-model', 'features-voice'])
+
 /** The feature switches, as Settings has them. */
 export interface FeatureSwitches {
   aiEnabled: boolean

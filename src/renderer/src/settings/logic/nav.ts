@@ -7,6 +7,7 @@
 // maps to a page. Pure, so the routing rules are unit-tested.
 import { t, type MessageKey } from '@shared/i18n/core'
 import { SETTINGS_ALIAS_PARENTS, SETTINGS_PAGE_ALIASES, SETTINGS_PAGES, settingsPageTitle } from '@shared/url'
+import { AI_SETTINGS_PAGES } from '@shared/features'
 
 export type SettingsPageId = (typeof SETTINGS_PAGES)[number]['id']
 
@@ -100,11 +101,8 @@ export function pageAvailable(id: SettingsPageId, built: ReadonlySet<SettingsPag
   return !only || platform === null || only.includes(platform)
 }
 
-/**
- * ST-71: the pages that only set up the companion; the nav leaves them out while AI is off (their
- * addresses still open, and Settings › Features turns AI back on).
- */
-export const AI_SETTINGS_PAGES: ReadonlySet<SettingsPageId | 'connectors'> = new Set<SettingsPageId | 'connectors'>(['companions', 'model', 'decisions', 'permissions', 'connectors', 'memory', 'activity'])
+// ST-71: the pages that only set up the companion (shared with the command bar).
+export { AI_SETTINGS_PAGES }
 
 /** The nav groups with only available pages; groups left empty are dropped. `platform` null shows every platform's rows; `ai` false leaves out the AI pages. */
 export function settingsNav(built: ReadonlySet<SettingsPageId> = BUILT_PAGES, platform: string | null = null, ai = true): NavGroup[] {

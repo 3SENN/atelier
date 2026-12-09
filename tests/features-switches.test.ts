@@ -17,6 +17,7 @@ import { AI_COMMANDS, AI_DESTINATIONS, destinationsGone, destinationsOff, destin
 import { SETTINGS_INDEX } from '@shared/settingsIndex'
 import { AI_OFF_REASON, EngineUnavailableError, createQuickModel } from '../src/main/agent/quick'
 import { CommandRegistry } from '../src/main/commands'
+import { createAddressProviders } from '../src/main/omniboxProviders'
 import { featurePolicy } from '../src/main/featurePolicy'
 import { packPolicyFrom, readPolicyValues } from '../src/main/packs/policy'
 import { SettingsStore } from '../src/main/settings'
@@ -168,6 +169,33 @@ describe('the organisation’s policy (ST-76)', () => {
     const next = new SettingsStore(dir)
     expect(next.get().aiEnabled).toBe(false)
     expect(next.view().managed).toBeUndefined()
+  })
+})
+
+describe('the command bar with AI off (ST-70, ST-71)', () => {
+  it('offers no companion command and no companion settings page', async () => {
+    const commands = new CommandRegistry()
+    commands.register('new-chat', () => undefined)
+    commands.register('find', () => undefined)
+    let ai = false
+    commands.setGate((id) => !AI_COMMANDS.has(id) || ai)
+    const sources = { settings: { get: () => ({ aiEnabled: ai, meetings: true }) }, commands, platform: 'darwin' } as never
+    const providers = createAddressProviders(sources)
+    const rows = async (provider: string, text: string): Promise<string[]> => (await providers.find((p) => p.id === provider)!.query(text, {} as never)).map((r) => r.id)
+    expect(commands.allowed('new-chat')).toBe(false)
+    expect(commands.allowed('find')).toBe(true)
+    expect(await rows('address.commands', 'new chat')).not.toContain('commands:command:new-chat')
+    expect(await rows('address.commands', 'find')).toContain('commands:command:find')
+    const settingsRows = async (text: string): Promise<string[]> => rows('address.settings', text)
+    expect((await settingsRows('quick decisions')).filter((id) => id.includes('decisions'))).toEqual([])
+    expect((await settingsRows('model and key')).filter((id) => id.endsWith(':page:model'))).toEqual([])
+    expect(await settingsRows('chat tips')).not.toContain('settings:features-chat-tips')
+    // Turning AI off itself stays findable.
+    expect(await settingsRows('turn off ai')).toContain('settings:features-ai')
+    ai = true
+    expect(commands.allowed('new-chat')).toBe(true)
+    expect(await rows('address.commands', 'new chat')).toContain('commands:command:new-chat')
+    expect(await settingsRows('model and key')).toContain('settings:page:model')
   })
 })
 

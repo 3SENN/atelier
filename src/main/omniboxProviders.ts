@@ -9,7 +9,7 @@ import { t, type MessageKey } from '@shared/i18n/core'
 import { OMNIBOX_GROUPS, frecency, matchRanges, textScore, typedForm, type OmniboxProvider, type OmniboxRow, type UniversalFilter } from '@shared/omnibox'
 import { resolveEngine, engineSearchUrl, type SearchEngineDef } from '@shared/searchEngines'
 import { SETTINGS_INDEX, settingsEntryShown, settingsRowUrl } from '@shared/settingsIndex'
-import { pageGone } from '@shared/features'
+import { AI_FEATURE_ROWS, AI_SETTINGS_PAGES, pageGone } from '@shared/features'
 import { HOLD_PREFIX, SHORTCUTS, formatKeys } from '@shared/shortcuts'
 import { INTERNAL_PAGES, SETTINGS_PAGES, chatUrl, internalPageTitle, isInternalUrl, looksLikeAddress, omniboxToUrl, parseInternalUrl, settingsPageTitle } from '@shared/url'
 import type { BookmarkStore } from './bookmarks'
@@ -115,7 +115,8 @@ function pageRows(sources: AddressSources, query: string, group: string): Omnibo
 function commandRows(sources: AddressSources, query: string, group: string): OmniboxRow[] {
   const q = query.trim()
   if (!q) return []
-  return SHORTCUTS.filter((def) => !def.accelerator.startsWith(HOLD_PREFIX) && sources.commands.has(def.id))
+  // ST-70: an off feature's commands aren't offered (New chat with AI off would do nothing).
+  return SHORTCUTS.filter((def) => !def.accelerator.startsWith(HOLD_PREFIX) && sources.commands.allowed(def.id))
     .map((def) => ({ def, title: t(def.label) }))
     .map((x) => ({ ...x, score: textScore(x.title, '', q) }))
     .filter((x) => x.score > 0)
@@ -299,8 +300,10 @@ export function createAddressProviders(sources: AddressSources): OmniboxProvider
       const rows: Array<{ row: OmniboxRow; score: number }> = []
       const now = sources.settings.get()
       for (const entry of SETTINGS_INDEX) {
-        // A row its page hides now (AI off, the top-tabs layout) would lead nowhere.
+        // A row its page hides now (AI off, the top-tabs layout) would lead nowhere. ST-71: with AI off the
+        // companion's settings pages (and Features' AI rows) aren't offered either, as in Settings' own nav.
         if (!settingsEntryShown(entry, now)) continue
+        if (!now.aiEnabled && (AI_SETTINGS_PAGES.has(entry.page) || AI_FEATURE_ROWS.has(entry.anchor))) continue
         const title = t(entry.title as MessageKey)
         const score = Math.max(textScore(title, '', q), ...entry.keywords.map((k) => (textScore(k, '', q) > 0 ? 30 : 0)))
         if (score === 0) continue
@@ -308,6 +311,7 @@ export function createAddressProviders(sources: AddressSources): OmniboxProvider
         rows.push({ score, row: { id: `settings:${entry.id}`, group: OMNIBOX_GROUPS.settings, title, subtitle: t('address.row.inSettings', { page }), icon: ICON.settings, match: matchRanges(title, q), action: { kind: 'open-internal', url: settingsRowUrl(entry) }, url: settingsRowUrl(entry) } })
       }
       for (const page of SETTINGS_PAGES) {
+        if (!ai && AI_SETTINGS_PAGES.has(page.id)) continue
         const title = settingsPageTitle(page.id)
         const score = textScore(title, '', q)
         if (score === 0) continue

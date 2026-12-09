@@ -74,6 +74,11 @@ export class CommandRegistry {
     return this.#commands.has(id)
   }
 
+  /** ST-70: registered and its feature on, so the command bar may offer it (an off feature's commands do nothing). */
+  allowed(id: CommandId): boolean {
+    return this.#commands.has(id) && this.#gate(id)
+  }
+
   /** Runs the last matching intercept, else the command. Unregistered or disabled commands do nothing. */
   async run(id: CommandId, win: WindowContext | null): Promise<boolean> {
     if (!this.#gate(id)) return false
