@@ -18,7 +18,7 @@ import { exportMeeting, meetingMarkdown, stretchPath } from '../src/main/meeting
 import { mediaTarget } from '../src/main/meetings/media'
 import { MeetingFileStore, partFile } from '../src/main/meetings/store'
 import { FileMeetingSummarizer, transcriptLines } from '../src/main/meetings/summarize'
-import { audioStretches, liveReloads, rowChange, stretchAt } from '../src/renderer/src/meetings/logic'
+import { audioStretches, liveReloads, partToTranscribe, rowChange, stretchAt } from '../src/renderer/src/meetings/logic'
 
 // Rejoining a call: a start on the same call within ten minutes of the last
 // one ending continues that meeting. Its lines run on after the earlier ones,
@@ -190,6 +190,25 @@ describe('the store continues a meeting', () => {
     s.resume(id, T0 + 60_000)
     s.setSummary(id, { title: 'Early notes', summary: 's', takeaways: [], decisions: [], actionItems: [], participants: [] })
     expect(s.get(id)).toMatchObject({ status: 'live', summary: { title: 'Early notes' } })
+  })
+
+  it('marks a rejoin that could only be recorded, so the page offers to transcribe it again', () => {
+    const s = store()
+    const id = finished(s, { audio: 10 })
+    s.setSummary(id, { title: 'Notes', summary: 's', takeaways: [], decisions: [], actionItems: [], participants: [] })
+    const r = s.resume(id, T0 + 60_000)
+    s.setAudioOnly(id, 'locale-unsupported')
+    expect(partToTranscribe(s.get(id)!)).toBeNull()
+    s.finish(id, { endedAt: T0 + 2 * 60_000, durationMs: 90_000, audio: { path: r!.audioPath, bytes: 40 }, status: 'recorded' })
+    // The meeting keeps its transcript and notes; only the rejoin's stretch is audio only.
+    expect(s.get(id)).toMatchObject({ status: 'summarized', audioOnly: null })
+    expect(partToTranscribe(s.get(id)!)).toEqual({ at: T0 + 60_000, reason: 'locale-unsupported' })
+    writeFileSync(r!.audioPath, Buffer.alloc(40))
+    expect(partToTranscribe(store().get(id)!)).toEqual({ at: T0 + 60_000, reason: 'locale-unsupported' })
+    // Transcribing again covers every stretch with audio.
+    s.replaceTranscript(id, [{ source: 'mic', text: 'First half.', startMs: 0, endMs: 50_000 }, { source: 'system', text: 'Heard now.', startMs: 61_000, endMs: 62_000 }])
+    expect(partToTranscribe(s.get(id)!)).toBeNull()
+    expect(s.get(id)?.parts?.[0]?.audioOnly).toBeUndefined()
   })
 
   it('reads a continued meeting back at start-up, and rebuilds a rejoin’s audio left in parts', () => {

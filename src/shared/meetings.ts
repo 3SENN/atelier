@@ -171,8 +171,11 @@ export interface MeetingDetail extends MeetingSummary {
   template?: MeetingTemplate
   /** Typed notes, oldest first. */
   notes?: MeetingNote[]
-  /** Stretches recorded after rejoining the same call, with their own audio (atelier-media://meeting/<id>/audio-<n>) when kept. */
-  parts?: Array<MeetingPart & { audioUrl: string | null }>
+  /**
+   * Stretches recorded after rejoining the same call, with their own audio (atelier-media://meeting/<id>/audio-<n>)
+   * when kept, and why one was recorded as audio only (it couldn't be transcribed then; Transcribe again does it).
+   */
+  parts?: Array<MeetingPart & { audioUrl: string | null; audioOnly?: AudioOnlyReason }>
   /** The language it was recorded in (BCP 47). */
   locale?: string
 }

@@ -167,6 +167,7 @@ export const meetings = {
   'meetings.notes.full': 'Deze vergadering heeft het maximale aantal notities.',
   'meetings.error.notesFull': 'Een vergadering kan maximaal {count} notities bevatten.',
   'meetings.continued': 'Voortgezet om {time}',
+  'meetings.detail.partAudioOnly': 'Nadat je om {time} weer deelnam, kon het gesprek alleen worden opgenomen, niet getranscribeerd. Transcribeer opnieuw om toe te voegen wat er toen gezegd is.',
   'meetings.speakers.numbered': 'Spreker {n}',
   'meetings.speakers.caption': 'Stemmen van de anderen, genummerd zoals ze voor het eerst te horen waren:',
   'meetings.speakers.rename': 'Naam voor spreker {n}',

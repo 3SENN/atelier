@@ -4,7 +4,7 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { MessageKey } from '@shared/i18n/core'
-import { meetingTimeline, type MeetingDetail, type MeetingKind, type MeetingNote, type MeetingPart, type MeetingStatus, type MeetingSummary, type MeetingTemplate, type TranscriptSegment } from '@shared/meetings'
+import { meetingTimeline, type AudioOnlyReason, type MeetingDetail, type MeetingKind, type MeetingNote, type MeetingPart, type MeetingStatus, type MeetingSummary, type MeetingTemplate, type TranscriptSegment } from '@shared/meetings'
 
 // Pure rules behind atelier://meetings: reading its address, labels for each
 // status, the audio clock, which transcript line is playing, how the
@@ -153,6 +153,16 @@ export function speakersView(m: Pick<MeetingDetail, 'speakers' | 'segments' | 's
   if (!speakers.done) return { voices, line: null, offer: true }
   const tooLong = audioStretches(m).some((s) => s.durationMs > maxMs)
   return { voices, line: tooLong ? 'too-long' : voices.length === 0 ? 'none' : null, offer: false }
+}
+
+/**
+ * A rejoin's stretch that could only be recorded, not transcribed (MV-23): the first one that kept its
+ * audio, so the page can say so and offer Transcribe again. Null while the meeting is busy.
+ */
+export function partToTranscribe(m: Pick<MeetingDetail, 'parts' | 'status'>): { at: number; reason: AudioOnlyReason } | null {
+  if (m.status === 'live' || m.status === 'finishing' || m.status === 'summarizing' || m.status === 'recorded') return null
+  const part = m.parts?.find((p) => p.audioOnly && p.audioUrl)
+  return part?.audioOnly ? { at: part.at, reason: part.audioOnly } : null
 }
 
 /** The transcribe action's label: the first time for audio only, again after a failure. */

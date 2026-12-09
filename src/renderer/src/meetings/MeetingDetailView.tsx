@@ -6,7 +6,7 @@
 import { useRef, useState, type ReactElement } from 'react'
 import { ArrowLeft, AudioLines, Ellipsis, FileQuestion, MessageSquarePlus, Mic, Square } from 'lucide-react'
 import { formatBytes, formatTime } from '@shared/i18n/format'
-import { DEFAULT_MEETING_TEMPLATE, type MeetingDetail, type MeetingTemplate } from '@shared/meetings'
+import { DEFAULT_MEETING_TEMPLATE, type AudioOnlyReason, type MeetingDetail, type MeetingTemplate } from '@shared/meetings'
 import { localEngineHears } from '@shared/speech'
 import { atelier, call, errorText } from '../api'
 import { useT } from '../i18n/useT'
@@ -21,7 +21,7 @@ import { SummaryCard, TemplatePicker } from './SummaryCard'
 import { SpeakerLabels, Transcript } from './Transcript'
 import { askAboutMeeting, attachToChat, deleteMeeting, exportMeetingFile, retranscribeMeeting, summarizeMeeting } from './actions'
 import { useCaptureStatus, useMeetingDetail } from './hooks'
-import { appendNotes, audioStretches, clock, rowActions, statusBadge, stretchAt, transcribeLabel } from './logic'
+import { appendNotes, audioStretches, clock, partToTranscribe, rowActions, statusBadge, stretchAt, transcribeLabel } from './logic'
 import './meetings.css'
 
 // atelier://meetings/<id> (MV-13): the notes card, the transcript as labelled
@@ -97,6 +97,7 @@ function Detail({ meeting, ai, onBack, patch }: { meeting: MeetingDetail; ai: bo
   const audioOnly = Boolean(meeting.audioOnly)
   // One player per stretch that kept audio: the meeting, then each rejoin of its call.
   const stretches = audioStretches(meeting)
+  const unheard = partToTranscribe(meeting)
   const playFrom = (ms: number): void => {
     const at = stretchAt(stretches, ms)
     const stretch = stretches[at]
@@ -265,7 +266,9 @@ function Detail({ meeting, ai, onBack, patch }: { meeting: MeetingDetail; ai: bo
         </Notice>
       )}
 
-      {meeting.status === 'recorded' && <AudioOnlyNotice meeting={meeting} transcribing={busy === 'retranscribe'} onTranscribe={() => void retranscribe()} />}
+      {meeting.status === 'recorded' && <AudioOnlyNotice meeting={meeting} reason={meeting.audioOnly ?? 'chosen'} transcribing={busy === 'retranscribe'} onTranscribe={() => void retranscribe()} />}
+      {/* MV-23: a rejoin that could only be recorded; transcribing again adds what was said then. */}
+      {unheard && <AudioOnlyNotice meeting={meeting} reason={unheard.reason} message={t('meetings.detail.partAudioOnly', { time: formatTime(unheard.at) })} transcribeLabel={t('meetings.row.retranscribe')} transcribing={busy === 'retranscribe'} onTranscribe={() => void retranscribe()} />}
 
       {!audioOnly && <SummaryCard meeting={meeting} ai={ai} busy={busy === 'summarize'} onSummarize={() => void summarize()} onTemplate={(template) => void changeTemplate(template)} />}
 
@@ -346,11 +349,13 @@ function LocalEngineOffer({ onReady }: { onReady(): void }): ReactElement | null
   )
 }
 
-/** Recorded as audio only: why, and Transcribe (after allowing Speech Recognition, when that was the reason). */
-function AudioOnlyNotice({ meeting, transcribing, onTranscribe }: { meeting: MeetingDetail; transcribing: boolean; onTranscribe(): void }): ReactElement {
+/**
+ * Recorded as audio only: why, and Transcribe (after allowing Speech Recognition, when that was the reason).
+ * A rejoin's stretch recorded that way brings its own message and Transcribe again.
+ */
+function AudioOnlyNotice({ meeting, reason, message: own, transcribeLabel: label, transcribing, onTranscribe }: { meeting: MeetingDetail; reason: AudioOnlyReason; message?: string; transcribeLabel?: string; transcribing: boolean; onTranscribe(): void }): ReactElement {
   const t = useT()
-  const reason = meeting.audioOnly ?? 'chosen'
-  const message = reason === 'speech-denied' ? t((isWindows() ? 'meetings.detail.audioOnlySpeech.win' : 'meetings.detail.audioOnlySpeech')) : reason === 'locale-unsupported' ? t((isWindows() ? 'meetings.detail.audioOnlyLocale.win' : 'meetings.detail.audioOnlyLocale')) : t('meetings.detail.audioOnly')
+  const message = own ?? (reason === 'speech-denied' ? t((isWindows() ? 'meetings.detail.audioOnlySpeech.win' : 'meetings.detail.audioOnlySpeech')) : reason === 'locale-unsupported' ? t((isWindows() ? 'meetings.detail.audioOnlyLocale.win' : 'meetings.detail.audioOnlyLocale')) : t('meetings.detail.audioOnly'))
   // macOS asks only once; after that the switch is in System Settings.
   const allowSpeech = async (): Promise<void> => {
     const now = await call('speech', 'request', 'speech').catch(() => null)
@@ -369,7 +374,7 @@ function AudioOnlyNotice({ meeting, transcribing, onTranscribe }: { meeting: Mee
           {/* MV-19 offered where it helps: the system's engine couldn't transcribe this, Atelier's own can. */}
           {isWindows() && reason !== 'chosen' && localEngineHears(meeting.locale ?? '') && <LocalEngineOffer onReady={onTranscribe} />}
           <Button size="sm" variant="secondary" loading={transcribing} onClick={onTranscribe}>
-            {t('meetings.row.transcribe')}
+            {label ?? t('meetings.row.transcribe')}
           </Button>
         </span>
       }

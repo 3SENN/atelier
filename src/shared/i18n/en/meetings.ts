@@ -164,6 +164,7 @@ export const meetings = {
   'meetings.notes.full': 'This meeting has as many notes as it can hold.',
   'meetings.error.notesFull': 'A meeting can hold up to {count} notes.',
   'meetings.continued': 'Continued at {time}',
+  'meetings.detail.partAudioOnly': 'After you rejoined at {time}, the call could only be recorded, not transcribed. Transcribe again to add what was said then.',
   'meetings.speakers.numbered': 'Speaker {n}',
   'meetings.speakers.caption': 'Voices among the others, numbered as they were first heard:',
   'meetings.speakers.rename': 'Name for speaker {n}',

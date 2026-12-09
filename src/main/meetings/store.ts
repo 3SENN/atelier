@@ -94,7 +94,7 @@ interface Meta {
   /** What the notes are written for. */
   template: MeetingTemplate
   /** Stretches recorded after rejoining the same call; stretch i's audio is partFile(i). */
-  parts: Array<{ at: number; offsetMs: number; audioBytes: number }>
+  parts: Array<{ at: number; offsetMs: number; audioBytes: number; audioOnly?: AudioOnlyReason | null }>
   /** MV-20: names given to the voices told apart, by number. */
   speakerNames: Record<string, string>
   /** MV-20: how many stretches (the meeting, then each rejoin) have had their voices told apart. */
@@ -196,7 +196,8 @@ export function readMeta(raw: unknown, id: string, labels: StoreLabels): Meta | 
       ? m.parts.slice(0, PARTS_MAX).flatMap((p: unknown) => {
           if (!p || typeof p !== 'object') return []
           const part = p as Record<string, unknown>
-          return [{ at: num(part.at), offsetMs: num(part.offsetMs), audioBytes: num(part.audioBytes) }]
+          const audioOnly = AUDIO_ONLY.includes(part.audioOnly as AudioOnlyReason) ? (part.audioOnly as AudioOnlyReason) : null
+          return [{ at: num(part.at), offsetMs: num(part.offsetMs), audioBytes: num(part.audioBytes), ...(audioOnly ? { audioOnly } : {}) }]
         })
       : [],
     speakerNames: readSpeakerNames(m.speakerNames),
@@ -492,8 +493,18 @@ export class MeetingFileStore extends EventEmitter<{ changed: [id: string]; live
 
   setAudioOnly(id: string, reason: AudioOnlyReason): void {
     const entry = this.#entries.get(id)
-    // A rejoin that can only record keeps the meeting's transcript; its audio is kept either way.
-    if (!entry || entry.meta.audioOnly === reason || entry.meta.parts.length > 0) return
+    if (!entry) return
+    // A rejoin that can only record keeps the meeting's transcript: its own stretch is the one recorded
+    // as audio only, and the page offers to transcribe it once that's possible.
+    const part = entry.meta.parts.at(-1)
+    if (part) {
+      if (part.audioOnly === reason) return
+      part.audioOnly = reason
+      this.#writeMeta(entry)
+      this.#changed(id)
+      return
+    }
+    if (entry.meta.audioOnly === reason) return
     entry.meta.audioOnly = reason
     entry.meta.recordAudio = true
     this.#writeMeta(entry)
@@ -825,8 +836,9 @@ export class MeetingFileStore extends EventEmitter<{ changed: [id: string]; live
     entry.rev = (entry.rev ?? 0) + 1
     entry.transcriptBytes = Buffer.byteLength(body)
     entry.meta.durationMs = Math.max(entry.meta.durationMs, kept.at(-1)?.endMs ?? 0)
-    // Transcribed now: no longer audio only. The new lines have no voices yet (the names given stay).
+    // Transcribed now: no longer audio only, nor any rejoin's stretch. The new lines have no voices yet (the names given stay).
     entry.meta.audioOnly = null
+    for (const part of entry.meta.parts) delete part.audioOnly
     entry.meta.diarized = 0
     entry.speakerCount = 0
     this.#search.delete(id)
@@ -937,7 +949,7 @@ export class MeetingFileStore extends EventEmitter<{ changed: [id: string]; live
       template: entry.meta.template,
       locale: entry.meta.locale,
       notes: this.#notes(entry).map((n) => ({ ...n })),
-      parts: entry.meta.parts.map((p, i) => ({ at: p.at, offsetMs: p.offsetMs, audioUrl: p.audioBytes > 0 ? `atelier-media://meeting/${id}/audio-${i + 2}` : null })),
+      parts: entry.meta.parts.map((p, i) => ({ at: p.at, offsetMs: p.offsetMs, audioUrl: p.audioBytes > 0 ? `atelier-media://meeting/${id}/audio-${i + 2}` : null, ...(p.audioOnly ? { audioOnly: p.audioOnly } : {}) })),
     }
   }
 
