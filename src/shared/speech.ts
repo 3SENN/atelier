@@ -168,11 +168,13 @@ export type HelperErrorCode =
   | 'invalid'
   /** MV-19: Atelier's own model couldn't load (damaged files, short of memory); the system engine takes over. */
   | 'model-failed'
+  /** The language has a recognizer, but it can't listen now: one that needs Apple's servers while offline, or Dictation turned off. */
+  | 'recognizer-unavailable'
   | 'failed'
 
 export const HELPER_ERROR_CODES: readonly HelperErrorCode[] = [
   'mic-denied', 'speech-denied', 'screen-denied', 'mic-busy', 'device-missing', 'locale-unsupported',
-  'no-speech', 'recording-failed', 'busy', 'invalid', 'model-failed', 'failed',
+  'no-speech', 'recording-failed', 'busy', 'invalid', 'model-failed', 'recognizer-unavailable', 'failed',
 ]
 
 /** Commands Atelier writes to the helper's stdin, one JSON object per line. */
@@ -202,6 +204,8 @@ export type HelperCommand =
   | { cmd: 'pause' }
   | { cmd: 'resume' }
   | { cmd: 'stop' }
+  /** Ends the session at once, without letting recognition finish; answers `stopped`. Only a helper whose `ready` lists 'cancel'. */
+  | { cmd: 'cancel' }
   | { cmd: 'transcribe'; session: string; path: string; locale: string; contextualStrings: string[]; model?: LocalModelPaths }
   /** MV-20: who spoke when in a recording (a helper whose `ready` lists 'diarize'); answered with `diarized`. */
   | { cmd: 'diarize'; id: string; path: string; segmentation: string; embedding: string; speakers: number | null; threshold?: number }
@@ -314,7 +318,10 @@ export interface SpeechBroker {
   status(): SpeechStatus
   /** Mic choice, vocabulary and gains come from settings.transcription. Rejects SpeechError('busy'). */
   begin(o: SpeechBeginOptions): Promise<SpeechSession>
-  permissions(): Promise<SpeechPermissions>
+  /** `screen`: the caller needs a fresh Screen Recording answer (macOS reads it when a process starts), so an idle helper may restart. */
+  permissions(o?: { screen?: boolean }): Promise<SpeechPermissions>
+  /** Starts the helper if it isn't running, so the next begin doesn't wait for it (hold-to-talk warming up). */
+  warm?(): void
   request(kind: PermissionKind): Promise<SpeechPermissions>
   devices(): Promise<AudioInputDevice[]>
   locales(): Promise<SpeechLocaleList>
@@ -386,8 +393,12 @@ export interface SpeechServices {
     locales(): Promise<SpeechLocaleList>
     /** Starts chrome-owned dictation; events arrive as 'speech-session'. Resolves to the session id. */
     startDictation(): Promise<string>
+    /** Resolves when the session has ended (its last words arrived), or rejects. */
     stop(sessionId: string): Promise<void>
+    /** Ends the session without its last words; works until it has ended, also after stop. */
     cancel(sessionId: string): void
+    /** MV-15: dictated text tidied as the voice key tidies it (spoken layout, fillers, taken-back words…), on this computer. */
+    tidy(text: string): Promise<string>
   }
   transcription: {
     /** Records a short microphone test without transcribing it (ST-21). */

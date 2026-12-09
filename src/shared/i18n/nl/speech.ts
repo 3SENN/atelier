@@ -127,6 +127,7 @@ export const speech = {
   'speech.error.deviceMissing': 'Er is geen microfoon aangesloten.',
   'speech.error.deviceFallback': 'Je gekozen microfoon is niet aangesloten, dus de systeemstandaard luistert.',
   'speech.error.localeUnsupported': 'Spraakherkenning ondersteunt deze taal niet. Kies een andere.',
+  'speech.error.recognizerUnavailable': 'Spraakherkenning voor deze taal kan nu niet luisteren. Controleer je internetverbinding, of zet Dicteren aan in Systeeminstellingen › Toetsenbord.',
   'speech.error.noSpeech': 'Er werd niets gehoord. Controleer de microfoon en het niveau ervan.',
   'speech.error.recordingFailed': 'De opname kon niet worden bewaard. Het transcript blijft bewaard.',
   'speech.error.busy': 'Er loopt al een andere opname.',

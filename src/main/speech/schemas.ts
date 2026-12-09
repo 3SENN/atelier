@@ -26,6 +26,7 @@ export const SPEECH_SCHEMAS: SchemaMap<SpeechServices> = {
     startDictation: z.tuple([]),
     stop: z.tuple([sessionId]),
     cancel: z.tuple([sessionId]),
+    tidy: z.tuple([z.string().max(20_000)]),
   },
   transcription: {
     testStart: z.tuple([]),

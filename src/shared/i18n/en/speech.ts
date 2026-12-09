@@ -140,6 +140,7 @@ export const speech = {
   'speech.error.deviceMissing': 'No microphone is connected.',
   'speech.error.deviceFallback': 'Your chosen microphone isn’t connected, so the system default is listening.',
   'speech.error.localeUnsupported': 'Speech recognition doesn’t support this language. Choose another one.',
+  'speech.error.recognizerUnavailable': 'Speech recognition for this language can’t listen right now. Check your internet connection, or turn on Dictation in System Settings › Keyboard.',
   'speech.error.noSpeech': 'Nothing was heard. Check the microphone and its level.',
   'speech.error.recordingFailed': 'The recording couldn’t be saved. The transcript is kept.',
   'speech.error.busy': 'Another recording is already running.',

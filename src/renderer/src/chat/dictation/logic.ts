@@ -82,6 +82,8 @@ export function dictationErrorCopy(code: SpeechErrorCode): ErrorCopy {
       return { message: 'meetings.dictation.error.deviceMissing', action: { kind: 'settings' } }
     case 'locale-unsupported':
       return { message: 'meetings.dictation.error.locale', action: { kind: 'settings' } }
+    case 'recognizer-unavailable':
+      return { message: 'meetings.dictation.error.recognizerUnavailable', action: { kind: 'retry' } }
     case 'no-speech':
       return { message: 'meetings.dictation.error.noSpeech', action: { kind: 'retry' } }
     case 'helper-missing':

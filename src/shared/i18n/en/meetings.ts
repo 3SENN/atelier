@@ -208,6 +208,7 @@ export const meetings = {
   'meetings.dictation.error.busy': '{brand} is already listening somewhere else. Stop that first.',
   'meetings.dictation.error.deviceMissing': 'The chosen microphone isn’t connected.',
   'meetings.dictation.error.locale': 'Speech recognition doesn’t support the chosen language. Pick another in Transcription settings.',
+  'meetings.dictation.error.recognizerUnavailable': 'Speech recognition for this language can’t listen right now. Check your internet connection, or turn on Dictation in System Settings › Keyboard.',
   'meetings.dictation.error.noSpeech': 'Nothing was heard. Try again a little closer to the microphone.',
   'meetings.dictation.error.unavailable': 'Dictation needs {brand}’s speech helper, which isn’t available on this computer.',
   'meetings.dictation.error.outdated': '{brand}’s speech helper is out of date. Reinstall {brand} to update it.',

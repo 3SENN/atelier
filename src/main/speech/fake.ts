@@ -65,6 +65,7 @@ function defaults(cmd: HelperCommand, session: string): HelperLine[] {
     case 'resume':
       return [{ type: 'resumed', session }]
     case 'stop':
+    case 'cancel':
       return [{ type: 'stopped', session, durationMs: 1000, audio: null }]
     case 'transcribe':
       return [

@@ -211,6 +211,7 @@ export const meetings = {
   'meetings.dictation.error.busy': '{brand} luistert al ergens anders. Stop dat eerst.',
   'meetings.dictation.error.deviceMissing': 'De gekozen microfoon is niet aangesloten.',
   'meetings.dictation.error.locale': 'Spraakherkenning ondersteunt de gekozen taal niet. Kies een andere in de transcriptie-instellingen.',
+  'meetings.dictation.error.recognizerUnavailable': 'Spraakherkenning voor deze taal kan nu niet luisteren. Controleer je internetverbinding, of zet Dicteren aan in Systeeminstellingen › Toetsenbord.',
   'meetings.dictation.error.noSpeech': 'Er werd niets gehoord. Probeer het opnieuw, iets dichter bij de microfoon.',
   'meetings.dictation.error.unavailable': 'Dicteren vereist de spraakhulp van {brand}, en die is niet beschikbaar op deze computer.',
   'meetings.dictation.error.outdated': 'De spraakhulp van {brand} is verouderd. Installeer {brand} opnieuw om hem bij te werken.',

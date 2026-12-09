@@ -34,6 +34,7 @@ const COPY: Record<SpeechNoticeCode, { key: MessageKey; tone: SpeechCopy['tone']
   'device-missing': { key: 'speech.error.deviceMissing', tone: 'error', action: { kind: 'choose-mic' } },
   'device-fallback': { key: 'speech.error.deviceFallback', tone: 'warning', action: { kind: 'choose-mic' } },
   'locale-unsupported': { key: 'speech.error.localeUnsupported', tone: 'error', action: { kind: 'choose-language' } },
+  'recognizer-unavailable': { key: 'speech.error.recognizerUnavailable', tone: 'error', action: { kind: 'retry' } },
   'no-speech': { key: 'speech.error.noSpeech', tone: 'warning', action: { kind: 'retry' } },
   'recording-failed': { key: 'speech.error.recordingFailed', tone: 'warning', action: null },
   busy: { key: 'speech.error.busy', tone: 'warning', action: { kind: 'retry' } },

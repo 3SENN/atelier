@@ -220,6 +220,8 @@ export function setupSpeech(ctx: AppContext): SpeechSetup {
         dictations.get(sessionId)?.cancel()
         dictations.delete(sessionId)
       },
+      // Lane F1 replaces this with the voice key's cleanDictation.
+      tidy: async (text) => text,
     },
     transcription: {
       testStart: tagged(async () => {
