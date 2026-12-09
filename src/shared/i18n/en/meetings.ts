@@ -173,6 +173,7 @@ export const meetings = {
   'meetings.speakers.none': 'No separate voices were found among the others.',
   'meetings.speakers.unavailable': 'Telling speakers apart needs the speaker models. Download them in Transcription settings.',
   'meetings.speakers.noAudio': 'This meeting kept no recording to tell the voices apart from.',
+  'meetings.speakers.noRecording': 'Voices are told apart from the recording, and this meeting kept none. Turn on Keep audio recordings to have the next ones told apart.',
   'meetings.speakers.failed': 'The voices couldn’t be told apart this time.',
   'meetings.speakers.tooLong': 'Voices are told apart in recordings of up to {minutes} minutes; longer stretches were left as they are.',
   'meetings.speakers.offerTitle': 'Tell speakers apart?',

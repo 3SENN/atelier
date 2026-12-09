@@ -128,6 +128,33 @@ export function liveReloads(current: Pick<MeetingDetail, 'status'> | null, statu
   return current !== null && current.status !== status
 }
 
+/** What the voices beside a meeting's labels show (MV-20). */
+export interface SpeakersView {
+  /** The voices told apart, 1…count. */
+  voices: number[]
+  /**
+   * The line beside them: telling them apart now; none found; a stretch too long for it was passed
+   * over (also when other stretches had voices); or this meeting kept no recording to tell them apart from.
+   */
+  line: 'running' | 'none' | 'too-long' | 'no-recording' | null
+  /** Tell speakers apart: a settled meeting with the others in it and audio not all told apart yet. */
+  offer: boolean
+}
+
+export function speakersView(m: Pick<MeetingDetail, 'speakers' | 'segments' | 'status' | 'hasAudio' | 'audioUrl' | 'parts' | 'durationMs' | 'startedAt'>, maxMs: number): SpeakersView {
+  const speakers = m.speakers
+  const voices = Array.from({ length: speakers?.count ?? 0 }, (_, i) => i + 1)
+  const others = m.segments.some((s) => s.source === 'system')
+  const settled = m.status !== 'live' && m.status !== 'finishing'
+  if (!speakers) return { voices, line: null, offer: false }
+  if (speakers.running) return { voices, line: 'running', offer: false }
+  if (!others || !settled) return { voices, line: null, offer: false }
+  if (!m.hasAudio) return { voices, line: voices.length === 0 ? 'no-recording' : null, offer: false }
+  if (!speakers.done) return { voices, line: null, offer: true }
+  const tooLong = audioStretches(m).some((s) => s.durationMs > maxMs)
+  return { voices, line: tooLong ? 'too-long' : voices.length === 0 ? 'none' : null, offer: false }
+}
+
 /** The transcribe action's label: the first time for audio only, again after a failure. */
 export function transcribeLabel(status: MeetingStatus): MessageKey {
   return status === 'recorded' ? 'meetings.row.transcribe' : 'meetings.row.retranscribe'

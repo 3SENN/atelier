@@ -14,7 +14,7 @@ import { useT } from '../i18n/useT'
 import { useEvent } from '../settings/data'
 import { isWindows } from '../system/platform'
 import { Button, InlineRename, cx, toast, useConfirm, useReducedMotion } from '../ui'
-import { activeSegment, audioStretches, clock, transcriptGroups, voiceHue } from './logic'
+import { activeSegment, clock, speakersView, transcriptGroups, voiceHue } from './logic'
 
 // The transcript as bubbles labelled by audio source (MV-13): your
 // microphone on the right, everyone else on the left, because the helper
@@ -65,10 +65,9 @@ export function SpeakerLabels({ meeting }: { meeting: MeetingDetail }): ReactEle
     }
   }
   const speakers = meeting.speakers
-  const voices = Array.from({ length: speakers?.count ?? 0 }, (_, i) => i + 1)
+  const { voices, line, offer } = speakersView(meeting, DIARIZE_MAX_MS)
   const others = meeting.segments.some((s) => s.source === 'system')
   const settled = !UNSETTLED_STATUSES.includes(meeting.status)
-  const offer = Boolean(speakers && !speakers.done && !speakers.running && meeting.hasAudio && others && settled)
   return (
     <div className="mt-speakers" role="group" aria-label={t('meetings.labels.group')}>
       <span className="mt-speakers__caption">{t('meetings.labels.caption')}</span>
@@ -87,14 +86,22 @@ export function SpeakerLabels({ meeting }: { meeting: MeetingDetail }): ReactEle
           <InlineRename value={speakers?.names[String(n)] ?? t('meetings.speakers.numbered', { n })} label={t('meetings.speakers.rename', { n })} maxLength={40} onCommit={renameVoice(n)} />
         </span>
       ))}
-      {speakers?.running ? (
+      {line === 'running' ? (
         <span className="mt-speakers__status" role="status">
           {t('meetings.speakers.running')}
         </span>
-      ) : speakers?.done && voices.length === 0 && others ? (
-        // A stretch longer than the helper takes was passed over: say that rather than "none found".
+      ) : line === 'too-long' ? (
+        // A stretch longer than the helper takes was passed over: say so, also beside the voices other stretches had.
+        <span className="mt-speakers__status">{t('meetings.speakers.tooLong', { minutes: DIARIZE_MAX_MS / 60_000 })}</span>
+      ) : line === 'none' ? (
+        <span className="mt-speakers__status">{t('meetings.speakers.none')}</span>
+      ) : line === 'no-recording' ? (
+        // Keep audio recordings is off: there was nothing to listen to.
         <span className="mt-speakers__status">
-          {audioStretches(meeting).some((s) => s.durationMs > DIARIZE_MAX_MS) ? t('meetings.speakers.tooLong', { minutes: DIARIZE_MAX_MS / 60_000 }) : t('meetings.speakers.none')}
+          {t('meetings.speakers.noRecording')}{' '}
+          <Button size="sm" variant="ghost" onClick={() => void call('pages', 'open', 'atelier://settings/transcription?highlight=transcription-record')}>
+            {t('capture.card.settings')}
+          </Button>
         </span>
       ) : null}
       {offer && (

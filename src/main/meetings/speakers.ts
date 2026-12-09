@@ -32,6 +32,9 @@ export async function separateSpeakers(store: MeetingFileStore, broker: Pick<Spe
   const speakers = segments.map((s) => s.speaker ?? null)
   let next = speakers.reduce<number>((n, s) => Math.max(n, s ?? 0), 0)
   if (from >= stretches.length) return next
+  // With no recording kept at all (Keep audio recordings off) there is nothing to listen to: nothing is
+  // marked done, so the page can say why rather than "no voices found".
+  if (!stretches.some((s) => s.audioPath)) return next
   const end = Math.max(detail.durationMs, segments.at(-1)?.endMs ?? 0)
   let tooLong = false
   for (let i = from; i < stretches.length; i++) {
@@ -111,7 +114,7 @@ export function createSpeakerSeparation(store: MeetingFileStore, broker: Pick<Sp
   return {
     run,
     after: (id) => {
-      if (!wanted()) return
+      if (!wanted() || !store.has(id) || !store.stretches(id).some((s) => s.audioPath)) return
       void run(id).catch((err: unknown) => log.warn('meetings', 'Telling speakers apart failed', { id, error: String(err) }))
     },
     wait: async (id, ms) => {

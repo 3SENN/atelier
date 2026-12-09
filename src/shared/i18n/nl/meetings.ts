@@ -176,6 +176,7 @@ export const meetings = {
   'meetings.speakers.none': 'Er zijn geen afzonderlijke stemmen gevonden bij de anderen.',
   'meetings.speakers.unavailable': 'Voor het onderscheiden van sprekers zijn de sprekermodellen nodig. Download ze in de transcriptie-instellingen.',
   'meetings.speakers.noAudio': 'Deze vergadering heeft geen opname bewaard om de stemmen in te onderscheiden.',
+  'meetings.speakers.noRecording': 'Stemmen worden onderscheiden in de opname, en deze vergadering heeft er geen bewaard. Zet Bewaar audio-opnames aan om ze bij de volgende te laten onderscheiden.',
   'meetings.speakers.failed': 'De stemmen konden deze keer niet worden onderscheiden.',
   'meetings.speakers.tooLong': 'Stemmen worden onderscheiden in opnames tot {minutes} minuten; langere stukken zijn gelaten zoals ze waren.',
   'meetings.speakers.offerTitle': 'Sprekers onderscheiden?',

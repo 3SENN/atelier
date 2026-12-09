@@ -13,7 +13,7 @@ import { meetingMarkdown } from '../src/main/meetings/export'
 import { createSpeakerSeparation, separateSpeakers } from '../src/main/meetings/speakers'
 import { MeetingFileStore } from '../src/main/meetings/store'
 import { FileMeetingSummarizer } from '../src/main/meetings/summarize'
-import { transcriptGroups, transcriptRuns, voiceHue } from '../src/renderer/src/meetings/logic'
+import { speakersView, transcriptGroups, transcriptRuns, voiceHue } from '../src/renderer/src/meetings/logic'
 
 // Who said what (MV-20) in the meetings library: the helper's turns go on
 // the others' lines per stretch of audio, numbering on after a rejoin; the
@@ -209,6 +209,50 @@ describe('separateSpeakers', () => {
     })
     expect(await separateSpeakers(s, b, id)).toBeNull()
     expect(speakersOf(s, id).every((x) => x === undefined)).toBe(true)
+  })
+})
+
+describe('what the page says beside the voices', () => {
+  it('says a meeting that kept no recording can’t have its voices told apart, instead of finding none', async () => {
+    const s = store({ speakersOn: () => true })
+    const id = meeting(s, { audio: false })
+    const b = broker()
+    // After the meeting (Keep audio recordings off): nothing to listen to, and nothing marked done.
+    const sep = createSpeakerSeparation(s, b, () => true)
+    sep.after(id)
+    expect(await separateSpeakers(s, b, id)).toBe(0)
+    expect(b.paths).toEqual([])
+    expect(s.diarizedCount(id)).toBe(0)
+    expect(speakersView(s.get(id)!, DIARIZE_MAX_MS)).toEqual({ voices: [], line: 'no-recording', offer: false })
+  })
+
+  it('says a stretch was too long to tell apart even when another stretch had voices', async () => {
+    const s = store({ speakersOn: () => true })
+    const id = meeting(s, { durationMs: DIARIZE_MAX_MS + 60_000 })
+    const r = s.resume(id, T0 + 60_000)
+    s.appendSegment(id, { source: 'system', text: 'Back again.', startMs: DIARIZE_MAX_MS + 61_000, endMs: DIARIZE_MAX_MS + 63_000 })
+    s.finish(id, { endedAt: T0 + 2 * 60_000, durationMs: DIARIZE_MAX_MS + 64_000, audio: { path: r!.audioPath, bytes: 50 }, status: 'transcribed' })
+    const b = broker(() => [{ startMs: 0, endMs: 3_000, speaker: 0 }])
+    await expect(separateSpeakers(s, b, id)).rejects.toThrow(/up to 90 minutes/)
+    expect(speakersOf(s, id)).toEqual([undefined, undefined, undefined, 1])
+    expect(speakersView(s.get(id)!, DIARIZE_MAX_MS)).toEqual({ voices: [1], line: 'too-long', offer: false })
+  })
+
+  it('offers nothing more after a rejoin that heard nothing', async () => {
+    const s = store({ speakersOn: () => true })
+    const id = meeting(s)
+    await separateSpeakers(s, broker(), id)
+    s.setSummary(id, { title: 'Planning', summary: 's', takeaways: [], decisions: [], actionItems: [], participants: [] })
+    const r = s.resume(id, T0 + 60_000)
+    s.finish(id, { endedAt: T0 + 2 * 60_000, durationMs: 20_000, audio: { path: r!.audioPath, bytes: 50 }, status: 'transcribed' })
+    expect(s.get(id)).toMatchObject({ status: 'summarized', speakers: { count: 2, done: true } })
+    expect(speakersView(s.get(id)!, DIARIZE_MAX_MS)).toMatchObject({ voices: [1, 2], line: null, offer: false })
+    // One whose earlier stretch wasn't told apart yet still offers it.
+    const other = meeting(s)
+    s.setSummary(other, { title: 'Other', summary: 's', takeaways: [], decisions: [], actionItems: [], participants: [] })
+    const r2 = s.resume(other, T0 + 60_000)
+    s.finish(other, { endedAt: T0 + 2 * 60_000, durationMs: 20_000, audio: { path: r2!.audioPath, bytes: 50 }, status: 'transcribed' })
+    expect(speakersView(s.get(other)!, DIARIZE_MAX_MS).offer).toBe(true)
   })
 })
 

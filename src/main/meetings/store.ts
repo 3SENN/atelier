@@ -517,6 +517,8 @@ export class MeetingFileStore extends EventEmitter<{ changed: [id: string]; live
       status = !heard && entry.summary ? 'summarized' : 'transcribed'
       // One that never got going (its session couldn't start) leaves no trace.
       if (!heard && r.status === 'failed' && !r.audio) meta.parts.pop()
+      // MV-20: a stretch with no lines has no voices to tell apart: done once the stretches before it are.
+      else if (!heard && meta.diarized === meta.parts.length) meta.diarized = meta.parts.length + 1
     }
     // Nothing heard at all is a failure the page can explain, not an empty meeting; an audio-only one without its audio is too.
     const empty = (status === 'transcribed' && entry.segments.length === 0) || (status === 'recorded' && meta.audioBytes === 0)
