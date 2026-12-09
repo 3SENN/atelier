@@ -23,6 +23,7 @@ All notable changes to Atelier. Versions follow [semantic versioning](https://se
 - **A calmer edge reveal.** A hidden sidebar now slides out only when the pointer rests at the left edge for a moment, so passing over it no longer opens it. Turn it off in Settings › Appearance.
 - **New tab: ask or search.** Settings › Search › New tab chooses what Enter does on a new tab.
 - **Resize handles you can find.** The edges of the sidebar and the side panel now show a small grip where you can drag to make them wider or narrower, as split view already did, and they're easier to grab. The side panel's edge, which was almost impossible to grab, now has a 14 px handle.
+- **Work you can see moving.** While your companion works in a tab, a bright arc in its colour now circles the tab’s glow in the sidebar, and its icon in the tab strip. It stops when your companion waits for you or is done, and Reduce Motion keeps the glow still.
 - **Tidy up, one click away.** A Tidy up button now sits beside Your tabs in the sidebar. It closes duplicate tabs, groups loose ones and folds away quiet groups, and clears chats you haven’t touched for an hour from the sidebar, with one Undo for all of it. Pinned and unread chats and chats that need you stay, and the rest stay in All chats. In the tab strip it’s the brush at the end.
 
 ## 1.9.1 (2026-12-04) — Your phone, linked

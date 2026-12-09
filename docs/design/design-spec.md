@@ -118,7 +118,7 @@ The window shell covers the sidebar, the toolbar, the address pill, the bookmark
 
 ### Behaviour and motion
 
-- **Still at rest.** The chrome has no ambient or idle animation, in either mode. Something moves only when state changes, briefly, and Reduce Motion removes it. The new-tab floor is static too. Ambient life belongs to the companion surfaces.
+- **Still at rest.** The chrome has no ambient or idle animation, in either mode. Something moves only when state changes, briefly, and Reduce Motion removes it. One exception is work itself: while a companion's work runs in a tab, its glow circles ([DS-26a](#ds-26a)), and stops when the work waits or ends. The new-tab floor is static too. Ambient life belongs to the companion surfaces.
 - **Sidebar show and hide** run on one shared timeline.
   - The sidebar slides as one rigid block in about 150 ms, with no overshoot. Its contents are never squeezed; they are clipped at the moving edge.
   - The sheet's edge travels the full 300 px in the same ~150 ms: ease-out on hide, ease-in-out on show. The page and pill re-centre in step with it.
@@ -383,6 +383,12 @@ The window shell covers the sidebar, the toolbar, the address pill, the bookmark
   - The glow fades in and out rather than cutting, driven by the presence store ([DS-68](#ds-68)).
   - Chrome colours never change.
   - *Files:* `styles.css`, `TabsSection.tsx`, `components/Toolbar.tsx`, `src/preload/page.ts`.
+- <a id="ds-26a"></a>**DS-26a** `shell` **Work you can see moving.**
+  - While the work runs (the tab is driven and not waiting for you), a bright arc in the companion's colour circles the glow: around the sidebar row and the pinned tile, and around the favicon's halo in the strip. It is a comet, a bright head with a fading tail, going clockwise once every 2.6 s, with a soft light of its own.
+  - Waiting for you or done, the arc goes and the still glow and the state mark stay. Reduce Motion (the system's or Atelier's) never shows the arc.
+  - It is the one loop the chrome allows ([DS-28](#ds-28)): it moves because something is happening.
+  - *Files:* `styles.css` (`.agent-sweep`), `components/sidebar/util.tsx` (`AgentSweep`, `sweeping`), `TabsSection.tsx`, `TabStrip.tsx`.
+  - *Test:* the smoke check "a tab a companion works in has its glow circling" (the arc's angle changes over time; it goes while the tab waits for you).
 - <a id="ds-27"></a>**DS-27** `shell` **Status cues.**
   - Unread and needs-input are dots, never numbers.
   - A pinned tile that needs attention pulses a warning tint.
@@ -391,7 +397,7 @@ The window shell covers the sidebar, the toolbar, the address pill, the bookmark
   - Reduce Motion keeps the marks and drops the movement.
   - *Files:* `TabsSection.tsx`, `ChatsSection.tsx`, `components/sidebar/CompanionAvatar.tsx`, `sidebar.css`.
 - <a id="ds-28"></a>**DS-28** `shell` **Still at rest.**
-  - With no state change, the chrome's frames are identical over 5 s, in light and dark mode.
+  - With no state change, the chrome's frames are identical over 5 s, in light and dark mode. A tab whose work is running is a state, not rest: its circling glow ([DS-26a](#ds-26a)) is the only exception.
   - This now includes the new tab: only the live companion's pixels may change.
   - The looping chrome cues (`agent-ring`, `side-agent`, `pop`, `zzz`, `chat-attention`) are replaced by the [DS-67](#ds-67) marks and a single bounce.
   - *Files:* `styles.css`, `components/sidebar/sidebar.css`, `components/Toolbar.tsx`, `chat/chat.css`, `components/NewTabPage.tsx`.

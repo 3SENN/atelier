@@ -61,6 +61,20 @@ export const PAGE_ICONS: Record<string, LucideIcon> = {
 }
 
 /** A tab's icon: a spinner while loading, the page icon (or Atelier's logo) for Atelier pages, else the site's favicon. */
+/** DS-26a: a tab's work is running now (a companion drives it and isn't waiting for you): only then does its glow circle. */
+export function sweeping(tab: Pick<TabInfo, 'agentControlled' | 'needsInput'>): boolean {
+  return tab.agentControlled && !tab.needsInput
+}
+
+/** DS-26a: a bright arc in the companion's colour that circles its parent (a row, a tile, a favicon) while the work runs; Reduce Motion hides it and the still glow stays. */
+export function AgentSweep(): ReactElement {
+  return (
+    <span className="agent-sweep" data-agent-sweep aria-hidden>
+      <span className="agent-sweep__arc" />
+    </span>
+  )
+}
+
 export function TabIcon({ tab, size = 16 }: { tab: TabInfo; size?: number }): ReactElement {
   const [broken, setBroken] = useState<string | null>(null)
   if (tab.loading && !parseInternalUrl(tab.url)) return <Spinner size={size - 2} />

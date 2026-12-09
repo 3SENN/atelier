@@ -218,6 +218,45 @@ const tidyUp: SmokeCheck = {
   },
 }
 
+const workingGlow: SmokeCheck = {
+  name: 'a tab a companion works in has its glow circling, in the sidebar and the strip, and still while it waits for you (DS-26a)',
+  async run(ctx) {
+    const layout = ctx.settings.get().layout
+    const tab = ctx.tabs.create('about:blank', { activate: false })
+    // The arc's angle, read twice a moment apart: different means it turns.
+    const turning = async (where: string): Promise<boolean> => {
+      const read = `const el = document.querySelector(${JSON.stringify(`${where} [data-tab-ids="${tab.id}"] [data-agent-sweep]`)}); return el ? getComputedStyle(el).getPropertyValue('--agent-sweep-angle').trim() : null`
+      const first = await ctx.chrome.js<string | null>(read)
+      await sleep(250)
+      const second = await ctx.chrome.js<string | null>(read)
+      return first !== null && second !== null && first !== second
+    }
+    try {
+      await useLayout(ctx, 'sidebar')
+      ctx.tabs.setAgentControlled(tab.id, true, null)
+      await ctx.chrome.until(`return document.querySelector('.sidebar [data-tab-ids="${tab.id}"] [data-agent-sweep]') ? true : null`, 5000, 'the arc on the row')
+      assert(await turning('.sidebar'), 'the arc on the row turns')
+      // Waiting for you: the arc goes, the still glow stays.
+      ctx.tabs.setNeedsInput(tab.id, true)
+      await ctx.chrome.until(`return document.querySelector('.sidebar [data-tab-ids="${tab.id}"] [data-agent-sweep]') ? null : true`, 5000, 'the arc gone while it waits')
+      assert(await ctx.chrome.js<boolean>(`return Boolean(document.querySelector('.sidebar [data-tab-ids="${tab.id}"].tab-row--agent'))`), 'the still glow stays while it waits')
+      ctx.tabs.setNeedsInput(tab.id, false)
+      await useLayout(ctx, 'horizontal')
+      await ctx.chrome.until(`return document.querySelector('.tabstrip [data-tab-ids="${tab.id}"] .tab__icon [data-agent-sweep]') ? true : null`, 5000, 'the arc round the strip’s favicon')
+      assert(await turning('.tabstrip'), 'the arc in the strip turns')
+      ctx.tabs.setAgentControlled(tab.id, false)
+      await ctx.chrome.until(`return document.querySelector('[data-agent-sweep]') ? null : true`, 5000, 'the arc gone when the work ends')
+    } finally {
+      if (ctx.tabs.find(tab.id)) {
+        ctx.tabs.setNeedsInput(tab.id, false)
+        ctx.tabs.setAgentControlled(tab.id, false)
+        ctx.tabs.close(tab.id)
+      }
+      await useLayout(ctx, layout)
+    }
+  },
+}
+
 /** A local page at `path` (its title and text), with `body` after it (links). */
 function fixture(ctx: SmokeContext, path: string, body = ''): string {
   ctx.server.route(path, (_req, res) => {
@@ -450,7 +489,7 @@ const closingSoon: SmokeCheck = {
   },
 }
 
-export const checks: SmokeCheck[] = [groups, selection, split, tidy, tidyUp, groupLinks, closeByAge, keepOpen, closingSoon]
+export const checks: SmokeCheck[] = [groups, selection, split, tidy, tidyUp, workingGlow, groupLinks, closeByAge, keepOpen, closingSoon]
 
 const groupColours: ShotSpec = {
   name: 'tabs-group-colours',
@@ -640,4 +679,47 @@ const keepTour: ShotSpec = {
   },
 }
 
-export const shots: ShotSpec[] = [groupColours, splitMenu, tidyTour, keepTour]
+/**
+ * DS-26a for the feature overview: a tab a companion works in, its glow
+ * circling, as frames a moment apart in the sidebar (glow-side-*) and the
+ * strip (glow-strip-*), so the movement can be seen.
+ */
+const workingGlowShots: ShotSpec = {
+  name: 'tabs-working-glow',
+  async run(ctx) {
+    const layout = ctx.settings.get().layout
+    ctx.server.route('/glow/report', (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+      res.end('<!doctype html><title>Quarterly sales report</title><h1>Quarterly sales report</h1><p>Figures for the last three months.</p>')
+    })
+    const chat = ctx.host.start('Pull the figures from the quarterly report')
+    await waitFor(() => !ctx.host.isRunning(chat), 10_000, 'the chat to settle')
+    const tab = ctx.tabs.create(`${ctx.server.http}/glow/report`, { activate: false })
+    const frames = async (prefix: string, count: number): Promise<void> => {
+      for (let i = 0; i < count; i++) {
+        await ctx.shot(`${prefix}-${String(i).padStart(2, '0')}`)
+        await sleep(90)
+      }
+    }
+    try {
+      await useLayout(ctx, 'sidebar')
+      ctx.tabs.setAgentControlled(tab.id, true, chat)
+      await ctx.chrome.until(`return document.querySelector('.sidebar [data-tab-ids="${tab.id}"] [data-agent-sweep]') ? true : null`, 5000, 'the arc on the row')
+      await sleep(400)
+      await frames('glow-side', 10)
+      await useLayout(ctx, 'horizontal')
+      await ctx.chrome.until(`return document.querySelector('.tabstrip [data-tab-ids="${tab.id}"] [data-agent-sweep]') ? true : null`, 5000, 'the arc in the strip')
+      await sleep(400)
+      await frames('glow-strip', 6)
+    } finally {
+      if (ctx.tabs.find(tab.id)) {
+        ctx.tabs.setAgentControlled(tab.id, false)
+        ctx.tabs.close(tab.id)
+      }
+      ctx.chats.remove([chat])
+      await useLayout(ctx, layout)
+    }
+  },
+}
+
+export const shots: ShotSpec[] = [groupColours, splitMenu, tidyTour, keepTour, workingGlowShots]

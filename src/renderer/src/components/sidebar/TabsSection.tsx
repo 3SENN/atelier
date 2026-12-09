@@ -22,7 +22,7 @@ import { leadId, type ListItem } from './logic/groups'
 import { chatIdOfUrl, pinnedColumns, type TabRowItem } from './logic/order'
 import { isSelected } from './logic/selection'
 import { activateTab, clearTabs, openSplitRowMenu, openTabMenu } from './tabActions'
-import { RowMark, TabIcon, agentColorVars, cssVars } from './util'
+import { AgentSweep, RowMark, TabIcon, agentColorVars, cssVars, sweeping } from './util'
 import { useClosingSoon } from './hooks'
 import { sweepable } from './logic/menus'
 import { openNewTabMenu } from './shellMenu'
@@ -193,6 +193,7 @@ function PinnedTile({ tab, active, handlers, gapBefore, dragging, draggable, foc
       className={cx('pin-tile', active && 'pin-tile--active', selected && 'pin-tile--selected', tab.needsInput && 'pin-tile--attention', tab.agentControlled && 'pin-tile--agent', gapBefore && 'pin-tile--gap-before', dragging && 'pin-tile--dragging')}
       onKeyDown={rowKeys(tab, handlers)}
     >
+      {sweeping(tab) && <AgentSweep />}
       {tab.restoring ? <Skeleton width={18} height={18} radius={5} /> : <TabIcon tab={tab} size={18} />}
       {(tab.audible || tab.muted) && (
         <span className="pin-tile__audio" aria-hidden>
@@ -394,6 +395,7 @@ function TabRow({ item, active, phase, props, handlers, gapBefore, dragging, foc
       style={agentColorVars(agentCompanion)}
       onKeyDown={rowKeys(tab, handlers)}
     >
+      {sweeping(tab) && <AgentSweep />}
       {tab.restoring ? (
         <RestoringRow />
       ) : (

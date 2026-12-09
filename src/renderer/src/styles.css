@@ -719,11 +719,84 @@ select {
   right: 4px;
 }
 
-/* A companion at work: a soft halo in its colour, still (no loop in the chrome). */
+/* A companion at work: a soft halo in its colour; while the work runs, an arc circles it (DS-26a, below). */
 .tab--agent .tab__icon {
   border-radius: 50%;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--agent-color, var(--accent)) 26%, transparent), 0 0 10px 2px color-mix(in srgb, var(--agent-color, var(--accent)) 30%, transparent);
   transition: box-shadow var(--motion-enter) var(--ease-standard);
+}
+
+/* DS-26a: while a companion's work runs, a bright arc in its colour circles
+   the glow: the sidebar row, the pinned tile, the favicon in the strip
+   (AgentSweep). Waiting for you or done, it stands still; Reduce Motion
+   removes the arc and the still glow stays. The angle is registered so the
+   gradient can turn; the mask keeps only the edge. */
+@property --agent-sweep-angle {
+  syntax: '<angle>';
+  inherits: true;
+  initial-value: 0deg;
+}
+
+.agent-sweep {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  /* The arc's own soft light, just inside and outside the edge. */
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--agent-color, var(--accent)) 75%, transparent));
+  animation:
+    agent-sweep 2.6s linear infinite,
+    agent-sweep-in var(--motion-enter) var(--ease-standard) both;
+}
+
+.agent-sweep__arc {
+  position: absolute;
+  inset: 0;
+  padding: 1.5px;
+  border-radius: inherit;
+  /* A comet: a long fading tail and a bright head, leading clockwise. */
+  background: conic-gradient(
+    from var(--agent-sweep-angle),
+    transparent 0turn 0.6turn,
+    color-mix(in srgb, var(--agent-color, var(--accent)) 85%, transparent) 0.9turn,
+    color-mix(in srgb, var(--agent-color, var(--accent)) 40%, white) 0.98turn,
+    transparent 1turn
+  );
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+}
+
+@keyframes agent-sweep {
+  to {
+    --agent-sweep-angle: 1turn;
+  }
+}
+
+@keyframes agent-sweep-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* In the strip the glow is the favicon's halo, so the arc circles that. */
+.tab__icon:has(> .agent-sweep) {
+  position: relative;
+}
+
+.tab__icon > .agent-sweep {
+  inset: -3px;
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-sweep {
+    display: none;
+  }
+}
+
+:root[data-motion='reduced'] .agent-sweep {
+  display: none;
 }
 
 .tab__icon {

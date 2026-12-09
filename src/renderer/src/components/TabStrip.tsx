@@ -28,7 +28,7 @@ import { openNewTabMenu, runShellMenu, shellMenuContext } from './sidebar/shellM
 import { useRecentTabsSwitcher } from './sidebar/switcher'
 import { activateTab, openTabMenu, runTextDrop } from './sidebar/tabActions'
 import { cardEvents, cardFor, keepFromCard, tabMark } from './sidebar/TabsSection'
-import { RowMark, TabIcon } from './sidebar/util'
+import { AgentSweep, RowMark, TabIcon, sweeping } from './sidebar/util'
 import { useClosingSoon } from './sidebar/hooks'
 
 // The horizontal layout's tab strip (SH-21). Pinned tabs are icons at the
@@ -147,7 +147,10 @@ function StripTab({ tab, props, order, gapBefore, group, dropTarget, dragActive,
       }}
       onContextMenu={(e) => void openTabMenu(e, { tab, snapshot, shown: snapshot.tabs, bookmarks, onGroupCreated })}
     >
-      <span className="tab__icon">{tab.restoring ? <Skeleton width={16} height={16} radius={4} /> : <TabIcon tab={tab} />}</span>
+      <span className="tab__icon">
+        {tab.restoring ? <Skeleton width={16} height={16} radius={4} /> : <TabIcon tab={tab} />}
+        {sweeping(tab) && <AgentSweep />}
+      </span>
       {!tab.pinned && (tab.restoring ? <Skeleton className="tab__title" width="60%" height={10} radius={5} /> : <span className="tab__title">{title}</span>)}
       <RowMark mark={mark.mark} label={mark.label} className="tab__mark" />
       <CaptureMarks tab={tab} />
