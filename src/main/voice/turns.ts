@@ -454,7 +454,7 @@ export class VoiceTurns {
       if (this.#rewriteAbort === abort) this.#rewriteAbort = null
     }
     if (!this.#current(turn.id)) return
-    const check = checkRewrite(focus.value, said, out)
+    const check = checkRewrite(focus.value, said, out, focus.length)
     try {
       if (check.ok) {
         await replaceFieldText(wc, check.text)

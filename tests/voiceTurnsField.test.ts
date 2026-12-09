@@ -136,6 +136,25 @@ function setup(o: Options = {}) {
 
 const settle = () => new Promise((r) => setTimeout(r, 10))
 
+describe('the field rewrite (MV-15)', () => {
+  it('leaves a field longer than the rewrite saw as it is: dictation is typed, an edit is set aside', async () => {
+    platform.value = 'Notes from the meeting. '.repeat(400)
+    const seen = platform.value.slice(0, 8000)
+    const edit = setup({ rewriteField: true, rewrite: async () => 'Notes from the meeting.' })
+    await edit.dictate('make this shorter')
+    expect(platform.replaced).toEqual([])
+    expect(platform.typed).toEqual([])
+    expect(edit.turns.hud()).toMatchObject({ state: 'error', error: { code: 'rewrite-unsure' } })
+    edit.turns.dispose()
+
+    const dictation = setup({ rewriteField: true, rewrite: async () => `${seen} See you then.` })
+    await dictation.dictate('see you then')
+    expect(platform.replaced).toEqual([])
+    expect(platform.typed).toEqual(['See you then'])
+    dictation.turns.dispose()
+  })
+})
+
 describe('learning from corrections (MV-17)', () => {
   it('learns a fix seen twice', async () => {
     const { turns, dictate } = setup()

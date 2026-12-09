@@ -53,6 +53,8 @@ const focusSchema = z
     // MV-15: the text around the caret, so dictation fits in (spacing, capitals); null when the field can't say.
     before: z.string().max(CARET_CONTEXT).nullable().optional(),
     after: z.string().max(CARET_CONTEXT).nullable().optional(),
+    // MV-15: the field's whole length (value stops at 20,000), so a rewrite never replaces more than it saw.
+    length: z.number().int().nonnegative().optional(),
   })
   .nullable()
 
@@ -105,7 +107,8 @@ const FOCUS_SCRIPT = `(() => {
     before = null
     after = null
   }
-  return { editable: !locked, rich: !field, value: String(field ? el.value || '' : el.innerText || '').slice(0, 20000), attrs, before, after }
+  const text = String(field ? el.value || '' : el.innerText || '')
+  return { editable: !locked, rich: !field, value: text.slice(0, 20000), attrs, before, after, length: text.length }
 })()`
 
 export interface FocusRead extends FocusInfo {
@@ -114,6 +117,8 @@ export interface FocusRead extends FocusInfo {
   /** MV-15: the text before and after the caret (or the selection), or null when the field can't say. */
   before: string | null
   after: string | null
+  /** The field's whole length, which `value` may stop short of. */
+  length: number
 }
 
 /** What has focus in `wc` (its focused frame, cross-origin frames included). Null when nothing editable, or on any failure. */
@@ -128,7 +133,7 @@ export async function readFocus(wc: WebContents): Promise<FocusRead | null> {
     const parsed = focusSchema.safeParse(raw)
     if (!parsed.success || !parsed.data) return null
     const { editable, rich, value, attrs } = parsed.data
-    return { editable: editable && (rich || (attrs !== null && isTextInput(attrs))), rich, value, attrs, before: parsed.data.before ?? null, after: parsed.data.after ?? null }
+    return { editable: editable && (rich || (attrs !== null && isTextInput(attrs))), rich, value, attrs, before: parsed.data.before ?? null, after: parsed.data.after ?? null, length: Math.max(value.length, parsed.data.length ?? 0) }
   } catch (err) {
     log.debug('voice', 'focus read failed', { error: errorMessage(err) })
     return null

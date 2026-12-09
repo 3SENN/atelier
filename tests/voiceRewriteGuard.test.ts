@@ -4,7 +4,7 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { describe, expect, it } from 'vitest'
 import type { FieldAttributes } from '../src/shared/fields'
-import { checkRewrite, fieldShape, micHint, numbersIn, REWRITE_BUDGET_MS, rewriteBudget } from '../src/main/voice/router'
+import { checkRewrite, fieldShape, micHint, numbersIn, REWRITE_BUDGET_MS, REWRITE_FIELD_MAX, rewriteBudget, rewritePrompt } from '../src/main/voice/router'
 import { reduceHud, idleHud } from '../src/main/voice/hud'
 
 // MV-15 (the rewrite guard and budget, the field's shape) and MV-18 (what the
@@ -16,6 +16,22 @@ describe('the rewrite guard', () => {
   it('lets an honest edit through', () => {
     const r = checkRewrite('We should meet on Tuesday at 3 to discuss the budget for next year.', 'make this shorter', 'Meet Tuesday at 3 about next year’s budget.')
     expect(r).toEqual({ ok: true, text: 'Meet Tuesday at 3 about next year’s budget.', append: false })
+  })
+
+  it('never replaces a field longer than the rewrite saw, and still tells dictation from an edit', () => {
+    const long = 'Notes from the meeting. '.repeat(400)
+    expect(long.length).toBeGreaterThan(REWRITE_FIELD_MAX)
+    const seen = long.slice(0, REWRITE_FIELD_MAX)
+    expect(rewritePrompt(long, 'make this shorter').prompt).toContain(seen)
+    expect(rewritePrompt(long, 'make this shorter').prompt).not.toContain(long)
+    // An edit of what it saw would cut off the rest of the field.
+    expect(checkRewrite(long, 'make this shorter', 'Notes from the meeting.')).toEqual({ ok: false, reason: 'field-too-long', append: false })
+    // What it saw with words added is dictation: typed at the caret, the field left as it is.
+    expect(checkRewrite(long, 'see you then', `${seen} See you then.`)).toEqual({ ok: false, reason: 'field-too-long', append: true })
+    // The page's field can be longer than the 20,000 characters read from it.
+    const read = 'a'.repeat(4000)
+    expect(checkRewrite(read, 'fix this', 'A'.repeat(4000), 25_000)).toMatchObject({ ok: false, reason: 'field-too-long' })
+    expect(checkRewrite(read, 'fix this', 'A'.repeat(4000), 4000)).toMatchObject({ ok: true })
   })
 
   it('takes off quotes and code fences around the reply', () => {

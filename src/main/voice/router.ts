@@ -169,7 +169,10 @@ export function fieldShape(focus: Pick<FocusInfo, 'rich' | 'attrs'> | null): { s
 
 export type RewriteCheck =
   | { ok: true; text: string; append: boolean }
-  | { ok: false; reason: 'empty' | 'preamble' | 'invented-link' | 'invented-number' | 'invented-name' | 'dropped-negation'; append: boolean }
+  | { ok: false; reason: 'empty' | 'preamble' | 'invented-link' | 'invented-number' | 'invented-name' | 'dropped-negation' | 'field-too-long'; append: boolean }
+
+/** How much of the field the rewrite sees; a longer field is never replaced by it. */
+export const REWRITE_FIELD_MAX = 8000
 
 const PREAMBLE = /^(?:sure|certainly|of course|okay|ok|here(?:'s|’s| is| are)|i(?:'ve|’ve| have) (?:rewritten|updated)|natuurlijk|zeker|prima|hier is|hierbij)\b[\s,:!.-]/i
 const LINK = /\b(?:https?:\/\/\S+|www\.\S+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|[\w-]+(?:\.[\w-]+)*\.(?:com|nl|org|net|io|be|de|eu|dev|app|ai)\b)/gi
@@ -217,12 +220,17 @@ function stripWrapping(s: string, field: string): string {
  * Whether a rewrite is safe to put in the field (Resonant's fact guard). Any
  * rewrite may not start like an assistant, add a link or address, or add a
  * number nobody said. A rewrite that only adds to the field is dictation,
- * so it also may not drop a "not" or name someone who wasn't said.
+ * so it also may not drop a "not" or name someone who wasn't said. A field
+ * longer than the rewrite saw (`length`, REWRITE_FIELD_MAX) is never
+ * replaced: the rewrite only says whether what was said is dictation.
  */
-export function checkRewrite(field: string, spoken: string, out: string): RewriteCheck {
-  const text = stripWrapping(out, field)
-  const base = field.trim()
+export function checkRewrite(field: string, spoken: string, out: string, length = field.length): RewriteCheck {
+  const whole = Math.max(length, field.length) <= REWRITE_FIELD_MAX
+  const seen = field.slice(0, REWRITE_FIELD_MAX)
+  const text = stripWrapping(out, seen)
+  const base = seen.trim()
   const append = base.length > 0 ? text.startsWith(base) : true
+  if (!whole) return { ok: false, reason: 'field-too-long', append }
   if (!text) return { ok: false, reason: 'empty', append }
   if (PREAMBLE.test(text) && !PREAMBLE.test(spoken.trim()) && !PREAMBLE.test(base)) return { ok: false, reason: 'preamble', append }
   const known = `${field}\n${spoken}`.toLowerCase()
@@ -279,6 +287,6 @@ export function rewritePrompt(current: string, spoken: string): { system: string
   return {
     system:
       `You edit the text of one form field for the person using ${BRAND_NAME}. They spoke a request out loud. If it asks for a change to the field (rewrite, shorten, translate, fix, add to it), make that change. Otherwise treat it as text to put in the field, cleaned up with sensible punctuation. Reply with the complete new text of the field and nothing else: no quotes, no notes.`,
-    prompt: `Current text of the field:\n<field>\n${current.slice(0, 8000)}\n</field>\n\nWhat they said:\n<spoken>\n${spoken.slice(0, 2000)}\n</spoken>`,
+    prompt: `Current text of the field:\n<field>\n${current.slice(0, REWRITE_FIELD_MAX)}\n</field>\n\nWhat they said:\n<spoken>\n${spoken.slice(0, 2000)}\n</spoken>`,
   }
 }
