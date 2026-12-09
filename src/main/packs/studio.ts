@@ -9,10 +9,10 @@
 // with problems keeps running the last version that had none. Edits by hand
 // are changes in the history like a companion's, and the companion hears of
 // them on its next turn.
-import { watch, type FSWatcher } from 'node:fs'
+import { existsSync, watch, type FSWatcher } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { looksLikeText } from '@shared/lineDiff'
-import { PACK_FORMAT, PACK_ID_PATTERN, PACK_MANIFEST_FILE, PACK_MANIFEST_VERSION, NO_PACK_PERMISSIONS, isPackPath, type PackManifest } from '@shared/packs'
+import { APP_PACK_LIMITS, PACK_FORMAT, PACK_ID_PATTERN, PACK_MANIFEST_FILE, PACK_MANIFEST_VERSION, NO_PACK_PERMISSIONS, isPackPath, type PackManifest } from '@shared/packs'
 import { createHash } from 'node:crypto'
 import { contentValueProblem, type PackContentValue } from '@shared/packContent'
 import { STUDIO_LIMITS, type StudioChangeAuthor, type StudioCheck, type StudioDraftView, type StudioFile, type StudioFileEntry, type StudioRun } from '@shared/studio'
@@ -518,7 +518,8 @@ export class Studio implements BuilderStudio {
    * folder with an index.html becomes an app of its own, its files under app/.
    */
   importFolder(dir: string): string {
-    const files = readPackFolder(dir)
+    // A pack's folder is held to its manifest's limits; any other becomes an app, so it gets an app's.
+    const files = readPackFolder(dir, existsSync(join(dir, PACK_MANIFEST_FILE)) ? undefined : APP_PACK_LIMITS)
     const taken = (id: string): boolean => this.#d.store.hasDraft(id) || this.#d.store.get(id) !== undefined
     const manifestData = files.get(PACK_MANIFEST_FILE)
     let id: string

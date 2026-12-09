@@ -65,8 +65,8 @@ This design makes Atelier the best place to build a pack. It has three parts:
   its content by hand. A draft whose chat still exists opens beside it as before.
 - **Add › Bring in a folder…** on the Packs page copies a folder into a new draft and opens it in
   the Studio (BS-08). A folder with an `atelier-pack.json` keeps its manifest, under a new id when
-  its own is taken. Any other folder with an `index.html` becomes an app of its own: its files go
-  under `app/`, and the inline scripts of its pages move to files beside them
+  its own is taken. Any other folder with an `index.html` becomes an app of its own, held to an
+  app's limits (5,000 files, 50 MB a file, 300 MB in all): its files go under `app/`, and the inline scripts of its pages move to files beside them
   (`index.inline-1.js`), since a pack page runs no inline script.
 
 ### The Studio pill and sheet

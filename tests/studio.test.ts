@@ -388,6 +388,19 @@ describe('bringing a folder in', () => {
     expect(store.draft(id).problems).toEqual([])
   })
 
+  it('brings in a web page’s folder with an app’s limits, not a small pack’s', () => {
+    const { studio, store } = setup()
+    const dir = join(tmp(), 'big-site')
+    mkdirSync(join(dir, 'img'), { recursive: true })
+    writeFileSync(join(dir, 'index.html'), '<!doctype html><title>Big</title>')
+    // More files than a pack without apps may hold, and one larger than its 2 MB a file.
+    for (let i = 0; i < 230; i++) writeFileSync(join(dir, 'img', `tile-${i}.png`), Buffer.from([0x89, 0x50, 0x4e, 0x47, i % 256]))
+    writeFileSync(join(dir, 'img', 'hero.jpg'), Buffer.alloc(3 * 1024 * 1024, 1))
+    const id = studio.importFolder(dir)
+    expect(store.readDraftBytes(id, 'app/img/hero.jpg')?.length).toBe(3 * 1024 * 1024)
+    expect(studio.files(id)).toHaveLength(1 + 1 + 230 + 1)
+  })
+
   it('keeps a pack folder’s manifest, under a new id when its own is taken', () => {
     const { studio, store } = setup()
     store.createDraft({ id: 'clock', name: 'Clock', description: 'Taken' })
