@@ -15,6 +15,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AgentEvent } from '@shared/ipc'
 import type { ActionKind } from '@shared/agentTools'
 import type { AddressView } from '@shared/passwords'
+import { engineReady, type EngineStatus } from '@shared/engine'
 import type { PhoneLinkAsk, PhoneLinkAskAnswer, PhoneSwitches, PhoneTaskView } from '@shared/phoneLink'
 import type { ControlSignal } from '../agent/host'
 import { transcriptOf, type QuickMessage, type QuickRequest } from '../agent/quick'
@@ -91,6 +92,20 @@ export interface FamiliesDeps {
   /** The task list changed (for Settings). */
   tasksChanged(): void
   log(level: 'info' | 'warn', message: string): void
+}
+
+/** The settings the engines offer to a phone follows. */
+type EngineSettings = { engine: string; model: string; aiEnabled: boolean }
+
+/** Whether a phone may borrow this computer's engine now: never while AI is off (ST-71), else when the engine new chats use can answer. */
+export function linkEnginesReady(settings: Pick<EngineSettings, 'aiEnabled'>, status: EngineStatus | undefined): boolean {
+  if (!settings.aiEnabled) return false
+  return status ? engineReady(status, status.engine) : false
+}
+
+/** Whether a settings change changes what a phone is offered, so it hears about it. */
+export function linkEnginesChanged(next: EngineSettings, previous: EngineSettings): boolean {
+  return next.engine !== previous.engine || next.model !== previous.model || next.aiEnabled !== previous.aiEnabled
 }
 
 /** The protocol's approval kinds, from the guard's action kinds. */

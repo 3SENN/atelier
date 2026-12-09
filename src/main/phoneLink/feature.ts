@@ -13,14 +13,13 @@ import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { Notification, app as electronApp, safeStorage } from 'electron'
 import { MODELS } from '@shared/settingsRegistry'
-import { engineReady } from '@shared/engine'
 import type { PhoneLinkAsk, PhoneLinkAskAnswer, PhoneLinkServices } from '@shared/phoneLink'
 import { registerClientTool, unregisterClientTool } from '../agent/tools/registry'
 import { mainT } from '../i18n/mainT'
 import { log } from '../log'
 import { lanServers, watchLanServers } from '../packs/serverAnnounce'
 import type { AppContext, Feature, WindowContext } from '../features/types'
-import { LinkFamiliesImpl, type LinkTab, type LinkTabs } from './families'
+import { LinkFamiliesImpl, linkEnginesChanged, linkEnginesReady, type LinkTab, type LinkTabs } from './families'
 import { PhoneLink } from './link'
 import { LINK_LIMITS, LinkError } from './protocol'
 import { PHONE_TOOLS, createPhoneTools } from './tools'
@@ -221,16 +220,13 @@ export function createPhoneLinkFeature(): Feature {
           onControl: (listener) => ctx.agent.onControl(listener),
         },
         engines: {
-          ready: () => {
-            const status = ctx.engineStatus?.()
-            return status ? engineReady(status, status.engine) : false
-          },
+          ready: () => linkEnginesReady(ctx.settings.get(), ctx.engineStatus?.()),
           models: () => [...MODELS],
           defaultModel: () => ctx.settings.get().model,
           stream: (r, onText) => ctx.quick.stream(r, onText),
           onChange: (fn) => {
-            const listener = (next: { engine: string; model: string }, previous: { engine: string; model: string }): void => {
-              if (next.engine !== previous.engine || next.model !== previous.model) fn()
+            const listener = (next: Parameters<typeof linkEnginesChanged>[0], previous: Parameters<typeof linkEnginesChanged>[1]): void => {
+              if (linkEnginesChanged(next, previous)) fn()
             }
             ctx.settings.on('changed', listener)
             return () => void ctx.settings.off('changed', listener)

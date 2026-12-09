@@ -10,7 +10,8 @@ import type { AgentEvent } from '@shared/ipc'
 import type { AddressView } from '@shared/passwords'
 import { DEFAULT_PHONE_SWITCHES, type PhoneLinkAskAnswer } from '@shared/phoneLink'
 import type { ControlSignal } from '../src/main/agent/host'
-import { LinkFamiliesImpl, approvalKind, detailsBody, quickRequestOf, type FamiliesDeps, type LinkChatSummary } from '../src/main/phoneLink/families'
+import { LinkFamiliesImpl, approvalKind, detailsBody, linkEnginesChanged, linkEnginesReady, quickRequestOf, type FamiliesDeps, type LinkChatSummary } from '../src/main/phoneLink/families'
+import type { EngineStatus } from '@shared/engine'
 import type { PhoneLink } from '../src/main/phoneLink/link'
 import type { PairedPhone } from '../src/main/phoneLink/registry'
 import type { LinkSession } from '../src/main/phoneLink/session'
@@ -332,6 +333,24 @@ describe('the borrowed engines', () => {
     const bad = exchange('POST', { messages: [] })
     await families.engines(bad.req, bad.res, '/chat/completions', phone)
     expect(bad.out.status).toBe(400)
+  })
+})
+
+describe('the borrowed engines with AI off (ST-71)', () => {
+  const status = { engine: 'api-key', apiKey: { state: 'saved' }, others: [] } as unknown as EngineStatus
+
+  it('offers no engine while AI is off, even a ready one', () => {
+    expect(linkEnginesReady({ aiEnabled: true }, status)).toBe(true)
+    expect(linkEnginesReady({ aiEnabled: false }, status)).toBe(false)
+    expect(linkEnginesReady({ aiEnabled: true }, undefined)).toBe(false)
+  })
+
+  it('tells the phone when AI goes off or comes back', () => {
+    const on = { engine: 'api-key', model: 'claude-sonnet-5-5', aiEnabled: true }
+    expect(linkEnginesChanged({ ...on, aiEnabled: false }, on)).toBe(true)
+    expect(linkEnginesChanged(on, { ...on, aiEnabled: false })).toBe(true)
+    expect(linkEnginesChanged({ ...on, model: 'other' }, on)).toBe(true)
+    expect(linkEnginesChanged({ ...on }, on)).toBe(false)
   })
 })
 
