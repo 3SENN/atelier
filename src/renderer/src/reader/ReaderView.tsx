@@ -156,6 +156,9 @@ function ReaderPage({ tab, article }: { tab: TabInfo; article: ReaderArticle }):
       reader.current = null
     }
   }, [article])
+  // A microphone opening anywhere (dictation, the voice key, quick ask, a meeting) pauses the reading: the helper
+  // has no echo cancellation, so the article would be heard as speech. Play picks up at the same word.
+  useEffect(() => atelier.onAppEvent((e) => e.type === 'voice-mic-open' && reader.current?.pause()), [])
   useEffect(() => reader.current?.setRate(settings.readerRate), [settings.readerRate, article])
   useEffect(() => reader.current?.setVoice(settings.readerVoice), [settings.readerVoice, article])
   // A language downloaded from the listen bar: once this computer passes its check, its voice reads from here on (the

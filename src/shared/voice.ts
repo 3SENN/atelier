@@ -6,6 +6,8 @@
 // Voice commands: hold-to-talk, the voice HUD and the quick-ask
 // launcher.
 
+import type { SpeechPermissions, SpeechPurpose, SpeechStatus } from './speech'
+
 export type VoiceChord = 'alt+space' | 'ctrl+alt+space' | 'ctrl+shift+space'
 export const VOICE_CHORDS: readonly VoiceChord[] = ['alt+space', 'ctrl+alt+space', 'ctrl+shift+space']
 
@@ -67,7 +69,8 @@ export function learningOn(s: { aiEnabled: boolean; voice: Pick<VoiceSettings, '
   return s.aiEnabled && s.voice.learn && !privateWindow
 }
 
-export type VoiceState = 'idle' | 'listening' | 'transcribing' | 'thinking' | 'answered' | 'speaking' | 'error'
+/** 'starting': the keys are held but the microphone isn't open yet (the helper is starting, or the last turn is finishing). */
+export type VoiceState = 'idle' | 'starting' | 'listening' | 'transcribing' | 'thinking' | 'answered' | 'speaking' | 'error'
 
 export type VoiceErrorCode =
   | 'mic-blocked'
@@ -84,11 +87,39 @@ export type VoiceErrorCode =
   | 'rewrite-slow'
   /** MV-15: an edit asked of a field longer than the rewrite sees, so the field is unchanged. */
   | 'rewrite-too-long'
+  /** The speech helper isn't in this build. */
+  | 'helper-missing'
+  /** The speech helper is older than this Atelier. */
+  | 'helper-outdated'
+  /** The speech helper stopped, or didn't answer in time. */
+  | 'helper-failed'
+  /** No speech helper for this system. */
+  | 'unsupported-platform'
+  /** Speech recognition doesn't hear the chosen language. */
+  | 'locale-unsupported'
+  /** The language has a recognizer that can't listen now (it needs the internet, or Dictation is off). */
+  | 'recognizer-unavailable'
+  /** Atelier's own speech model couldn't load. */
+  | 'model-failed'
   | 'failed'
 
-/** Errors whose words can still be copied or sent to the companion (the HUD's Copy text and Ask). */
+/** Errors whose fix is in Settings › Transcription (the language, or Atelier's own model). */
+export const TRANSCRIPTION_FIX_ERRORS: readonly VoiceErrorCode[] = ['locale-unsupported', 'recognizer-unavailable', 'model-failed']
+
+/**
+ * MV-04: errors whose words can still be sent to the companion (the HUD's Ask). Every error that kept words
+ * offers Copy text; Ask too, except when no model is ready (the companion couldn't answer either).
+ */
 export function rescuableVoiceError(code: VoiceErrorCode | null | undefined): boolean {
-  return code === 'no-field' || code === 'insert-failed' || code === 'rewrite-unsure' || code === 'rewrite-slow' || code === 'rewrite-too-long'
+  return Boolean(code) && code !== 'no-engine'
+}
+
+/** The busy holders a voice error names: the microphone is taken by another part of Atelier (a meeting is 'another-recording'). */
+export type VoiceBusyHolder = Exclude<SpeechPurpose, 'meeting'>
+
+/** Holders the HUD or the launcher can stop from their error, so the microphone is free again. */
+export function stoppableHolder(holder: SpeechPurpose | null | undefined): holder is 'dictation' | 'launcher' | 'level-test' {
+  return holder === 'dictation' || holder === 'launcher' || holder === 'level-test'
 }
 
 /** MV-18: what the levels say about a turn that heard nothing: a silent microphone, one that's too loud, or a noisy room. */
@@ -104,7 +135,8 @@ export interface HudPayload {
   /** The chat's companion; '' while it is the active one (the float follows that). */
   companionId: string
   answer: { markdown: string; citations: { title: string; url: string }[] } | null
-  error: { code: VoiceErrorCode; text?: string; hint?: MicHint } | null
+  /** `text`: the words heard (Copy text, Ask); `holder`: who has the microphone, on mic-busy. */
+  error: { code: VoiceErrorCode; text?: string; hint?: MicHint; holder?: VoiceBusyHolder } | null
   queued: number
   countdownMs: number | null
   readAloud: boolean
@@ -122,17 +154,26 @@ export interface HudPayload {
   inserted: 'typed' | 'rewritten' | null
   /** A previous answer is in the panel while this command waits behind it. */
   waiting: boolean
+  /** MV-08: the microphone dropped out; the helper is switching to another one. */
+  reconnecting: boolean
+  /** A turn with nothing to say but this: macOS just allowed the microphone (the prompt ended the hold). */
+  info: 'allowed' | null
 }
 
 /** The quick-ask launcher float's payload. */
 export interface LauncherPayload {
-  state: 'listening' | 'transcribing' | 'typing' | 'sending' | 'working' | 'error'
+  /** 'starting': opened, the microphone not open yet. */
+  state: 'starting' | 'listening' | 'transcribing' | 'typing' | 'sending' | 'working' | 'error'
   text: string
   partial: string
   /** A small JPEG data URL of the captured display, or null. */
   screenshot: string | null
   attachScreenshot: boolean
   error: VoiceErrorCode | null
+  /** Who has the microphone, on mic-busy. */
+  errorHolder: VoiceBusyHolder | null
+  /** MV-08: the microphone dropped out; the helper is switching to another one. */
+  reconnecting: boolean
   /** The screenshot could not be taken: Screen Recording is off (the chip offers to allow it). */
   screenshotBlocked: boolean
   /** It is on in System Settings but needs Atelier to restart (the chip offers Relaunch Atelier). */
@@ -147,8 +188,15 @@ export interface LauncherPayload {
 export const HUD_ACTIONS = ['dismiss', 'open-chat', 'read-aloud', 'copy', 'cancel-queued', 'switch-target', 'hover-start', 'hover-end', 'fix'] as const
 export type HudAction = (typeof HUD_ACTIONS)[number]
 
+/** Why voice can't listen (MV-01): the helper missing or outdated, no helper for this system, or a permission denied. */
+export type VoiceUnavailable = 'helper-missing' | 'helper-outdated' | 'unsupported-platform' | 'permission-denied'
+
 export interface VoiceStatus {
+  /** Hold-to-talk is on and can listen. */
   enabled: boolean
+  /** Voice can listen here; false with `unavailable` saying why. */
+  available: boolean
+  unavailable: VoiceUnavailable | null
   state: VoiceState
   /** Where the current turn goes, while one runs. */
   target: 'field' | 'companion' | null
@@ -158,8 +206,18 @@ export interface VoiceStatus {
   speaking: boolean
 }
 
-export const IDLE_VOICE: VoiceStatus = { enabled: false, state: 'idle', target: null, chatId: null, queued: 0, launcherOpen: false, speaking: false }
+export const IDLE_VOICE: VoiceStatus = { enabled: false, available: true, unavailable: null, state: 'idle', target: null, chatId: null, queued: 0, launcherOpen: false, speaking: false }
 
+/**
+ * MV-01: whether voice can listen, from the speech status and the last permissions known (null: not known yet,
+ * so assumed fine). A permission never asked about isn't denied: the first hold asks.
+ */
+export function voiceAvailability(speech: Pick<SpeechStatus, 'available' | 'reason'> | null, permissions: Pick<SpeechPermissions, 'microphone' | 'speech'> | null): { available: boolean; unavailable: VoiceUnavailable | null } {
+  if (speech && !speech.available) return { available: false, unavailable: speech.reason ?? 'helper-missing' }
+  const denied = (p: string | undefined): boolean => p === 'denied' || p === 'restricted'
+  if (permissions && (denied(permissions.microphone) || denied(permissions.speech))) return { available: false, unavailable: 'permission-denied' }
+  return { available: true, unavailable: null }
+}
 
 /** MV-17: everything voice-learned.json keeps, for Settings › Voice: what is used, and what is still being counted. */
 export interface LearnedView {
@@ -193,6 +251,8 @@ export type VoiceAppEvent =
   | { type: 'voice-open-chat'; chatId: string }
   /** DS-68: quick ask's composer as a presence input: companions in every window react to it. */
   | { type: 'quick-ask-presence'; signal: QuickAskSignal; companionId: string | null }
+  /** A microphone session started (any purpose but a file): read-aloud pauses, so it isn't heard as speech. */
+  | { type: 'voice-mic-open'; purpose: SpeechPurpose }
 
 
 /** The read-aloud modifiers a chord leaves free (Settings › Voice lists only these). */

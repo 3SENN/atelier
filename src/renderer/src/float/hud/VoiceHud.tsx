@@ -7,7 +7,7 @@ import '../../voice/floatShim'
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { ArrowRightLeft, Copy, MessageSquare, Square, Volume2, X } from 'lucide-react'
 import type { CompanionMood } from '@shared/companion'
-import { HUD_SPEECH, chordAccelerator, rescuableVoiceError, type HudAction, type HudPayload, type VoiceState } from '@shared/voice'
+import { HUD_SPEECH, TRANSCRIPTION_FIX_ERRORS, chordAccelerator, rescuableVoiceError, stoppableHolder, type HudAction, type HudPayload, type VoiceState } from '@shared/voice'
 import { t, type MessageKey } from '../../i18n/useT'
 import { formatShortcut } from '../../ui/logic/shortcut'
 import { useMotion } from '../../ui/motion'
@@ -30,6 +30,7 @@ const THINKING_STEP_MS = 1800
 
 const MOODS: Record<VoiceState, CompanionMood> = {
   idle: 'idle',
+  starting: 'listening',
   listening: 'listening',
   transcribing: 'thinking',
   thinking: 'thinking',
@@ -42,6 +43,19 @@ const FIXES: Partial<Record<string, MessageKey>> = {
   'mic-blocked': 'voice.fix.mic-blocked',
   'no-engine': 'voice.fix.no-engine',
   'another-recording': 'voice.fix.another-recording',
+  ...Object.fromEntries(TRANSCRIPTION_FIX_ERRORS.map((code) => [code, 'voice.fix.openTranscription' as MessageKey])),
+}
+
+/** An error's own action: the table above, or Stop for what holds the microphone (dictation, quick ask, the mic test). */
+function fixFor(error: NonNullable<HudPayload['error']>): MessageKey | undefined {
+  if (error.code === 'mic-busy') return stoppableHolder(error.holder) ? (`voice.fix.stop.${error.holder}` as MessageKey) : undefined
+  return FIXES[error.code]
+}
+
+/** What an error says: who has the microphone on mic-busy, else the error's own words. */
+function errorText(error: HudPayload['error']): string {
+  if (error?.code === 'mic-busy' && error.holder) return t(`voice.error.busy.${error.holder}` as MessageKey)
+  return t(`voice.error.${error?.code ?? 'failed'}` as MessageKey)
 }
 
 /** A screenshot notice's way back: ask or open the pane, or relaunch once it's on. */
@@ -114,7 +128,11 @@ export function VoiceHud(): ReactElement | null {
   const keys = keysText(p.chord, mac)
 
   const status = (() => {
+    // MV-08: the helper is switching to another microphone.
+    if (p.reconnecting && (p.state === 'starting' || p.state === 'listening' || p.state === 'transcribing')) return t('voice.hud.reconnecting')
     switch (p.state) {
+      case 'starting':
+        return t('voice.hud.starting')
       case 'listening':
         return p.target === 'field' ? t('voice.hud.listeningField') : t('voice.hud.listeningCompanion', { name })
       case 'transcribing':
@@ -123,21 +141,25 @@ export function VoiceHud(): ReactElement | null {
         if (p.target === 'field') return t('voice.hud.rewriting')
         return p.waiting ? t('voice.hud.waiting') : t(THINKING_WORDS[word] ?? 'voice.hud.thinking.0')
       case 'answered':
+        if (p.info === 'allowed') return t('voice.hud.allowed', { keys })
         if (p.target === 'field') return t(p.inserted === 'rewritten' ? 'voice.hud.rewritten' : 'voice.hud.typed')
         return t('voice.hud.answered', { name })
       case 'speaking':
         return systemNote ?? t('voice.hud.speaking')
       case 'error':
-        return t(`voice.error.${p.error?.code ?? 'failed'}` as MessageKey)
+        return errorText(p.error)
       default:
         return ''
     }
   })()
 
-  const heard = p.state === 'listening' || p.state === 'transcribing' || (p.target === 'field' && p.state !== 'error') || (p.state === 'thinking' && !p.answer?.markdown)
-  const fix = p.error ? FIXES[p.error.code] : p.notice && p.target === 'companion' ? NOTICE_FIXES[p.notice] : undefined
-  const canSwitch = p.state === 'listening' || p.state === 'transcribing'
-  const canRescue = p.state === 'error' && Boolean(p.error?.text) && rescuableVoiceError(p.error?.code)
+  const hearing = p.state === 'starting' || p.state === 'listening' || p.state === 'transcribing'
+  const heard = hearing || (p.target === 'field' && p.state !== 'error') || (p.state === 'thinking' && !p.answer?.markdown)
+  const fix = p.error ? fixFor(p.error) : p.notice && p.target === 'companion' ? NOTICE_FIXES[p.notice] : undefined
+  const canSwitch = hearing
+  // MV-04: words that didn't get where they were going can always be copied, and sent to the companion where that can help.
+  const canCopy = p.state === 'error' && Boolean(p.error?.text)
+  const canRescue = canCopy && rescuableVoiceError(p.error?.code)
   const ringKey = `${p.turn}:${p.state}:${p.countdownMs ?? 'none'}`
 
   return (
@@ -215,18 +237,18 @@ export function VoiceHud(): ReactElement | null {
               </button>
             )}
             {canRescue && (
-              <>
-                <button type="button" className="float-button voice-hud__action" onClick={() => act('switch-target')}>
-                  <ArrowRightLeft size={13} aria-hidden="true" />
-                  {t('voice.hud.toCompanion', { name })}
-                </button>
-                <button type="button" className="float-button voice-hud__action" onClick={() => act('copy')}>
-                  <Copy size={13} aria-hidden="true" />
-                  {t('voice.hud.copy')}
-                </button>
-              </>
+              <button type="button" className="float-button voice-hud__action" onClick={() => act('switch-target')}>
+                <ArrowRightLeft size={13} aria-hidden="true" />
+                {t('voice.hud.toCompanion', { name })}
+              </button>
             )}
-            {p.target === 'companion' && p.chatId && (p.state === 'thinking' || p.state === 'answered' || p.state === 'speaking') && (
+            {canCopy && (
+              <button type="button" className="float-button voice-hud__action" onClick={() => act('copy')}>
+                <Copy size={13} aria-hidden="true" />
+                {t('voice.hud.copy')}
+              </button>
+            )}
+            {p.target === 'companion' && p.chatId && (p.state === 'thinking' || p.state === 'answered' || p.state === 'speaking' || p.state === 'error') && (
               <button type="button" className="float-button voice-hud__action" onClick={() => act('open-chat')}>
                 <MessageSquare size={13} aria-hidden="true" />
                 {t('voice.hud.openChat')}
@@ -246,7 +268,7 @@ export function VoiceHud(): ReactElement | null {
             )}
           </div>
 
-          {(p.state === 'answered' || p.state === 'speaking') && (
+          {(p.state === 'answered' || p.state === 'speaking') && !p.info && (
             <p className="voice-hud__hint">{p.target === 'companion' ? t('voice.hud.hint', { keys }) : t('voice.hud.hintAgain', { keys })}</p>
           )}
         </div>

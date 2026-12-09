@@ -91,6 +91,7 @@ function LiveWidget({ payload }: { payload: RecordingPayload }): ReactElement {
 
   const paused = status.state === 'paused'
   const reconnecting = status.warnings.includes('interrupted')
+  const micLost = status.warnings.includes('mic-lost')
   const micOnly = status.warnings.includes('screen-missing')
   // Audio only because this Mac couldn't transcribe (not because you chose it).
   const fallback = status.audioOnly === 'speech-denied' || status.audioOnly === 'locale-unsupported' ? status.audioOnly : null
@@ -99,6 +100,7 @@ function LiveWidget({ payload }: { payload: RecordingPayload }): ReactElement {
   if (status.state === 'starting') note = t('capture.widget.starting')
   else if (status.state === 'stopping') note = t('capture.widget.finishing')
   else if (reconnecting) note = t('capture.widget.reconnecting')
+  else if (micLost) note = t('capture.widget.micLost')
   // A lid pause says why; the widget widens to fit it.
   else if (paused) note = status.pausedBy === 'lid' ? t('capture.widget.pausedLid') : t('capture.widget.paused')
 

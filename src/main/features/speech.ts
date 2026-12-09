@@ -16,6 +16,29 @@ export const speechFeature: Feature = {
     ctx.personal.broker = setup.broker
     return setup.services
   },
+  // Dictation started from a window ends with it: a window closed (or its chrome crashed) mid-dictation never runs
+  // the page's own cleanup, and would otherwise leave the microphone on and the helper busy.
+  window(win) {
+    const speech = setup?.services.speech
+    if (!speech) return
+    const started: string[] = []
+    const cancelAll = (): void => {
+      for (const id of started.splice(0)) speech.cancel(id)
+    }
+    win.window.once('closed', cancelAll)
+    win.chrome.on('render-process-gone', cancelAll)
+    return {
+      speech: {
+        startDictation: async () => {
+          const id = await speech.startDictation()
+          // Cancelling one that has ended does nothing, so only the last few are kept.
+          started.push(id)
+          if (started.length > 8) started.shift()
+          return id
+        },
+      },
+    }
+  },
   dispose() {
     setup?.dispose()
     setup = null

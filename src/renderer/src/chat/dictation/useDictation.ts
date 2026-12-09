@@ -3,258 +3,98 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { HELPER_ERROR_CODES, type SpeechErrorCode, type SpeechSessionEvent, type SpeechStatus } from '@shared/speech'
-import { atelier, call, errorText } from '../../api'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { atelier, call } from '../../api'
 import { useLatest } from '../../ui'
-import { dictationErrorCopy, permissionStep, type DictationState, type ErrorCopy } from './logic'
+import { DictationController, escapeCancels, type DictationError, type DictationPorts, type DictationView } from './machine'
 
 // Dictation over the speech helper (MV-07), for any text field in the
-// chrome: the composer, the new tab's ask field and the rating note. The
-// first use asks for microphone and speech recognition; a denial comes back
-// as an error that says how to fix it. Events arrive as 'speech-session'
-// app events for this hook's own session id.
+// chrome: the composer, the new tab's ask field, the rating note and setup.
+// The first use asks for microphone and speech recognition; a denial comes
+// back as an error that says how to fix it. Events arrive as 'speech-session'
+// app events; the rules live in machine.ts, this hook wires them to main and
+// React.
 
-export interface DictationError {
-  code: SpeechErrorCode
-  copy: ErrorCopy
-}
+export { codeFromError } from './machine'
+export type { DictationError } from './machine'
 
-export interface Dictation {
-  state: DictationState
-  /** The microphone level, 0..1, while listening. */
-  level: number
-  /** The words still being recognised. */
-  partial: string
-  /** Finished words heard so far in this session. */
-  heard: string
-  error: DictationError | null
-  /** The helper is installed and can run. */
-  available: boolean
+export interface Dictation extends DictationView {
   start(): Promise<void>
-  /** Stops listening; resolves to everything heard ('' when nothing was). */
-  stop(): Promise<string>
-  /** Stops without keeping anything. */
+  /** Stops listening; the (tidied) words go to onFinal once the last of them arrived. Resolves when it's over. */
+  stop(): Promise<void>
+  /**
+   * Stops listening and hands the words to the caller instead of onFinal
+   * ("send what you said"): '' when nothing was heard, null when nothing was
+   * running (a second Enter) or it was cancelled.
+   */
+  take(): Promise<string | null>
+  /** Stops without keeping anything (Esc, Cancel). */
   cancel(): void
   dismissError(): void
 }
 
-const EXTRA_CODES: readonly SpeechErrorCode[] = ['helper-missing', 'helper-failed', 'helper-outdated', 'unsupported-platform']
-/** How long Stop waits for the helper's last words before giving up on them. */
-const STOP_TIMEOUT_MS = 6000
-
-/** The error code inside an IPC rejection (the broker's SpeechError travels as its message). */
-export function codeFromError(err: unknown): SpeechErrorCode {
-  const text = errorText(err)
-  const codes = [...EXTRA_CODES, ...HELPER_ERROR_CODES]
-  return codes.find((c) => new RegExp(`(^|[^a-z-])${c}([^a-z-]|$)`).test(text)) ?? 'failed'
+const ports: DictationPorts = {
+  status: () => call('speech', 'status'),
+  permissions: () => call('speech', 'permissions'),
+  request: (kind) => call('speech', 'request', kind),
+  startDictation: () => call('speech', 'startDictation'),
+  stop: (id) => call('speech', 'stop', id),
+  cancel: (id) => void Promise.resolve(call('speech', 'cancel', id)).catch(() => undefined),
+  tidy: (text) => call('speech', 'tidy', text),
 }
 
-function reasonCode(status: SpeechStatus): SpeechErrorCode {
-  return status.reason ?? 'helper-missing'
-}
-
-export function useDictation(onFinal?: (text: string) => void): Dictation {
-  const [state, setState] = useState<DictationState>('idle')
-  const [level, setLevel] = useState(0)
-  const [partial, setPartial] = useState('')
-  const [heard, setHeard] = useState('')
-  const [error, setError] = useState<DictationError | null>(null)
-  const [available, setAvailable] = useState(true)
-  const session = useRef<string | null>(null)
-  const finals = useRef<string[]>([])
-  /** Events that arrived before startDictation resolved with their session's id. */
-  const early = useRef<Array<{ id: string; event: SpeechSessionEvent }>>([])
-  const stopped = useRef<((text: string) => void) | null>(null)
-  const stateRef = useRef(state)
-  stateRef.current = state
+/**
+ * `onFinal` gets the words of every session that ends (Stop, a failure that
+ * kept words, the session ending by itself), unless take() took them.
+ * `singleLine` is for an input: spoken new lines become spaces.
+ */
+export function useDictation(onFinal?: (text: string) => void, options: { singleLine?: boolean } = {}): Dictation {
   const final = useLatest(onFinal)
-
-  const fail = useCallback((code: SpeechErrorCode) => {
-    session.current = null
-    setState('error')
-    setLevel(0)
-    setPartial('')
-    setError({ code, copy: dictationErrorCopy(code) })
-  }, [])
-
-  const finish = useCallback(() => {
-    const text = finals.current.join(' ').replace(/\s+/g, ' ').trim()
-    session.current = null
-    finals.current = []
-    setState('idle')
-    setLevel(0)
-    setPartial('')
-    setHeard('')
-    const waiter = stopped.current
-    stopped.current = null
-    if (waiter) waiter(text)
-    else if (text) final.current?.(text)
-  }, [])
-
-  const handle = useCallback((event: SpeechSessionEvent) => {
-    switch (event.type) {
-      case 'level':
-        if (event.source === 'mic') setLevel(event.rms)
-        break
-      case 'partial':
-        setPartial(event.text)
-        break
-      case 'final':
-        if (event.text.trim()) finals.current.push(event.text.trim())
-        setHeard(finals.current.join(' '))
-        setPartial('')
-        break
-      case 'error':
-        if (event.fatal) {
-          const waiter = stopped.current
-          stopped.current = null
-          // Words heard before the failure still land.
-          const text = finals.current.join(' ').trim()
-          finals.current = []
-          if (waiter) waiter(text)
-          else if (text) final.current?.(text)
-          fail(event.code)
-        }
-        break
-      case 'stopped':
-        finish()
-        break
-      default:
-        break
-    }
-  }, [fail, finish])
+  const [machine] = useState(() => new DictationController(ports, { onWords: (text) => final.current?.(text), ...(options.singleLine ? { singleLine: true } : {}) }))
+  const view = useSyncExternalStore(machine.subscribe, () => machine.view)
 
   useEffect(
     () =>
       atelier.onAppEvent((e) => {
-        if (e.type === 'speech-status') setAvailable(e.status.available)
-        if (e.type !== 'speech-session' || e.purpose !== 'dictation') return
-        if (session.current === e.id) handle(e.event)
-        else if (session.current === null && stateRef.current === 'starting') early.current.push({ id: e.id, event: e.event })
+        if (e.type === 'speech-status') machine.status(e.status)
+        else if (e.type === 'speech-session') machine.event(e.id, e.purpose, e.event)
       }),
-    [handle],
+    [machine],
   )
 
   useEffect(() => {
-    void call('speech', 'status').then((s) => setAvailable(s.available), () => setAvailable(false))
-  }, [])
+    void Promise.resolve(call('speech', 'status')).then(machine.status, () => machine.status({ available: false, reason: 'helper-missing', active: null }))
+  }, [machine])
 
-  // Leaving with a session running stops it; nothing more is inserted.
-  useEffect(() => () => {
-    const id = session.current
-    session.current = null
-    // A start still in flight sees this and cancels its session when it lands,
-    // so a composer that went away never leaves the microphone on.
-    stateRef.current = 'idle'
-    if (id) void call('speech', 'cancel', id).catch(() => undefined)
-  }, [])
-
-  // Esc while listening throws the dictation away (the draft is untouched).
+  // Leaving with a session running cancels it, also one still starting; nothing more is inserted.
   useEffect(() => {
-    if (state !== 'listening') return
+    machine.revive()
+    return machine.dispose
+  }, [machine])
+
+  // A window closed or reloaded never runs React's cleanup: the page going away cancels it too, so the
+  // microphone isn't left on for a page that is gone (main also cancels a closed window's dictations).
+  useEffect(() => {
+    const leave = (): void => machine.dispose()
+    window.addEventListener('pagehide', leave)
+    return () => window.removeEventListener('pagehide', leave)
+  }, [machine])
+
+  // Esc while starting or listening throws the dictation away (the draft is untouched). It listens last, on the
+  // window, so an Esc that the @ list, a menu or a dialog handled first is left to them.
+  const active = view.state === 'starting' || view.state === 'listening'
+  useEffect(() => {
+    if (!active) return
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
+      if (!escapeCancels(e, machine.view.state)) return
       e.preventDefault()
-      e.stopPropagation()
-      cancel()
+      machine.cancel()
     }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [state])
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [active, machine])
 
-  const start = async (): Promise<void> => {
-    if (stateRef.current !== 'idle' && stateRef.current !== 'error') return
-    setError(null)
-    setState('starting')
-    stateRef.current = 'starting'
-    finals.current = []
-    early.current = []
-    try {
-      const status = await call('speech', 'status')
-      setAvailable(status.available)
-      if (!status.available) return fail(reasonCode(status))
-      // First use: ask for the microphone, then speech recognition; a denial explains where to fix it.
-      let perms = await call('speech', 'permissions')
-      for (let asked = 0; asked < 3; asked++) {
-        const step = permissionStep(perms)
-        if (step.kind === 'ok') break
-        if (step.kind === 'denied') return fail(step.what === 'microphone' ? 'mic-denied' : 'speech-denied')
-        perms = await call('speech', 'request', step.what)
-      }
-      const next = permissionStep(perms)
-      if (next.kind !== 'ok') return fail(next.what === 'microphone' ? 'mic-denied' : 'speech-denied')
-      const id = await call('speech', 'startDictation')
-      if (stateRef.current !== 'starting') {
-        // Cancelled while it started.
-        void call('speech', 'cancel', id).catch(() => undefined)
-        return
-      }
-      session.current = id
-      setState('listening')
-      stateRef.current = 'listening'
-      for (const e of early.current.splice(0)) if (e.id === id) handle(e.event)
-    } catch (err) {
-      fail(codeFromError(err))
-    }
-  }
-
-  const stop = (): Promise<string> => {
-    const id = session.current
-    if (!id || stateRef.current !== 'listening') return Promise.resolve('')
-    setState('transcribing')
-    stateRef.current = 'transcribing'
-    setLevel(0)
-    return new Promise<string>((resolve) => {
-      const timer = setTimeout(() => {
-        if (stopped.current) finish()
-      }, STOP_TIMEOUT_MS)
-      stopped.current = (text) => {
-        clearTimeout(timer)
-        resolve(text)
-      }
-      void call('speech', 'stop', id).catch((err: unknown) => {
-        if (session.current === id) {
-          const waiter = stopped.current
-          stopped.current = null
-          clearTimeout(timer)
-          const text = finals.current.join(' ').trim()
-          fail(codeFromError(err))
-          waiter?.(text)
-        }
-      })
-    })
-  }
-
-  function cancel(): void {
-    const id = session.current
-    session.current = null
-    finals.current = []
-    stopped.current?.('')
-    stopped.current = null
-    setState('idle')
-    stateRef.current = 'idle'
-    setLevel(0)
-    setPartial('')
-    setHeard('')
-    if (id) void call('speech', 'cancel', id).catch(() => undefined)
-  }
-
-  return {
-    state,
-    level,
-    partial,
-    heard,
-    error,
-    available,
-    start,
-    stop,
-    cancel,
-    dismissError: () => {
-      setError(null)
-      if (stateRef.current === 'error') setState('idle')
-    },
-  }
+  return { ...view, start: machine.start, stop: machine.stop, take: machine.take, cancel: machine.cancel, dismissError: machine.dismissError }
 }
 
 /** Runs an error's fix: open the right Privacy pane, Settings › Transcription, or try again. */

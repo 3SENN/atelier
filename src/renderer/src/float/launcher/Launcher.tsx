@@ -7,7 +7,7 @@ import '../../voice/floatShim'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 import { ArrowUp, Image, Keyboard, Mic, Square, X } from 'lucide-react'
 import type { CompanionMood } from '@shared/companion'
-import { chordAccelerator, type LauncherPayload, type VoiceErrorCode } from '@shared/voice'
+import { TRANSCRIPTION_FIX_ERRORS, chordAccelerator, stoppableHolder, type LauncherPayload, type VoiceErrorCode } from '@shared/voice'
 import { t, type MessageKey } from '../../i18n/useT'
 import { formatShortcut } from '../../ui/logic/shortcut'
 import { useMotion } from '../../ui/motion'
@@ -24,6 +24,7 @@ import { LAUNCHER_PRESENCE } from '@shared/voice'
 // stops listening (main handles that key).
 
 const MOODS: Record<LauncherPayload['state'], CompanionMood> = {
+  starting: 'listening',
   listening: 'listening',
   transcribing: 'thinking',
   typing: 'idle',
@@ -39,7 +40,16 @@ const FIXES: Partial<Record<VoiceErrorCode, MessageKey>> = {
   'recording-failed': 'voice.fix.retry',
   'no-speech': 'voice.fix.retry',
   'mic-busy': 'voice.fix.retry',
+  'helper-failed': 'voice.fix.retry',
   failed: 'voice.fix.retry',
+  ...Object.fromEntries(TRANSCRIPTION_FIX_ERRORS.map((code) => [code, 'voice.fix.openTranscription' as MessageKey])),
+}
+
+/** The error's action: Stop for what holds the microphone (dictation, the mic test), else the table above. */
+function fixFor(p: LauncherPayload): MessageKey | undefined {
+  if (!p.error) return undefined
+  if (p.error === 'mic-busy' && stoppableHolder(p.errorHolder) && p.errorHolder !== 'launcher') return `voice.fix.stop.${p.errorHolder}` as MessageKey
+  return FIXES[p.error]
 }
 
 function invoke(method: string, ...args: unknown[]): void {
@@ -71,9 +81,10 @@ export function Launcher(): ReactElement | null {
   const turn = payload?.turn ?? 0
 
   // While the recogniser drives, the input follows it; once typing, the input is yours.
+  const live = state === 'starting' || state === 'listening' || state === 'transcribing'
   useEffect(() => {
     if (!payload) return
-    if (payload.state === 'listening' || payload.state === 'transcribing') setDraft(joined(payload.text, payload.partial))
+    if (live) setDraft(joined(payload.text, payload.partial))
   }, [payload?.text, payload?.partial, state])
   // The heard text can land in the same update as the switch to typing, or just after it.
   useEffect(() => {
@@ -121,7 +132,11 @@ export function Launcher(): ReactElement | null {
     }
   }
   const status = (() => {
+    // MV-08: the helper is switching to another microphone.
+    if (p.reconnecting && live) return t('voice.hud.reconnecting')
     switch (p.state) {
+      case 'starting':
+        return t('voice.launcher.starting')
       case 'listening':
         return t('voice.launcher.listening')
       case 'transcribing':
@@ -133,10 +148,12 @@ export function Launcher(): ReactElement | null {
       case 'working':
         return t('voice.launcher.working')
       case 'error':
+        if (p.error === 'mic-busy' && p.errorHolder) return t(`voice.error.busy.${p.errorHolder}` as MessageKey)
         return t(`voice.error.${p.error ?? 'failed'}` as MessageKey)
     }
   })()
-  const fix = p.error ? FIXES[p.error] : undefined
+  const fix = fixFor(p)
+  const listening = p.state === 'starting' || p.state === 'listening'
 
   return (
     <div className="voice-float-pad">
@@ -163,7 +180,7 @@ export function Launcher(): ReactElement | null {
 
           <textarea
             ref={input}
-            className={p.state === 'listening' || p.state === 'transcribing' ? 'voice-launcher__input voice-launcher__input--live' : 'voice-launcher__input'}
+            className={live ? 'voice-launcher__input voice-launcher__input--live' : 'voice-launcher__input'}
             rows={1}
             value={draft}
             placeholder={t('voice.launcher.placeholder')}
@@ -171,7 +188,7 @@ export function Launcher(): ReactElement | null {
             readOnly={busy}
             onChange={(e) => {
               // Typing while it listens switches to typing; the words so far stay.
-              if (p.state === 'listening' || p.state === 'transcribing') invoke('launcher:type')
+              if (live) invoke('launcher:type')
               setDraft(e.target.value)
               relay({ kind: 'text', text: e.target.value })
             }}
@@ -215,7 +232,7 @@ export function Launcher(): ReactElement | null {
               </button>
             )}
             <span className="voice-launcher__spacer" />
-            {p.state === 'listening' ? (
+            {listening ? (
               <button type="button" className="voice-icon-button voice-icon-button--labelled" onClick={() => invoke('voice.launcherToggle')} aria-label={t('voice.launcher.stopListening')} title={t('voice.launcher.stopListening')}>
                 <Square size={13} aria-hidden="true" />
               </button>
@@ -224,7 +241,7 @@ export function Launcher(): ReactElement | null {
                 <Mic size={14} aria-hidden="true" />
               </button>
             )}
-            {(p.state === 'listening' || p.state === 'transcribing') && (
+            {live && (
               <button type="button" className="voice-icon-button voice-icon-button--labelled" onClick={() => invoke('launcher:type')} aria-label={t('voice.launcher.type')} title={t('voice.launcher.type')}>
                 <Keyboard size={14} aria-hidden="true" />
               </button>
@@ -238,7 +255,7 @@ export function Launcher(): ReactElement | null {
             <kbd className="voice-kbd">⏎</kbd> {t('voice.launcher.hintSend')}
             <span className="voice-launcher__dot">·</span>
             <kbd className="voice-kbd">esc</kbd> {t('voice.launcher.hintClose')}
-            {p.state === 'listening' && (
+            {listening && (
               <>
                 <span className="voice-launcher__dot">·</span>
                 <kbd className="voice-kbd">{keys}</kbd> {t('voice.launcher.hintStop')}

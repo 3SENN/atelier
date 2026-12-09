@@ -19,8 +19,9 @@ function run(events: LauncherEvent[], from = closedLauncher()) {
 }
 
 describe('the launcher state machine', () => {
-  it('opens listening, shows the live partial, then the final text', () => {
-    let p = run([OPEN, { type: 'partial', text: 'what' }])
+  it('opens starting, listens once the microphone is open, shows the live partial, then the final text', () => {
+    expect(run([OPEN])).toMatchObject({ state: 'starting', turn: 1 })
+    let p = run([OPEN, { type: 'listening' }, { type: 'partial', text: 'what' }])
     expect(p).toMatchObject({ state: 'listening', partial: 'what', text: '', turn: 1 })
     p = run([{ type: 'final', text: 'what time is it' }], p)
     expect(p).toMatchObject({ text: 'what time is it', partial: '' })
@@ -64,8 +65,8 @@ describe('the launcher state machine', () => {
     const failed = run([OPEN, { type: 'final', text: 'hi' }, { type: 'error', code: 'mic-busy' }])
     expect(failed).toMatchObject({ state: 'error', error: 'mic-busy' })
     expect(reduceLauncher(failed, { type: 'edit', text: 'hi there' })).toMatchObject({ state: 'typing', error: null })
-    expect(reduceLauncher(failed, { type: 'listen' })).toMatchObject({ state: 'listening', error: null, text: 'hi' })
-    expect(reduceLauncher(failed, OPEN)).toMatchObject({ state: 'listening', text: '', error: null, turn: failed.turn + 1 })
+    expect(reduceLauncher(failed, { type: 'listen' })).toMatchObject({ state: 'starting', error: null, text: 'hi' })
+    expect(reduceLauncher(failed, OPEN)).toMatchObject({ state: 'starting', text: '', error: null, turn: failed.turn + 1 })
   })
 
   it('the key opens, stops while listening, and hides otherwise', () => {

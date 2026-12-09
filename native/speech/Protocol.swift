@@ -8,10 +8,25 @@
 // src/main/speech/protocol.ts). One command per line on stdin, one event per
 // line on stdout. Atelier ignores lines it doesn't know, so a new event type
 // needs no version bump; a changed meaning does.
+//
+// What this helper adds to v2 is listed in `ready`'s `features`:
+//   cancel  `{"cmd":"cancel"}` ends the session at once: capture stops,
+//           recognition still finishing is dropped, the recording is thrown
+//           away, and `stopped` follows with `audio: null`.
+// A microphone that drops out mid-session is reported as `interrupted`, then
+// `restored` once a fresh capture runs (on the same device or another one),
+// both with `capture: true` (recognition dropping out says the same without
+// it); when none can be opened the session ends with a fatal `device-missing`
+// (`recording-failed` when capture keeps stopping by itself), sent after the
+// last words, and `stopped` follows with the recording. A call that still
+// captures the other side goes on instead, with that error non-fatal.
 
 import Foundation
 
 let protocolVersion = 2
+
+/// `ready`'s `features`: what this helper adds to v2.
+let helperFeatures = ["cancel"]
 
 /// Stable error codes Atelier maps to its own copy (HelperErrorCode).
 enum HelperError: String {
@@ -21,6 +36,8 @@ enum HelperError: String {
   case micBusy = "mic-busy"
   case deviceMissing = "device-missing"
   case localeUnsupported = "locale-unsupported"
+  /// The language has a recognizer, but it can't listen now (a server language while offline, Dictation turned off, a model not installed yet).
+  case recognizerUnavailable = "recognizer-unavailable"
   case noSpeech = "no-speech"
   case recordingFailed = "recording-failed"
   case busy = "busy"
@@ -55,6 +72,11 @@ func orNull(_ value: Any?) -> Any {
 /// Milliseconds, rounded, as JSON wants them.
 func ms(_ value: Double) -> Int {
   max(0, Int(value.rounded()))
+}
+
+/// Time since boot in nanoseconds; it stands still while the Mac sleeps.
+func uptimeNs() -> UInt64 {
+  DispatchTime.now().uptimeNanoseconds
 }
 
 /// Everything `start` carries.

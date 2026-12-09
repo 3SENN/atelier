@@ -234,7 +234,8 @@ export type HelperLine =
   | { type: 'partial' | 'final'; session: string; source: SpeechSource; text: string; startMs: number; endMs: number; /** The language it was heard in; a final's `fit` says how well it reads as that language (bilingual). */ locale?: string; fit?: number; confidence?: number }
   | { type: 'level'; session: string; source: SpeechSource; rms: number; peak: number }
   | { type: 'paused' | 'resumed'; session: string }
-  | { type: 'interrupted' | 'restored'; session: string; source: SpeechSource }
+  /** `capture`: the microphone itself dropped out and came back (a fresh capture); without it, recognition did and restarts by itself. */
+  | { type: 'interrupted' | 'restored'; session: string; source: SpeechSource; capture?: boolean }
   | { type: 'progress'; session: string; fraction: number }
   | { type: 'error'; session?: string; source?: SpeechSource; code: HelperErrorCode; message: string; fatal: boolean }
   | { type: 'stopped'; session: string; durationMs: number; audio: { path: string; bytes: number } | null }
@@ -264,6 +265,11 @@ export type SpeechSessionEvent =
   | WithoutSession<Extract<HelperLine, { type: Exclude<SessionLineType, 'error'> }>>
   | { type: 'error'; source?: SpeechSource; code: SpeechErrorCode; message: string; fatal: boolean }
   | { type: 'warning'; code: 'device-fallback' | 'screen-missing' }
+
+/** A start the helper didn't answer in time ('helper-failed'): it couldn't start, it didn't stop. */
+export const SPEECH_START_TIMEOUT = "The speech helper didn't answer in time."
+/** The helper itself didn't start in time ('helper-failed'): no answer to its handshake. */
+export const SPEECH_HELPER_NO_START = "The speech helper didn't start in time."
 
 /** Thrown by the broker; `holder` names the purpose that holds the helper on a `busy` error. */
 export class SpeechError extends Error {
@@ -296,7 +302,8 @@ export interface SpeechSession {
 export interface SpeechStatus {
   available: boolean
   reason: 'helper-missing' | 'unsupported-platform' | 'helper-outdated' | null
-  active: { id: string; purpose: SpeechPurpose; mode: SpeechMode } | null
+  /** Who holds the helper; `ending`: its stop was sent and it's finishing its last words (a new begin waits for it). */
+  active: { id: string; purpose: SpeechPurpose; mode: SpeechMode; ending?: boolean } | null
 }
 
 export interface SpeechBeginOptions {
@@ -556,6 +563,18 @@ function localeParts(id: string): { language: string; script: string; region: st
 }
 
 /**
+ * The country a language is most at home in, from the CLDR likely subtags (sv → SE, ar → EG, ja → JP,
+ * zh-Hant → TW): not simply the language code in capitals, which is wrong for most of them.
+ */
+function homeRegion(language: string, script: string): string {
+  try {
+    return new Intl.Locale(language, script ? { script } : {}).maximize().region ?? language.toUpperCase()
+  } catch {
+    return language.toUpperCase()
+  }
+}
+
+/**
  * The offered locale nearest to `id`: itself, else the same language and
  * script in the variant that region writes (British English outside the US,
  * the language's own country otherwise), preferring one that runs on this
@@ -567,7 +586,7 @@ export function closestLocale(items: readonly SpeechLocale[], id: string | null)
   if (exact || !id) return exact
   const want = localeParts(id)
   if (!want) return null
-  const home = want.language === 'en' ? (US_ENGLISH.has(want.region) ? 'US' : 'GB') : want.language.toUpperCase()
+  const home = want.language === 'en' ? (US_ENGLISH.has(want.region) ? 'US' : 'GB') : homeRegion(want.language, want.script)
   let best: SpeechLocale | null = null
   let bestScore = -1
   for (const item of items) {
@@ -618,6 +637,11 @@ export class SessionClock {
   start(): void {
     if (this.#startedAt !== null) return
     this.#startedAt = this.#now()
+  }
+
+  /** Whether the session has started (the helper said `started`). */
+  get started(): boolean {
+    return this.#startedAt !== null
   }
 
   pause(): void {

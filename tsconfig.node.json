@@ -49,6 +49,7 @@
     "src/renderer/src/companion-card/logic/**/*",
     "src/renderer/src/chat/logic/**/*",
     "src/renderer/src/chat/dictation/logic.ts",
+    "src/renderer/src/chat/dictation/machine.ts",
     "src/renderer/src/chat/attachments/waiting.ts",
     "src/renderer/src/chat/attachments/drafts.ts",
     "src/renderer/src/settings/logic/**/*",

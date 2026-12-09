@@ -20,6 +20,10 @@ export interface VoiceRuntime {
   /** Remembers which permission a mic-blocked error came from, so 'fix' opens that pane. */
   noteBlocked(code: 'mic-denied' | 'speech-denied'): void
   blockedPane(): 'microphone' | 'speech'
+  /** Whether macOS was asked for the microphone or speech recognition since `at` (Date.now()); its prompt can end a hold. */
+  askedSince(at: number): boolean
+  /** Stops what holds the microphone, keeping its words (dictation, the launcher, the mic test), so voice can listen. */
+  stopHolder(holder: 'dictation' | 'launcher' | 'level-test'): void
   /** Status changed: broadcast it. */
   changed(): void
 }

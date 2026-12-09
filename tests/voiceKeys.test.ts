@@ -33,18 +33,21 @@ function fakeTimers(): ChordTimers & { fire(): void; pending(): number } {
 
 function setup() {
   const log: string[] = []
+  /** Key-downs that may become a hold (the helper warms up). */
+  const pressed: string[] = []
   const timers = fakeTimers()
   const tracker = new ChordTracker<string>(
     {
+      pressed: (c) => pressed.push(c),
       start: (c, r) => log.push(`start:${c}:${r}`),
       readAloud: (c) => log.push(`read:${c}`),
-      end: (c, r) => log.push(`end:${c}:${r}`),
+      end: (c, r, why) => log.push(why === 'blur' ? `end:${c}:${r}:blur` : `end:${c}:${r}`),
       tap: (c) => log.push(`tap:${c}`),
     },
     timers,
   )
   const feed = (input: KeyInput) => tracker.input(input, 'alt+space', 'shift', 'wc')
-  return { log, timers, tracker, feed }
+  return { log, pressed, timers, tracker, feed }
 }
 
 describe('voice chord matching', () => {
@@ -141,13 +144,63 @@ describe('the hold state machine', () => {
     a.feed(space('keyDown', { alt: true }))
     a.timers.fire()
     a.tracker.blur()
-    expect(a.log).toEqual(['start:wc:false', 'end:wc:false'])
+    expect(a.log).toEqual(['start:wc:false', 'end:wc:false:blur'])
     const b = setup()
     b.feed(space('keyDown', { alt: true }))
     b.tracker.blur()
     expect(b.log).toEqual([])
     expect(b.timers.pending()).toBe(0)
     expect(b.tracker.phase).toBe('idle')
+  })
+})
+
+describe('a lost Space key-up after a modifier was let go first', () => {
+  function released() {
+    const t = setup()
+    t.feed(space('keyDown', { alt: true }))
+    t.timers.fire()
+    t.feed(key('keyUp', 'Alt'))
+    expect(t.tracker.phase).toBe('draining')
+    return t
+  }
+
+  it('a fresh Space press passes instead of being swallowed', () => {
+    const { tracker, feed } = released()
+    expect(feed(space('keyDown'))).toBe('pass')
+    expect(tracker.phase).toBe('idle')
+  })
+
+  it('any other key ends the wait and passes', () => {
+    const { tracker, feed } = released()
+    expect(feed(key('keyDown', 'a'))).toBe('pass')
+    expect(tracker.phase).toBe('idle')
+    expect(feed(space('keyDown'))).toBe('pass')
+  })
+
+  it('a fresh chord press after a lost key-up starts a new hold', () => {
+    const { log, timers, feed } = released()
+    expect(feed(space('keyDown', { alt: true }))).toBe('handled')
+    timers.fire()
+    expect(log).toEqual(['start:wc:false', 'end:wc:false', 'start:wc:false'])
+  })
+
+  it('stops waiting after a quiet while, but Space’s auto-repeat keeps it waiting', () => {
+    const { tracker, timers, feed } = released()
+    expect(feed(space('keyDown', { isAutoRepeat: true }))).toBe('handled')
+    expect(tracker.phase).toBe('draining')
+    timers.fire()
+    expect(tracker.phase).toBe('idle')
+    expect(feed(space('keyDown'))).toBe('pass')
+  })
+})
+
+describe('getting the helper ready (MV-01)', () => {
+  it('says so on the chord’s key-down, before the hold time', () => {
+    const { pressed, feed } = setup()
+    feed(space('keyDown', { alt: true }))
+    expect(pressed).toEqual(['wc'])
+    feed(space('keyDown', { alt: true, isAutoRepeat: true }))
+    expect(pressed).toEqual(['wc'])
   })
 })
 

@@ -533,7 +533,8 @@ export function setupMeetingCapture(ctx: AppContext, deps: { broker: SpeechBroke
         log.debug('meeting-capture', 'The calendar had no answer for a call', { error: String(err) })
       }
     }
-    const permissions = await deps.broker.permissions().catch(() => null)
+    // The card lists Screen Recording when it's missing, so it needs the answer as it is now (a grant made since counts).
+    const permissions = await deps.broker.permissions({ screen: true }).catch(() => null)
     // It may have ended while Atelier looked.
     if (!desktop.calls().some((c) => c.id === call.id)) return
     // The same app and call title again soon after its meeting ended: the card carries on with it (MV-23).
@@ -624,7 +625,8 @@ export function setupMeetingCapture(ctx: AppContext, deps: { broker: SpeechBroke
       queue.offer({ payload: offer.payload, tabId: tab.id, url, key: offer.key })
       return
     }
-    const permissions = available ? await deps.broker.permissions().catch(() => null) : null
+    // The card lists Screen Recording when it's missing, so it needs the answer as it is now (a grant made since counts).
+    const permissions = available ? await deps.broker.permissions({ screen: true }).catch(() => null) : null
     const card = rejoins.siteCard({
       url,
       agentControlled: tab.agentControlled,

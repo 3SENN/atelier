@@ -31,7 +31,7 @@ import { ArrowUp, Mic } from 'lucide-react'
 import { Spinner } from '../ui'
 import { t as tStatic, useT } from '../i18n/useT'
 import { DictationBar } from '../chat/dictation/DictationBar'
-import { insertDictation } from '../chat/dictation/logic'
+import { dictationEnter, heldMessage, insertDictation } from '../chat/dictation/logic'
 import { useDictation } from '../chat/dictation/useDictation'
 import { useShell } from './shellContext'
 import { FOCUS_ASK_EVENT } from './AddressPill'
@@ -281,6 +281,10 @@ export function NewTabPage({ tabId, onAsk }: NewTabPageProps) {
 
   const name = companion.name
   const tint = companion.look.colors.accent
+  // Another feature holds the microphone: the mic says which and looks muted; a click still tries.
+  const heldTip = heldMessage(dictation.heldBy, tStatic)
+  // Getting the mic ready or writing down what was said: Enter and the button wait (the field would go without the words).
+  const dictationBusy = dictation.state === 'starting' || dictation.state === 'transcribing'
   return (
     <div className="nt" data-mode={floorShown ? 'floor' : 'picker'} data-ai={ai ? undefined : 'off'} style={{ '--hero-tint': tint } as CSSProperties}>
       <div ref={stage} className="nt__stage">
@@ -355,7 +359,7 @@ export function NewTabPage({ tabId, onAsk }: NewTabPageProps) {
                     webMode && !text.trim()
                     ? { label: tr('newTabSearch.action.search', { engine: search.engine.name }), icon: <Search aria-hidden />, enabled: false }
                     : !text.trim()
-                      ? { label: tStatic('meetings.dictation.talkTo', { name }), icon: <Mic aria-hidden />, enabled: dictation.available }
+                      ? { label: heldTip ?? tStatic('meetings.dictation.talkTo', { name }), icon: <Mic aria-hidden className={heldTip ? 'dict-held-icon' : undefined} />, enabled: dictation.available }
                       : search.plan.enter && search.plan.enter.kind !== 'ask'
                         ? { label: enterLabel(search.plan.enter, name, tr) ?? '', icon: search.plan.enter.kind === 'go' ? <ArrowRight aria-hidden /> : <Search aria-hidden />, enabled: !opening }
                         : undefined
@@ -368,7 +372,15 @@ export function NewTabPage({ tabId, onAsk }: NewTabPageProps) {
               <StartSuggestions search={search} companionName={name} />
             )
           }
-          onKeyFirst={search.keyFirst}
+          onKeyFirst={(e) => {
+            // A held Enter repeats: only its first press counts, so nothing is sent twice; and while the mic starts or
+            // the words are being written down, Enter waits for them.
+            if (e.key === 'Enter' && !e.shiftKey && dictationEnter(dictation.state, e.repeat) === 'ignore') {
+              e.preventDefault()
+              return true
+            }
+            return search.keyFirst(e)
+          }}
           onFocus={() => search.setFocused(true)}
           combobox={{ expanded: search.open, controls: search.listId, active: search.open && search.selected >= 0 ? search.optionId(search.selected) : undefined }}
           onChange={(value, field) => {
@@ -388,8 +400,13 @@ export function NewTabPage({ tabId, onAsk }: NewTabPageProps) {
             search.setFocused(false) // NT-01
           }}
           onSubmit={() => {
-            // Listening: stop and send; empty: the mic (Enter in the empty field does nothing).
-            if (dictation.state === 'listening') return void dictation.stop().then((words) => ask(words ? insertWords(words) : undefined))
+            // Listening: stop and send what you said (nothing heard sends nothing: the bar says so); empty: the mic
+            // (Enter in the empty field does nothing). Starting or transcribing: wait for the words.
+            if (dictation.state === 'listening')
+              return void dictation.take().then((words) => {
+                if (words) ask(insertWords(words))
+              })
+            if (dictationBusy) return
             if (!onAdd && !text.trim()) {
               if (webMode || document.activeElement instanceof HTMLTextAreaElement) return
               return void dictation.start()
@@ -401,7 +418,7 @@ export function NewTabPage({ tabId, onAsk }: NewTabPageProps) {
           onKeyDown={onKeyDown}
         >
           {/* Dictation's status line under the ask field */}
-          <DictationBar dictation={dictation} className="nt-dictation" onStop={() => void dictation.stop().then((words) => words && insertWords(words))} />
+          <DictationBar dictation={dictation} className="nt-dictation" onStop={() => void dictation.stop()} />
           {/* The start tray (DS-108) and the ideas card (DS-109); the floor keeps clear of this slot. */}
           <div ref={below} className="nt__below">
             {ai && <ChipTray />}

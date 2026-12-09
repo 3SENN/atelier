@@ -259,12 +259,15 @@ export class Recorder extends EventEmitter<RecorderEvents> implements MeetingRec
     const { broker, store } = this.#deps
     const speech = broker.status()
     if (!speech.available) throw new SpeechError(speech.reason ?? 'helper-missing', mainT('capture.error.unavailable'))
-    if (speech.active) throw new SpeechError('busy', mainT('capture.error.busy'), speech.active.purpose)
+    // A session still running holds the helper. One that is ending (a dictation just stopped) gets its moment in
+    // the broker's begin, which waits for it, so only a running one is refused here, before any prompt.
+    if (speech.active && !speech.active.ending) throw new SpeechError('busy', mainT('capture.error.busy'), speech.active.purpose)
     const settings = this.#deps.transcription()
     // Every start is something you clicked, so a permission macOS never asked about is asked for
     // here (microphone first, then speech unless only audio is wanted). Without the microphone
     // nothing can be recorded; without speech recognition the meeting is recorded as audio only.
     const audioWanted = settings.recordOnly || o.audioOnly === true
+    // Only the microphone and speech answers matter here: the broker's begin reads Screen Recording afresh itself.
     let permissions = await broker.permissions().catch(() => null)
     for (const what of audioWanted ? (['microphone'] as const) : (['microphone', 'speech'] as const)) {
       if (permissions?.[what] === 'not-determined') permissions = await broker.request(what).catch(() => permissions)
@@ -392,6 +395,32 @@ export class Recorder extends EventEmitter<RecorderEvents> implements MeetingRec
       return
     }
     this.#finish(id, result, reason)
+  }
+
+  /** The microphone went away mid-meeting with nothing else recording: it ends like a stop, with its transcript and audio, and says why. */
+  async #endWithoutMic(): Promise<void> {
+    const id = this.#meetingId
+    const session = this.#session
+    if (!id || !session || (this.#state !== 'recording' && this.#state !== 'paused')) return
+    this.#warnings.delete('interrupted')
+    this.#warn('mic-lost')
+    this.#bank()
+    this.#clearAsk()
+    this.#stopWatch()
+    this.#state = 'stopping'
+    this.#pausedBy = null
+    this.#setWrapUp({ meetingId: id, title: this.#title, phase: 'processing', audioOnly: this.#audioOnly })
+    this.#emitStatus()
+    let result: SpeechStopResult
+    try {
+      // The helper is already finishing; this waits for its `stopped` with the recording.
+      result = await session.stop()
+    } catch (err) {
+      this.#fail(errorCode(err))
+      return
+    }
+    if (this.#meetingId !== id) return
+    this.#finish(id, result, 'helper')
   }
 
   #finish(id: string, result: SpeechStopResult, reason: 'user' | 'long' | 'silent' | 'helper'): void {
@@ -525,8 +554,16 @@ export class Recorder extends EventEmitter<RecorderEvents> implements MeetingRec
         break
       case 'error':
         if (e.fatal) {
-          this.#fail(e.code)
+          // The microphone is gone and nothing else was being recorded: the meeting ends, but keeps what it has.
+          if (e.source === 'mic' && (e.code === 'device-missing' || e.code === 'recording-failed')) void this.#endWithoutMic()
+          else this.#fail(e.code)
           return
+        }
+        // The microphone is gone and none could take over, but the call goes on: the others are still recorded.
+        if (e.source === 'mic' && (e.code === 'device-missing' || e.code === 'recording-failed')) {
+          this.#warnings.delete('interrupted')
+          this.#warn('mic-lost')
+          break
         }
         this.#deps.warn?.('The speech helper reported a problem', { code: e.code })
         break

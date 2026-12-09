@@ -6,7 +6,7 @@
 import { BRAND_NAME } from '@shared/branding'
 import { classifyField, guardOf, type FieldAttributes, type GuardKind } from '@shared/fields'
 import type { SpeechErrorCode, SpeechPermissions, SpeechPurpose } from '@shared/speech'
-import type { MicHint, VoiceErrorCode, VoiceTarget } from '@shared/voice'
+import type { MicHint, VoiceBusyHolder, VoiceErrorCode, VoiceTarget } from '@shared/voice'
 
 // Where a voice command goes (MV-05) and what each failure is called (MV-06).
 // Pure, so routing, the queue's companion choice and the error mapping are
@@ -80,9 +80,32 @@ export function voiceErrorForCode(code: SpeechErrorCode, holder?: SpeechPurpose)
     case 'recording-failed':
     case 'device-missing':
       return 'recording-failed'
+    // Each helper state has its own words and fix (Settings › Transcription, reinstall, try again).
+    case 'helper-missing':
+    case 'helper-outdated':
+    case 'helper-failed':
+    case 'unsupported-platform':
+    case 'locale-unsupported':
+    case 'recognizer-unavailable':
+    case 'model-failed':
+      return code
     default:
       return 'failed'
   }
+}
+
+/** Who holds the microphone on a busy error, for its own words ("Dictation is already listening"); a meeting has its own error. */
+export function busyHolderOf(err: unknown): VoiceBusyHolder | undefined {
+  if (!err || typeof err !== 'object') return undefined
+  const { code, holder } = err as { code?: unknown; holder?: unknown }
+  if (code !== 'busy' || typeof holder !== 'string' || holder === 'meeting') return undefined
+  return holder as VoiceBusyHolder
+}
+
+/** A busy error from one of voice's own sessions still finishing (the last hold, or the launcher's last listen): worth trying again. */
+export function ownSessionBusy(err: unknown, own: readonly SpeechPurpose[]): boolean {
+  const holder = busyHolderOf(err)
+  return holder !== undefined && own.includes(holder)
 }
 
 /** Which privacy pane a mic-blocked error opens. */
@@ -129,6 +152,31 @@ export function companionChat(c: CompanionContext): { chatId: string; openPanel:
   if (c.lastVoiceChat && c.isViewed(c.lastVoiceChat)) return { chatId: c.lastVoiceChat, openPanel: true }
   if (c.tabChat) return { chatId: c.tabChat, openPanel: true }
   return null
+}
+
+/** The same message, whatever spacing or line breaks around and inside it (the chat trims what it logs). */
+export function sameText(a: string, b: string): boolean {
+  const squash = (s: string): string => s.replace(/\s+/g, ' ').trim()
+  return squash(a) === squash(b)
+}
+
+/** A focus read, as far as telling one field from another goes. */
+export interface FieldIdentity extends FocusInfo {
+  value: string
+  /** Where the element sits in its page (child positions up to the document); null when the read couldn't say. */
+  path: string | null
+}
+
+/**
+ * Whether `now` is still the field `before` was read from: the same kind of field with the same attributes, and for
+ * a rewrite (`whole`, which selects all and replaces it) the same place in the page and the same text.
+ */
+export function sameField(before: FieldIdentity, now: FieldIdentity, whole: boolean): boolean {
+  if (!now.editable || before.editable !== now.editable || before.rich !== now.rich) return false
+  if (JSON.stringify(before.attrs) !== JSON.stringify(now.attrs)) return false
+  if (!whole) return true
+  if (before.path !== null && now.path !== null && before.path !== now.path) return false
+  return before.value === now.value
 }
 
 /** Joins final pieces and the leftover partial into the turn's text. */

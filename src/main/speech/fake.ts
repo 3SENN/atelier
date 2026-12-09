@@ -301,6 +301,8 @@ export interface FakeBroker extends SpeechBroker {
   /** Every session begun, newest last, with the options it was begun with. */
   readonly sessions: Array<SpeechSession & { stopped: boolean; cancelled: boolean; paused: boolean; options: SpeechBeginOptions }>
   setPermissions(p: SpeechPermissions): void
+  /** How many times warm() was called. */
+  readonly warmed: number
 }
 
 /**
@@ -313,6 +315,7 @@ export function createFakeBroker(options: { stopResult?: { durationMs: number; a
   let active: (SpeechSession & { stopped: boolean; cancelled: boolean; paused: boolean; options: SpeechBeginOptions }) | null = null
   const listeners = new Map<string, Set<(e: SpeechSessionEvent) => void>>()
   const sessions: FakeBroker['sessions'] = []
+  let warmed = 0
   const status = (): SpeechStatus => ({ available: true, reason: null, active: active ? { id: active.id, purpose: active.purpose, mode: active.purpose === 'meeting' ? 'meeting' : 'dictation' } : null })
   const end = (s: SpeechSession): void => {
     if (active === s) active = null
@@ -356,6 +359,12 @@ export function createFakeBroker(options: { stopResult?: { durationMs: number; a
       return session
     },
     permissions: async () => permissions,
+    warm: () => {
+      warmed++
+    },
+    get warmed() {
+      return warmed
+    },
     request: async () => permissions,
     devices: async () => [{ id: 'fake-mic', name: 'Built-in Microphone', builtIn: true, isDefault: true }],
     locales: async () => ({ system: 'en-US', items: [{ id: 'en-US', name: 'English (US)', onDevice: true }] }),

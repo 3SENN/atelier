@@ -8,7 +8,7 @@ import { z } from 'zod'
 import { IMAGE_ATTACHMENT_BASE64_MAX } from '@shared/chats'
 import type { CaptureMasker } from '../features/personalRuntime'
 import { errorMessage, log } from '../log'
-import { isTextInput, type FocusInfo } from './router'
+import { isTextInput, type FieldIdentity } from './router'
 
 // The Electron side of a voice turn: reading the focused field, typing into
 // it, and the screenshot. Tab captures always go through the CaptureMasker,
@@ -55,6 +55,8 @@ const focusSchema = z
     after: z.string().max(CARET_CONTEXT).nullable().optional(),
     // MV-15: the field's whole length (value stops at 20,000), so a rewrite never replaces more than it saw.
     length: z.number().int().nonnegative().optional(),
+    // Where the element sits in the page, so a slow rewrite can tell the field still has focus.
+    path: z.string().max(400).optional(),
   })
   .nullable()
 
@@ -108,10 +110,18 @@ const FOCUS_SCRIPT = `(() => {
     after = null
   }
   const text = String(field ? el.value || '' : el.innerText || '')
-  return { editable: !locked, rich: !field, value: text.slice(0, 20000), attrs, before, after, length: text.length }
+  // Child positions up to the document, through open shadow roots: the same field reads the same path.
+  const steps = []
+  for (let node = el; node && steps.length < 64; ) {
+    const parent = node.parentNode
+    if (!parent) break
+    steps.push(Array.prototype.indexOf.call(parent.children || [], node))
+    node = parent.host || (parent.nodeType === 9 ? null : parent)
+  }
+  return { editable: !locked, rich: !field, value: text.slice(0, 20000), attrs, before, after, length: text.length, path: steps.join('/').slice(0, 400) }
 })()`
 
-export interface FocusRead extends FocusInfo {
+export interface FocusRead extends FieldIdentity {
   /** The field's current text, for the optional rewrite. */
   value: string
   /** MV-15: the text before and after the caret (or the selection), or null when the field can't say. */
@@ -133,7 +143,16 @@ export async function readFocus(wc: WebContents): Promise<FocusRead | null> {
     const parsed = focusSchema.safeParse(raw)
     if (!parsed.success || !parsed.data) return null
     const { editable, rich, value, attrs } = parsed.data
-    return { editable: editable && (rich || (attrs !== null && isTextInput(attrs))), rich, value, attrs, before: parsed.data.before ?? null, after: parsed.data.after ?? null, length: Math.max(value.length, parsed.data.length ?? 0) }
+    return {
+      editable: editable && (rich || (attrs !== null && isTextInput(attrs))),
+      rich,
+      value,
+      attrs,
+      before: parsed.data.before ?? null,
+      after: parsed.data.after ?? null,
+      length: Math.max(value.length, parsed.data.length ?? 0),
+      path: parsed.data.path ?? null,
+    }
   } catch (err) {
     log.debug('voice', 'focus read failed', { error: errorMessage(err) })
     return null

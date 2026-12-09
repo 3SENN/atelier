@@ -79,6 +79,7 @@ const WARNING_KEYS = {
   'screen-missing': 'meetings.warning.screenMissing',
   'device-fallback': 'meetings.warning.deviceFallback',
   interrupted: 'meetings.warning.interrupted',
+  'mic-lost': 'meetings.warning.micLost',
 } as const
 
 function Detail({ meeting, ai, onBack, patch }: { meeting: MeetingDetail; ai: boolean; onBack(): void; patch(fn: (m: MeetingDetail) => MeetingDetail): void }): ReactElement {

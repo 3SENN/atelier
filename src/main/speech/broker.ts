@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto'
 import { rm } from 'node:fs/promises'
 import {
+  SPEECH_START_TIMEOUT,
   SessionClock,
   SpeechError,
   clampSensitivity,
@@ -36,7 +37,7 @@ import {
 } from '@shared/speech'
 import { mainT } from '../i18n/mainT'
 import { log } from '../log'
-import type { HelperLink } from './helper'
+import { HELPER_SHUT_DOWN, type HelperLink } from './helper'
 import type { ModelManager } from './models'
 import { lineSession } from './protocol'
 import { BilingualMerger } from './bilingual'
@@ -56,8 +57,14 @@ export interface BrokerDeps {
   startTimeoutMs?: number
   /** How long a stop may take: the recording is merged and compressed first. */
   stopTimeoutMs?: number
-  /** How long a reply to a quick question (permissions, devices, locales) may take. */
+  /** How long a reply to a quick question (permissions, devices) may take. */
   replyTimeoutMs?: number
+  /** The language list: a cold helper waits a few seconds for the newer engine's languages. */
+  localesTimeoutMs?: number
+  /** How long a new start waits for a session that is ending (cancelled, or stop sent) before it counts as busy. */
+  endingWaitMs?: number
+  /** Dictation, the voice key, the launcher and the level test stop themselves after this long. */
+  maxSessionMs?: number
   now?: () => number
   /** Whether Atelier has asked for Screen Recording (macOS can't say "never asked"; ./screenAccess). */
   screenPrompt?: { asked(): boolean; markAsked(): void }
@@ -67,8 +74,21 @@ export interface BrokerDeps {
   models?: Pick<ModelManager, 'speechPaths' | 'speakerPaths' | 'markFailed'>
 }
 
+/** A session as main's own speech feature sees it: when it has ended, and whether it is ending. */
+export interface HostSession extends SpeechSession {
+  /** Resolves when the session has ended, however it ended (stopped, cancelled, failed). */
+  readonly done: Promise<SpeechStopResult>
+  /** A stop or cancel was sent and the helper hasn't let go yet. */
+  readonly stopping: boolean
+}
+
 /** Main-only extras the speech feature uses; other features see the SpeechBroker contract. */
 export interface SpeechBrokerHost extends SpeechBroker {
+  begin(o: SpeechBeginOptions): Promise<HostSession>
+  permissions(o?: { screen?: boolean }): Promise<SpeechPermissions>
+  warm(): void
+  /** The computer is going to sleep: a dictation, voice or launcher session stops (meetings pause by themselves). */
+  suspend(): void
   onStatus(fn: (status: SpeechStatus) => void): () => void
   onPermissions(fn: (permissions: SpeechPermissions) => void): () => void
   /** Each session begun, as it starts (the feature forwards chrome-owned ones to the UI). */
@@ -102,9 +122,24 @@ type Started = Extract<HelperLine, { type: 'started' }>
 const PROMPT_TIMEOUT_MS = 5 * 60_000
 /** Events kept for a session nobody listens to yet. */
 const BACKLOG_MAX = 200
+/** A start the helper didn't answer in time (it may still be starting it). */
+const START_TIMEOUT = SPEECH_START_TIMEOUT
+/** The analyzer may take 10 s to finish after a stop: an ending session gets this long before a new start counts as busy. */
+const ENDING_WAIT_MS = 12_000
+/** Sessions that listen for a moment, not a meeting: they stop themselves after this long, so a stuck one can't hold the helper. */
+const MAX_SESSION_MS = 15 * 60_000
+const CAPPED: ReadonlySet<SpeechPurpose> = new Set(['dictation', 'voice-command', 'launcher', 'level-test'])
+/** A restart to read Screen Recording again happens at most this often. */
+const SCREEN_RESTART_GAP_MS = 10_000
+/** The language list is asked again after this long (a language model installed meanwhile, a newer engine that came up late). */
+const LOCALES_MAX_AGE_MS = 10 * 60_000
+/** What a permission check answers once the app has shut the helper down (quitting): the last report, else nothing granted. */
+const QUIET_PERMISSIONS: SpeechPermissions = { microphone: 'not-determined', speech: 'not-determined', screen: 'denied' }
 
 interface SessionControl {
-  send(cmd: 'pause' | 'resume' | 'stop'): void
+  send(cmd: 'pause' | 'resume' | 'stop' | 'cancel'): void
+  /** 'cancel' when the helper can drop a session at once, else 'stop'. */
+  endCommand(): 'cancel' | 'stop'
   /** The session finished (stopped, failed or timed out). */
   ended(s: BrokerSession): void
   /** Something the status shows changed (a cancel). */
@@ -114,7 +149,7 @@ interface SessionControl {
   stopTimeoutMs: number
 }
 
-class BrokerSession implements SpeechSession {
+class BrokerSession implements HostSession {
   readonly id: string
   readonly purpose: SpeechPurpose
   readonly mode: SpeechMode
@@ -126,8 +161,13 @@ class BrokerSession implements SpeechSession {
   /** The backlog on its way to the first listener; later events queue behind it. */
   #pending: SpeechSessionEvent[] | null = null
   #result: SpeechStopResult | null = null
-  #stopWaiters: Array<(r: SpeechStopResult) => void> = []
+  readonly done: Promise<SpeechStopResult>
+  #resolveDone: (r: SpeechStopResult) => void = () => undefined
   #stopSent = false
+  #cancelSent = false
+  /** The deadline for the helper to let go, and when it falls. */
+  #deadline: NodeJS.Timeout | null = null
+  #deadlineAt = Infinity
   cancelled = false
   readonly #control: SessionControl
 
@@ -138,10 +178,17 @@ class BrokerSession implements SpeechSession {
     this.record = o.record
     this.clock = new SessionClock(o.now)
     this.#control = o.control
+    this.done = new Promise<SpeechStopResult>((resolve) => {
+      this.#resolveDone = resolve
+    })
   }
 
   get ended(): boolean {
     return this.#result !== null
+  }
+
+  get stopping(): boolean {
+    return !this.ended && (this.#stopSent || this.#cancelSent)
   }
 
   on(fn: (e: SpeechSessionEvent) => void): () => void {
@@ -183,24 +230,68 @@ class BrokerSession implements SpeechSession {
     }
   }
 
+  /** Lets recognition finish, then resolves with the result; after a cancel it only waits for the end. */
   stop(): Promise<SpeechStopResult> {
     if (this.#result) return Promise.resolve(this.#result)
-    const done = new Promise<SpeechStopResult>((resolve) => this.#stopWaiters.push(resolve))
-    this.#sendStop()
-    return done
+    if (!this.cancelled) this.#end('stop')
+    return this.done
   }
 
-  /** Sends stop once, with a deadline: a helper that never says `stopped` is restarted. */
-  #sendStop(): void {
-    if (this.#stopSent) return
-    this.#stopSent = true
-    this.#control.send('stop')
-    const timer = setTimeout(() => {
+  /**
+   * Sends `stop` (recognition finishes) or the cancel command (`cancel` where the helper has it: it drops the
+   * session at once), each once, with a deadline: a helper that never says `stopped` is restarted.
+   */
+  #end(how: 'stop' | 'cancel', deadlineMs = this.#control.stopTimeoutMs): void {
+    const cmd = how === 'stop' ? 'stop' : this.#control.endCommand()
+    if (cmd === 'cancel' ? this.#cancelSent : this.#stopSent || this.#cancelSent) return
+    if (cmd === 'cancel') this.#cancelSent = true
+    else this.#stopSent = true
+    this.#control.send(cmd)
+    this.#arm(deadlineMs)
+    // The status says it's ending, so a meeting start knows to wait for it rather than refuse.
+    this.#control.changed()
+  }
+
+  /** Sets the deadline, or brings it forward. */
+  #arm(ms: number): void {
+    const at = Date.now() + ms
+    if (at >= this.#deadlineAt) return
+    if (this.#deadline) clearTimeout(this.#deadline)
+    this.#deadlineAt = at
+    this.#deadline = setTimeout(() => {
       if (this.ended) return
       this.finish({ durationMs: this.clock.elapsed(), audio: null })
       this.#control.stuck()
-    }, this.#control.stopTimeoutMs)
-    timer.unref?.()
+    }, ms)
+    this.#deadline.unref?.()
+  }
+
+  /** The helper is ending the session by itself (a fatal error) and will say `stopped`: it counts as ending until then. */
+  awaitEnd(): void {
+    if (this.ended || this.#stopSent || this.#cancelSent) return
+    this.#stopSent = true
+    this.#arm(this.#control.stopTimeoutMs)
+    this.#control.changed()
+  }
+
+  /** The helper said `started` for a session that is already ending (a start it answered late): it hears the end again. */
+  restarted(): void {
+    if (this.ended) return
+    if (this.#cancelSent) this.#control.send('cancel')
+    else if (this.#stopSent) this.#control.send('stop')
+  }
+
+  /**
+   * A start the helper didn't answer in time: it may still be starting it. The session ends as a cancel (its
+   * lines are dropped and its recording deleted) and stays the active one until the helper lets go, at most
+   * `deadlineMs`; then the helper is restarted, so a late start can't hold the microphone.
+   */
+  abandon(deadlineMs: number): void {
+    if (this.ended) return
+    this.cancelled = true
+    this.#backlog = []
+    this.#end('cancel', deadlineMs)
+    this.#control.changed()
   }
 
   pause(): void {
@@ -213,11 +304,12 @@ class BrokerSession implements SpeechSession {
     this.#control.send('resume')
   }
 
+  /** Ends the session without its last words; works until it has ended, also after stop. */
   cancel(): void {
     if (this.ended || this.cancelled) return
     this.cancelled = true
     this.#backlog = []
-    this.#sendStop()
+    this.#end('cancel')
     this.#control.changed()
   }
 
@@ -225,7 +317,9 @@ class BrokerSession implements SpeechSession {
   finish(result: SpeechStopResult): void {
     if (this.#result) return
     this.#result = result
-    for (const resolve of this.#stopWaiters.splice(0)) resolve(result)
+    if (this.#deadline) clearTimeout(this.#deadline)
+    this.#deadline = null
+    this.#resolveDone(result)
     this.#control.ended(this)
   }
 }
@@ -236,6 +330,9 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
   const startTimeoutMs = deps.startTimeoutMs ?? 15_000
   const stopTimeoutMs = deps.stopTimeoutMs ?? 120_000
   const replyTimeoutMs = deps.replyTimeoutMs ?? 5_000
+  const localesTimeoutMs = deps.localesTimeoutMs ?? 10_000
+  const endingWaitMs = deps.endingWaitMs ?? ENDING_WAIT_MS
+  const maxSessionMs = deps.maxSessionMs ?? MAX_SESSION_MS
   /** Merging a long call's parts back together takes a while (about 45 s for two hours of both sides). */
   const recoverTimeoutMs = 300_000
   const statusListeners = new Set<(s: SpeechStatus) => void>()
@@ -246,7 +343,14 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
   let active: BrokerSession | null = null
   let lastPermissions: SpeechPermissions | null = null
   let requesting = 0
-  let locales: SpeechLocaleList | null = null
+  /** The language list and when it was asked; dropped when its helper goes or a new one is ready. */
+  let locales: { list: SpeechLocaleList; at: number } | null = null
+  /** The last list any helper gave, kept for the quiet answers after dispose. */
+  let knownLocales: SpeechLocaleList | null = null
+  /** When the helper was last restarted to read Screen Recording again. */
+  let lastScreenRestart = -Infinity
+  /** Sessions that stop themselves after maxSessionMs. */
+  const caps = new WeakMap<BrokerSession, NodeJS.Timeout>()
   // Bilingual sessions: their lines go through a merger that keeps, per stretch, the language that fits.
   const mergers = new WeakMap<BrokerSession, BilingualMerger>()
   // Only the macOS helper listens in two languages; Windows' (native/speech-win) hears one, and a file's lines
@@ -265,7 +369,7 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
     const reason: SpeechStatus['reason'] =
       deps.platform !== 'darwin' && deps.platform !== 'win32' ? 'unsupported-platform' : link.state === 'missing' ? 'helper-missing' : link.state === 'outdated' ? 'helper-outdated' : null
     const shown = active && !active.cancelled ? active : null
-    return { available: reason === null, reason, active: shown ? { id: shown.id, purpose: shown.purpose, mode: shown.mode } : null }
+    return { available: reason === null, reason, active: shown ? { id: shown.id, purpose: shown.purpose, mode: shown.mode, ...(shown.stopping ? { ending: true } : {}) } : null }
   }
 
   function emitStatus(): void {
@@ -287,7 +391,7 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
     return s.reason ? new SpeechError(s.reason, s.reason === 'unsupported-platform' ? 'Speech recognition needs macOS or Windows.' : `Speech recognition is not available (${s.reason}).`) : null
   }
 
-  function send(cmd: 'pause' | 'resume' | 'stop'): void {
+  function send(cmd: 'pause' | 'resume' | 'stop' | 'cancel'): void {
     try {
       link.send({ cmd })
     } catch {
@@ -297,23 +401,60 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
 
   function ended(s: BrokerSession): void {
     if (active === s) active = null
+    const cap = caps.get(s)
+    if (cap) clearTimeout(cap)
+    caps.delete(s)
     // A cancelled recording is thrown away.
     if (s.cancelled && s.record) void rm(s.record, { force: true }).catch(() => undefined)
     emitStatus()
   }
 
   function newSession(o: { purpose: SpeechPurpose; mode: SpeechMode; record: string | null }): BrokerSession {
-    return new BrokerSession({ id: randomUUID(), ...o, now, control: { send, ended, changed: emitStatus, stuck: () => link.recycle(), stopTimeoutMs } })
+    return new BrokerSession({
+      id: randomUUID(),
+      ...o,
+      now,
+      control: { send, endCommand: () => (link.features.has('cancel') ? 'cancel' : 'stop'), ended, changed: emitStatus, stuck: () => link.recycle(), stopTimeoutMs },
+    })
   }
 
-  /** Refuses a start while the helper is unavailable or held (SpeechError 'busy' names the holder). */
-  async function claim(): Promise<void> {
+  /**
+   * Makes the next session, or refuses while the helper is unavailable or held (SpeechError 'busy' names the
+   * holder). A session that is ending (cancelled, or its stop sent) gets up to endingWaitMs to let go first:
+   * the analyzer may take 10 s to finish. Only one still running is busy at once. The new session becomes the
+   * active one in the same step as the check, so two starts waiting for the same session can't both win.
+   */
+  async function claim(o: { purpose: SpeechPurpose; mode: SpeechMode; record: string | null }): Promise<BrokerSession> {
+    if (link.disposed) throw new SpeechError('helper-failed', HELPER_SHUT_DOWN)
     const blocked = unavailable()
     if (blocked) throw blocked
-    // A cancelled session gets a moment to finish before it counts as busy.
-    const cancelled = active?.cancelled ? active : null
-    if (cancelled) await Promise.race([cancelled.stop(), new Promise((r) => setTimeout(r, 3_000).unref?.())])
-    if (active) throw new SpeechError('busy', active.cancelled ? 'The last recording is still finishing.' : 'Another recording is already running.', active.purpose)
+    const ending = active?.stopping ? active : null
+    if (ending) {
+      let timer: NodeJS.Timeout | undefined
+      const waited = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, endingWaitMs)
+      })
+      await Promise.race([ending.done, waited])
+      clearTimeout(timer)
+    }
+    if (active) throw new SpeechError('busy', active.stopping ? 'The last recording is still finishing.' : 'Another recording is already running.', active.purpose)
+    const s = newSession(o)
+    active = s
+    return s
+  }
+
+  /**
+   * macOS reads Screen Recording when a process starts: an idle helper that saw it off is restarted, so a grant
+   * made in System Settings since counts. Only when nothing would be cut off (no other session, no request
+   * waiting for an answer), and at most every 10 s. `own`: the session asking (a meeting starting).
+   */
+  function freshForScreen(own: BrokerSession | null = null): void {
+    if (lastPermissions?.screen !== 'denied' || !link.running || link.openRequests > 0) return
+    if (active && active !== own) return
+    if (now() - lastScreenRestart < SCREEN_RESTART_GAP_MS) return
+    lastScreenRestart = now()
+    log.info('speech', 'The speech helper restarts to read Screen Recording again')
+    link.recycle()
   }
 
   /**
@@ -328,6 +469,8 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
     for (const fn of lineListeners) fn(line)
     const s = active
     if (!s || lineSession(line) !== s.id) return
+    // A start answered after it was given up (or a stop sent before it began): the helper hears the end again.
+    if (line.type === 'started' && s.stopping) s.restarted()
     if (line.type === 'error' && line.code === 'model-failed') {
       const onFail = modelPending.get(s)
       if (onFail) {
@@ -347,7 +490,11 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
         s.finish({ durationMs: e.durationMs, audio: e.audio })
       } else if (e.type === 'error' && e.fatal) {
         stopMerging(s)
-        s.finish({ durationMs: s.clock.elapsed(), audio: null })
+        // A helper with `cancel` still puts a recording together after a fatal error and says `stopped` with it:
+        // a session that records waits for that, so a meeting cut off by a lost microphone keeps its audio.
+        // A cancelled one (a start given up on included) is thrown away, so it ends now.
+        if (s.record && !s.cancelled && link.features.has('cancel')) s.awaitEnd()
+        else s.finish({ durationMs: s.clock.elapsed(), audio: null })
       }
     }
   })
@@ -380,7 +527,12 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
     }
     emitStatus()
   })
-  link.on('state', () => emitStatus())
+  link.on('state', (state) => {
+    // A new helper may offer other languages (a newer engine that came up, a model installed meanwhile): the list
+    // goes with the helper that gave it (a restart is never reported as an exit) and is asked of the next one.
+    if (state !== 'starting') locales = null
+    emitStatus()
+  })
 
   // ── B:transcription engine ── the newer engine's language models (Models.swift).
   const assetListeners = new Set<(a: SpeechAssets) => void>()
@@ -396,7 +548,7 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
   async function assets(o: { install?: boolean } = {}): Promise<SpeechAssets> {
     const settings = deps.settings()
     const fallback = normalizeLocaleId(settings.locale ?? 'en-US')
-    if (unavailable()) return { locale: fallback, state: 'unavailable', fraction: null }
+    if (unavailable() || link.disposed) return { locale: fallback, state: 'unavailable', fraction: null }
     let locale: string
     try {
       locale = await pickLocale(null, settings)
@@ -458,10 +610,12 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
   }
 
   async function loadLocales(): Promise<{ system: string; items: SpeechLocale[] }> {
-    if (locales) return locales
-    const line = await link.request({ cmd: 'locales' }, (l): l is Extract<HelperLine, { type: 'locales' }> => l.type === 'locales', replyTimeoutMs)
-    locales = { system: normalizeLocaleId(line.system), items: line.items.map((l) => ({ ...l, id: normalizeLocaleId(l.id) })), preferred: (deps.preferredLanguages?.() ?? []).map(normalizeLocaleId) }
-    return locales
+    if (locales && now() - locales.at < LOCALES_MAX_AGE_MS) return locales.list
+    const line = await link.request({ cmd: 'locales' }, (l): l is Extract<HelperLine, { type: 'locales' }> => l.type === 'locales', localesTimeoutMs)
+    const list = { system: normalizeLocaleId(line.system), items: line.items.map((l) => ({ ...l, id: normalizeLocaleId(l.id) })), preferred: (deps.preferredLanguages?.() ?? []).map(normalizeLocaleId) }
+    locales = { list, at: now() }
+    knownLocales = list
+    return list
   }
 
   async function loadDevices(): Promise<AudioInputDevice[]> {
@@ -483,16 +637,16 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
     return found?.id ?? normalizeLocaleId(wanted)
   }
 
-  async function begin(o: SpeechBeginOptions): Promise<SpeechSession> {
-    await claim()
-    const s = newSession({ purpose: o.purpose, mode: o.mode, record: o.record ?? null })
-    active = s
+  async function begin(o: SpeechBeginOptions): Promise<HostSession> {
+    const s = await claim({ purpose: o.purpose, mode: o.mode, record: o.record ?? null })
     const meeting = o.purpose === 'meeting' && o.mode === 'meeting'
-    // macOS reads Screen Recording when a process starts: a helper that saw it off starts afresh, so a grant made since counts.
-    if (meeting && lastPermissions?.screen === 'denied' && link.running) link.recycle()
+    // A meeting records the other side through Screen Recording: a helper that saw it off starts afresh, so a grant made since counts.
+    if (meeting) freshForScreen(s)
+    const transcribe = o.transcribe ?? true
+    /** The helper didn't answer the start in time: the session stays, ending, until it lets go (abandon). */
+    let abandoned = false
     try {
       await link.ensure()
-      const transcribe = o.transcribe ?? true
       const p = await askUndecided(transcribe ? ['microphone', 'speech'] : ['microphone'])
       // The other side of a call needs Screen Recording: the first meeting asks (you just started it). The
       // grant lands after this helper started, so this one records the microphone only and warns.
@@ -512,6 +666,7 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
         const started = link.waitFor(
           (l): l is Started | Extract<HelperLine, { type: 'error' }> => (l.type === 'started' || (l.type === 'error' && (l.fatal || (withModel !== null && l.code === 'model-failed')))) && lineSession(l) === s.id,
           startTimeoutMs,
+          START_TIMEOUT,
         )
         // A `model-failed` line, or the helper stopping before it answered, is the model failing to load.
         let loadFailed: string | null = null
@@ -535,8 +690,12 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
         const line = await started
           .catch((err: unknown) => {
             if (loadFailed !== null) throw new SpeechError('model-failed', loadFailed)
-            // No answer: ask the helper to drop it, so a late start can't hold the mic.
-            send('stop')
+            // No answer in time, but the helper may still be starting it: it is told to drop it, and the next
+            // start waits for it to let go rather than meeting "another session is running".
+            if (err instanceof SpeechError && err.message === START_TIMEOUT && link.running) {
+              abandoned = true
+              s.abandon(endingWaitMs)
+            }
             throw err
           })
           .finally(() => modelPending.delete(s))
@@ -553,13 +712,32 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
       })
       if (line.secondaryLocale) merge(s, locale, normalizeLocaleId(line.secondaryLocale), true)
       s.clock.start()
+      // Which engine listened, for diagnostics; a session that only records (the mic test) has none.
+      log.info('speech', 'session started', {
+        purpose: o.purpose,
+        mode: o.mode,
+        transcribe,
+        engine: transcribe ? (line.engine ?? 'recognizer') : 'none',
+        onDevice: line.onDevice,
+        locale: line.locale || locale,
+      })
+      if (CAPPED.has(o.purpose) && !s.ended) {
+        const cap = setTimeout(() => {
+          if (s.ended || s.stopping) return
+          log.info('speech', 'A session reached its time limit and stopped', { purpose: s.purpose, minutes: Math.round(maxSessionMs / 60_000) })
+          void s.stop()
+        }, maxSessionMs)
+        cap.unref?.()
+        caps.set(s, cap)
+      }
       if (line.fallbackDevice || mic.fallback) s.emit({ type: 'warning', code: 'device-fallback' })
       if (o.mode === 'meeting' && !line.systemAudio) s.emit({ type: 'warning', code: 'screen-missing' })
       for (const fn of sessionListeners) fn(s, o.mode)
       emitStatus()
       return s
     } catch (err) {
-      if (active === s) active = null
+      // Any other failure frees the helper now: it never had the session, or it said why it couldn't start it.
+      if (!abandoned) s.finish({ durationMs: 0, audio: null })
       emitStatus()
       throw err instanceof SpeechError ? err : new SpeechError('failed', err instanceof Error ? err.message : String(err))
     }
@@ -573,7 +751,7 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
 
   /** MV-20: who spoke when in a recording; null when this helper or the models can't tell. Runs beside any session. */
   async function diarize(path: string, speakers: number | null): Promise<SpeakerTurn[] | null> {
-    if (unavailable() || !deps.models) return null
+    if (unavailable() || !deps.models || link.disposed) return null
     await link.ensure()
     if (!link.features.has('diarize')) return null
     const files = await deps.models.speakerPaths()
@@ -589,9 +767,7 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
   }
 
   async function transcribeFile(path: string, onEvent: (e: SpeechSessionEvent) => void): Promise<void> {
-    await claim()
-    const s = newSession({ purpose: 'file', mode: 'dictation', record: null })
-    active = s
+    const s = await claim({ purpose: 'file', mode: 'dictation', record: null })
     emitStatus()
     try {
       await link.ensure()
@@ -633,6 +809,7 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
           link.send({ cmd: 'transcribe', session: s.id, path, locale, contextualStrings: parseVocabulary(settings.vocabulary), ...(secondary ? { secondaryLocale: secondary } : {}), ...(withModel ? { model: withModel } : {}) })
         })
       s.clock.start()
+      log.info('speech', 'session started', { purpose: 'file', mode: 'dictation', transcribe: true, engine: model ? 'local' : 'system', locale })
       if (secondary) merge(s, locale, secondary, false)
       await run(model).catch(async (err: unknown) => {
         if (!model || !(err instanceof SpeechError) || err.code !== 'model-failed') throw err
@@ -652,12 +829,15 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
     }
   }
 
-  async function permissions(): Promise<SpeechPermissions> {
+  /**
+   * The helper's permission report. `screen`: the caller needs a fresh Screen Recording answer, so an idle
+   * helper that saw it off may restart first (freshForScreen); every other check (the chrome's polls, each
+   * dictation start) asks the running helper as it is.
+   */
+  async function permissions(o: { screen?: boolean } = {}): Promise<SpeechPermissions> {
     // While a prompt is up, its answer is what counts; a poll gets the last report.
     if (requesting && lastPermissions) return lastPermissions
-    // macOS reads the Screen Recording grant when a process starts, so an idle
-    // helper is restarted to see a grant made in System Settings since.
-    if (lastPermissions?.screen === 'denied' && !active && link.running) link.recycle()
+    if (o.screen) freshForScreen()
     const line = await link.request({ cmd: 'permissions' }, (l): l is Extract<HelperLine, { type: 'permissions' }> => l.type === 'permissions', replyTimeoutMs)
     const { type: _type, ...p } = line
     return notePermissions(p)
@@ -706,21 +886,43 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
     }
   }
 
+  // After dispose (quitting) the questions the chrome and Settings ask are answered quietly, from what is known,
+  // so a call that comes in on the way out isn't logged as a failure.
+  const quietPermissions = (): SpeechPermissions => lastPermissions ?? QUIET_PERMISSIONS
+  const NO_LOCALES: SpeechLocaleList = { system: 'en-US', items: [] }
+
   return {
     status,
     begin,
-    permissions: async () => {
+    permissions: async (o) => {
+      if (link.disposed) return quietPermissions()
       const blocked = unavailable()
       if (blocked) throw blocked
-      return permissions()
+      return permissions(o)
     },
     request: async (kind) => {
+      if (link.disposed) return quietPermissions()
       const blocked = unavailable()
       if (blocked) throw blocked
       return request(kind)
     },
-    devices: async () => (unavailable() ? [] : loadDevices()),
-    locales: async () => (unavailable() ? { system: 'en-US', items: [] } : loadLocales()),
+    devices: async () => (unavailable() || link.disposed ? [] : loadDevices()),
+    locales: async () => (unavailable() ? NO_LOCALES : link.disposed ? (knownLocales ?? NO_LOCALES) : loadLocales()),
+    warm: () => {
+      // Hold-to-talk warming up: the helper starts now, so the next begin doesn't wait for it. Nothing is reported.
+      if (link.disposed || unavailable() || link.running) return
+      void link.ensure().catch(() => undefined)
+    },
+    suspend: () => {
+      // Sleep: a session that listens for a moment would sit "listening" to nothing after wake, so it stops and
+      // keeps its words. Meetings pause by themselves (native/lid.ts) and a file goes on.
+      const s = active
+      // One still starting is left to start: stopped now, the helper would give the start up and begin would only
+      // hear of it from its timeout. It was just started by you, and listens after wake.
+      if (!s || s.ended || s.stopping || !s.clock.started || s.purpose === 'meeting' || s.purpose === 'file') return
+      log.info('speech', 'The computer is going to sleep: the session stops', { purpose: s.purpose })
+      void s.stop()
+    },
     transcribeFile,
     recoverRecording: async (path) => {
       const blocked = unavailable()
@@ -763,7 +965,7 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
     },
     diarize,
     features: async () => {
-      if (unavailable()) return new Set<string>()
+      if (unavailable() || link.disposed) return new Set<string>()
       await link.ensure().catch(() => undefined)
       return link.features
     },

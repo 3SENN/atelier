@@ -72,6 +72,7 @@ export const capture = {
   'capture.widget.starting': 'Starting…',
   'capture.widget.finishing': 'Finishing…',
   'capture.widget.reconnecting': 'Reconnecting…',
+  'capture.widget.micLost': 'Microphone disconnected: recording the others only',
   'capture.widget.micOnly': 'Recording your microphone only. Allow Screen Recording to hear the others too.',
   'capture.widget.micOnlyFix': 'Recording your microphone only. Turn on Screen Recording to hear the others too.',
   'capture.widget.audioOnlySpeech': 'Recording audio only: Speech Recognition is off for {brand}, so there’s no transcript. Open Transcription settings.',

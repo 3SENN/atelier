@@ -14,6 +14,8 @@ import { effectiveReadAloudModifier, type ReadAloudModifier, type VoiceChord } f
 
 /** How long the chord must be held before a turn starts. */
 export const HOLD_MS = 250
+/** After a modifier is let go first, how long Space may stay quiet before its key-up counts as lost. */
+export const DRAIN_MS = 1500
 
 /** The fields of Electron's Input the tracker reads. */
 export interface KeyInput {
@@ -74,12 +76,14 @@ export interface ChordTimers {
 }
 
 export interface ChordCallbacks<C> {
+  /** The chord went down: a hold may follow (the helper can get ready). */
+  pressed?(context: C): void
   /** The hold began: start listening. */
   start(context: C, readAloud: boolean): void
   /** The read-aloud modifier went down during a hold. */
   readAloud(context: C): void
-  /** The chord was released after a hold. */
-  end(context: C, readAloud: boolean): void
+  /** The hold ended: the keys were let go, or the window lost focus ('blur', a permission prompt can do that). */
+  end(context: C, readAloud: boolean, why: 'release' | 'blur'): void
   /** A short tap: type the chord's character into `context`. */
   tap(context: C): void
 }
@@ -112,17 +116,32 @@ export class ChordTracker<C> {
   input(input: KeyInput, chord: VoiceChord, readAloud: ReadAloudModifier, context: C): 'handled' | 'pass' {
     const down = input.type === 'keyDown' || input.type === 'rawKeyDown'
     const up = input.type === 'keyUp'
+    if (this.#phase === 'draining') {
+      // Waiting for the Space key-up after a modifier was let go first. A key-up that never comes (focus moved)
+      // must not swallow the next Space: any other key, or a fresh (not repeated) Space press, ends the wait.
+      if (isSpace(input) && up) {
+        this.#reset()
+        return 'handled'
+      }
+      if (isSpace(input) && down && input.isAutoRepeat) {
+        this.#drainFor()
+        return 'handled'
+      }
+      if (down) this.#reset()
+      else return 'pass'
+    }
     if (this.#phase === 'idle') {
       if (!down || input.isAutoRepeat || !matchesChord(input, chord, readAloud)) return 'pass'
       this.#phase = 'pending'
       this.#context = context
       this.#readAloud = readAloudHeld(input, chord, readAloud)
       this.#timer = this.#timers.set(() => this.#begin(), this.#holdMs)
+      this.#callbacks.pressed?.(context)
       return 'handled'
     }
 
     // A press is in progress.
-    if (this.#phase !== 'draining' && readAloudHeld(input, chord, readAloud) && !this.#readAloud) {
+    if (readAloudHeld(input, chord, readAloud) && !this.#readAloud) {
       this.#readAloud = true
       if (this.#phase === 'holding' && this.#context !== null) this.#callbacks.readAloud(this.#context)
     }
@@ -141,7 +160,7 @@ export class ChordTracker<C> {
 
   /** The window lost focus mid-press: a hold ends (the text still goes), a pending tap is dropped. */
   blur(): void {
-    if (this.#phase === 'holding') this.#finish()
+    if (this.#phase === 'holding') this.#finish('blur')
     else this.#reset()
   }
 
@@ -154,26 +173,33 @@ export class ChordTracker<C> {
 
   #release(spaceUp: boolean): void {
     if (this.#phase === 'holding') {
-      this.#finish()
-      if (!spaceUp) this.#phase = 'draining'
+      this.#finish('release')
+      if (!spaceUp) this.#drainFor()
       return
     }
     if (this.#phase === 'pending') {
       const context = this.#context
       this.#reset()
       if (context !== null) this.#callbacks.tap(context)
-      if (!spaceUp) this.#phase = 'draining'
-      return
+      if (!spaceUp) this.#drainFor()
     }
-    // Draining: the Space key-up after a modifier let go.
-    if (spaceUp) this.#reset()
   }
 
-  #finish(): void {
+  /** Swallows Space's auto-repeat until its key-up, for DRAIN_MS after the last one at most. */
+  #drainFor(): void {
+    if (this.#timer !== null) this.#timers.clear(this.#timer)
+    this.#phase = 'draining'
+    this.#timer = this.#timers.set(() => {
+      this.#timer = null
+      if (this.#phase === 'draining') this.#reset()
+    }, DRAIN_MS)
+  }
+
+  #finish(why: 'release' | 'blur'): void {
     const context = this.#context
     const readAloud = this.#readAloud
     this.#reset()
-    if (context !== null) this.#callbacks.end(context, readAloud)
+    if (context !== null) this.#callbacks.end(context, readAloud, why)
   }
 
   #reset(): void {

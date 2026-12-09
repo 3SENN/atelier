@@ -14,8 +14,9 @@ import AVFoundation
 import Foundation
 import Speech
 
-/// What a source pipeline feeds, whichever engine is behind it.
-protocol SourceRecognizer: AnyObject {
+/// What a source pipeline feeds, whichever engine is behind it. Each keeps
+/// its state on its own queue, so it may be called from any thread.
+protocol SourceRecognizer: AnyObject, Sendable {
   /// Recognition stays on this Mac.
   var onDevice: Bool { get }
   /// Any text was recognised (no-speech is reported otherwise).
@@ -24,15 +25,18 @@ protocol SourceRecognizer: AnyObject {
   func append(_ buffer: AVAudioPCMBuffer, atMs: Double, rms: Float)
   /// Makes what was said so far final (on pause).
   func cut()
-  /// Stops listening, waits for the last finals (briefly), then calls `done`.
+  /// Stops listening, waits for the last finals (briefly), then calls `done` (on any thread).
   func finish(_ done: @escaping () -> Void)
+  /// Stops at once: recognition still running is dropped and nothing more is
+  /// printed once this returns. A `finish` waiting is called back.
+  func cancel()
 }
 
 extension Recognizer: SourceRecognizer {}
 
 /// Bilingual: two recognizers, one per language, hear every buffer. Each prints
 /// its own lines, tagged with its language; Atelier keeps what fits.
-final class PairRecognizer: SourceRecognizer {
+final class PairRecognizer: SourceRecognizer, @unchecked Sendable {
   private let first: SourceRecognizer
   private let second: SourceRecognizer
 
@@ -54,15 +58,38 @@ final class PairRecognizer: SourceRecognizer {
     second.cut()
   }
 
-  /// Both finish (each on the session queue), then `done` once.
+  /// Both finish, then `done` once. Each calls back on its own queue, so the
+  /// count is kept under a lock: a lost count would leave `done` uncalled.
   func finish(_ done: @escaping () -> Void) {
-    var left = 2
-    let one = {
-      left -= 1
-      if left == 0 { done() }
-    }
-    first.finish(one)
-    second.finish(one)
+    let both = Countdown(2, done)
+    first.finish { both.tick() }
+    second.finish { both.tick() }
+  }
+
+  func cancel() {
+    first.cancel()
+    second.cancel()
+  }
+}
+
+/// Calls `done` once after `count` ticks, whichever threads they come from.
+final class Countdown: @unchecked Sendable {
+  private let lock = NSLock()
+  private var left: Int
+  private var done: (() -> Void)?
+
+  init(_ count: Int, _ done: @escaping () -> Void) {
+    left = count
+    self.done = done
+  }
+
+  func tick() {
+    lock.lock()
+    left -= 1
+    let call = left == 0 ? done : nil
+    if call != nil { done = nil }
+    lock.unlock()
+    call?()
   }
 }
 
@@ -74,41 +101,112 @@ enum SpeechEngine: String {
 /// How long a start waits for a language's model to finish installing before using the older engine this once.
 let modelWaitSeconds: Double = 2.5
 
+/// How long a start gives the newer engine to be ready (its model loading
+/// included) before the older engine listens instead. Atelier gives a start
+/// 15 s, and a cold model load can take longer than that.
+let analyzerSetupSeconds: Double = 8
+
+/// The recognizers a start listens with, for one language.
+struct EngineChoice: Sendable {
+  /// One per source that has an engine for the language.
+  let recognizers: [String: SourceRecognizer]
+  /// The engine the first source listens with.
+  let engine: SpeechEngine
+  /// The error for a source left without one: a language with no recognizer
+  /// at all, or one whose recognizer can't listen now.
+  let missing: HelperError
+}
+
+/// The newer engine's recognizers as their setup ends, until the start stops
+/// waiting; one that is ready later is cancelled by whoever made it.
+final class AnalyzerSetup: @unchecked Sendable {
+  private let lock = NSLock()
+  private var made: [String: SourceRecognizer] = [:]
+  private var knows = false
+  private var closed = false
+
+  /// The newer engine handles the language (its model may not be ready).
+  func knowsLanguage() {
+    lock.lock()
+    knows = true
+    lock.unlock()
+  }
+
+  /// False once the start stopped waiting.
+  func add(_ source: String, _ recognizer: SourceRecognizer) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !closed else { return false }
+    made[source] = recognizer
+    return true
+  }
+
+  /// What was ready in time; nil after the first call.
+  func close() -> (made: [String: SourceRecognizer], knows: Bool)? {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !closed else { return nil }
+    closed = true
+    return (made, knows)
+  }
+}
+
 enum Engines {
   /// One recognizer per source, on the newer engine when this Mac and the
-  /// language have it ready, else on the older one. Calls back on `queue`;
-  /// a source missing from the result has no engine for this language.
-  static func make(session: String, locale: String, contextualStrings: [String], sources: [String], dictation: Bool, queue: DispatchQueue, _ completion: @escaping ([String: SourceRecognizer], SpeechEngine) -> Void) {
-    let older: ([String: SourceRecognizer]) -> [String: SourceRecognizer] = { made in
-      var all = made
+  /// language have it ready within `analyzerSetupSeconds`, else on the older
+  /// one. Calls back on `queue`; a source missing from the result has no
+  /// engine for this language now (`missing` says why).
+  static func make(session: String, locale: String, contextualStrings: [String], sources: [String], dictation: Bool, queue: DispatchQueue, _ completion: @escaping (EngineChoice) -> Void) {
+    let choose = { (newer: [String: SourceRecognizer], newerKnows: Bool) -> EngineChoice in
+      var all = newer
       for source in sources where all[source] == nil {
         if let recognizer = Recognizer(session: session, source: source, locale: locale, contextualStrings: contextualStrings) { all[source] = recognizer }
       }
-      return all
+      let engine: SpeechEngine = newer[sources.first ?? "mic"] == nil ? .recognizer : .analyzer
+      return EngineChoice(recognizers: all, engine: engine, missing: missing(locale, newerKnows: newerKnows))
     }
     if #available(macOS 26.0, *), ModernSpeech.enabled {
+      let setup = AnalyzerSetup()
+      let answer = { (taken: (made: [String: SourceRecognizer], knows: Bool)) in
+        queue.async { completion(choose(taken.made, taken.knows)) }
+      }
       Task {
-        var made: [String: SourceRecognizer] = [:]
+        if await ModernSpeech.knows(locale) { setup.knowsLanguage() }
         if let ready = await ModernSpeech.ready(locale, wait: modelWaitSeconds) {
           // Both sides of a call load their analyzers at once.
-          await withTaskGroup(of: (String, AnalyzerRecognizer?).self) { group in
+          await withTaskGroup(of: Void.self) { group in
             for source in sources {
-              group.addTask { (source, await AnalyzerRecognizer.make(session: session, source: source, locale: ready, contextualStrings: contextualStrings, dictation: dictation)) }
-            }
-            for await (source, recognizer) in group {
-              if let recognizer { made[source] = recognizer }
+              group.addTask {
+                guard let recognizer = await AnalyzerRecognizer.make(session: session, source: source, locale: ready, contextualStrings: contextualStrings, dictation: dictation) else { return }
+                // Ready after the start stopped waiting: the older engine already listens.
+                if !setup.add(source, recognizer) { recognizer.cancel() }
+              }
             }
           }
         }
-        let newer = made
-        queue.async {
-          let engine: SpeechEngine = newer[sources.first ?? "mic"] == nil ? .recognizer : .analyzer
-          completion(older(newer), engine)
-        }
+        if let taken = setup.close() { answer(taken) }
+      }
+      // A cold model load can outlast Atelier's start: the older engine listens this time.
+      queue.asyncAfter(deadline: .now() + analyzerSetupSeconds) {
+        if let taken = setup.close() { answer(taken) }
       }
       return
     }
-    completion(older([:]), .recognizer)
+    completion(choose([:], false))
+  }
+
+  /// The error for a language no engine here can listen in now: one that has
+  /// a recognizer (offline, Dictation off, a model not installed yet) can't
+  /// listen now; one with none is unsupported.
+  static func missing(_ locale: String, newerKnows: Bool) -> HelperError {
+    newerKnows || SFSpeechRecognizer(locale: speechLocale(locale)) != nil ? .recognizerUnavailable : .localeUnsupported
+  }
+
+  /// The `error` message for `missing`'s answer.
+  static func message(_ code: HelperError, _ locale: String) -> String {
+    code == .recognizerUnavailable
+      ? "Speech recognition for \(locale) can't listen right now (offline, Dictation turned off, or its model is still being installed)."
+      : "Speech recognition is not available for \(locale)."
   }
 }
 

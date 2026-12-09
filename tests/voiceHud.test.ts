@@ -11,6 +11,8 @@ import { COUNTDOWN, MAX_CITATIONS, countdownFor, idleHud, reduceHud, type HudEve
 // queue a command waits in while its chat is still working (CH-15).
 
 const START: HudEvent = { type: 'start', target: 'companion', readAloud: false, sounds: true, chord: 'alt+space', voiceName: null }
+/** A hold whose microphone has opened. */
+const LISTENING: HudEvent = { type: 'listening' }
 
 function run(events: HudEvent[], from: HudPayload = idleHud(), hovered = false): HudPayload {
   return events.reduce((p, e) => reduceHud(p, e, hovered), from)
@@ -18,7 +20,7 @@ function run(events: HudEvent[], from: HudPayload = idleHud(), hovered = false):
 
 describe('the voice HUD', () => {
   it('listens, settles words, transcribes on release and thinks once sent', () => {
-    let p = run([START, { type: 'partial', text: 'what is' }])
+    let p = run([START, LISTENING, { type: 'partial', text: 'what is' }])
     expect(p).toMatchObject({ state: 'listening', live: 'what is', settled: '', turn: 1 })
     p = run([{ type: 'final', text: 'what is the time' }, { type: 'partial', text: 'in' }], p)
     expect(p).toMatchObject({ settled: 'what is the time', live: 'in' })
@@ -69,10 +71,10 @@ describe('the voice HUD', () => {
   })
 
   it('errors stay longer, keep their text for Copy, and a new hold starts clean', () => {
-    const p = run([START, { type: 'final', text: 'note' }, { type: 'error', code: 'insert-failed', text: 'note' }])
+    const p = run([START, LISTENING, { type: 'final', text: 'note' }, { type: 'error', code: 'insert-failed', text: 'note' }])
     expect(p).toMatchObject({ state: 'error', error: { code: 'insert-failed', text: 'note' }, countdownMs: COUNTDOWN.error })
     const next = reduceHud(p, START)
-    expect(next).toMatchObject({ state: 'listening', error: null, settled: '', turn: p.turn + 1, answer: null })
+    expect(next).toMatchObject({ state: 'starting', error: null, settled: '', turn: p.turn + 1, answer: null })
   })
 
   it('ignores late words and replies once the turn has moved on', () => {
@@ -80,6 +82,41 @@ describe('the voice HUD', () => {
     expect(reduceHud(answered, { type: 'partial', text: 'late' })).toBe(answered)
     expect(reduceHud(answered, { type: 'target', target: 'field' })).toBe(answered)
     expect(reduceHud(idleHud(), { type: 'reply', markdown: 'stray' }).answer).toBeNull()
+  })
+})
+
+describe('the HUD before and while the microphone is open (MV-04, MV-08)', () => {
+  it('starts, and only says it listens once the microphone is open', () => {
+    const starting = run([START])
+    expect(starting).toMatchObject({ state: 'starting', countdownMs: null })
+    expect(reduceHud(starting, LISTENING).state).toBe('listening')
+    // Let go before it opened: it finishes like any turn; a late "listening" changes nothing.
+    const released = reduceHud(starting, { type: 'release' })
+    expect(released.state).toBe('transcribing')
+    expect(reduceHud(released, LISTENING)).toBe(released)
+    // The route can still change while starting.
+    expect(reduceHud(starting, { type: 'target', target: 'field' }).target).toBe('field')
+  })
+
+  it('says it reconnects the microphone while one drops out, and goes back once restored', () => {
+    const listening = run([START, LISTENING])
+    const lost = reduceHud(listening, { type: 'reconnecting', on: true })
+    expect(lost).toMatchObject({ state: 'listening', reconnecting: true })
+    expect(reduceHud(lost, { type: 'reconnecting', on: false }).reconnecting).toBe(false)
+    // An error or the next turn clears it.
+    expect(reduceHud(lost, { type: 'error', code: 'recording-failed', text: 'half a sentence' })).toMatchObject({ reconnecting: false, error: { code: 'recording-failed', text: 'half a sentence' } })
+    expect(reduceHud(lost, START).reconnecting).toBe(false)
+  })
+
+  it('says a permission was allowed after its prompt ended the hold, then counts down', () => {
+    const allowed = run([START, { type: 'release' }, { type: 'allowed' }])
+    expect(allowed).toMatchObject({ state: 'answered', info: 'allowed', countdownMs: COUNTDOWN.info })
+    expect(reduceHud(allowed, START).info).toBeNull()
+  })
+
+  it('keeps who holds the microphone on a busy error', () => {
+    const busy = run([START, { type: 'error', code: 'mic-busy', holder: 'dictation' }])
+    expect(busy.error).toEqual({ code: 'mic-busy', holder: 'dictation' })
   })
 })
 

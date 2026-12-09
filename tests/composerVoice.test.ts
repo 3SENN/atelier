@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { MeetingStatus } from '@shared/meetings'
 import type { MessageAttachment } from '@shared/chats'
 import { primaryButton, type PrimaryInput } from '../src/renderer/src/chat/logic/composer'
-import { dictationErrorCopy, insertDictation, levelBars, micSlot, permissionStep, voiceInput } from '../src/renderer/src/chat/dictation/logic'
+import { dictationEnter, dictationErrorCopy, insertDictation, levelBars, micSlot, permissionStep, voiceInput } from '../src/renderer/src/chat/dictation/logic'
 import { WaitingController, blockingMeetings } from '../src/renderer/src/chat/attachments/waiting'
 import { attachToDraft, draftAttachments, removeFromDraft, restoreDraftAttachments, takeDraftAttachments } from '../src/renderer/src/chat/attachments/drafts'
 
@@ -43,6 +43,23 @@ describe('composer voice state table (DS-59)', () => {
     expect(voiceInput('transcribing', true)).toBe('transcribing')
     expect(voiceInput('error', true)).toBe('idle')
   })
+
+  it('Enter sends once, sends what you said while listening, and waits while the mic starts or writes down', () => {
+    expect(dictationEnter('idle', false)).toBe('send')
+    expect(dictationEnter('error', false)).toBe('send')
+    expect(dictationEnter('listening', false)).toBe('send-transcript')
+    // The draft would go first and the words after it as a second message.
+    expect(dictationEnter('starting', false)).toBe('ignore')
+    expect(dictationEnter('transcribing', false)).toBe('ignore')
+    // A held Enter repeats: only its first press counts.
+    expect(dictationEnter('idle', true)).toBe('ignore')
+    expect(dictationEnter('listening', true)).toBe('ignore')
+  })
+
+  it('keeps the primary busy (Send off) while dictation starts or writes down, so only Enter could slip through', () => {
+    expect(primaryButton({ ...BASE, hasText: true, voice: voiceInput('starting', true) }).action).toBe('busy')
+    expect(primaryButton({ ...BASE, hasText: true, voice: voiceInput('transcribing', true) }).disabled).toBe(true)
+  })
 })
 
 describe('insertDictation', () => {
@@ -70,6 +87,8 @@ describe('permissions and errors', () => {
     expect(dictationErrorCopy('device-missing').action).toEqual({ kind: 'settings' })
     expect(dictationErrorCopy('no-speech').action).toEqual({ kind: 'retry' })
     expect(dictationErrorCopy('helper-missing').action).toBeNull()
+    // Busy offers Try again: it works once the holder is done.
+    expect(dictationErrorCopy('busy', { holder: 'meeting' })).toEqual({ message: 'meetings.dictation.error.busy', action: { kind: 'retry' }, holder: 'meeting' })
   })
 
   it('draws a level meter that never collapses', () => {

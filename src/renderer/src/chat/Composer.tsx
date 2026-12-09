@@ -24,7 +24,7 @@ import { t as tStatic, useT } from '../i18n/useT'
 import { draftAttachments, restoreDraftAttachments, takeDraftAttachments, useDraftAttachments } from './attachments/drafts'
 import { cancelHold, holdIfWaiting, useHeldSend } from './attachments/holds'
 import { DictationBar } from './dictation/DictationBar'
-import { insertDictation, micSlot, voiceInput } from './dictation/logic'
+import { dictationEnter, heldMessage, insertDictation, micSlot, voiceInput } from './dictation/logic'
 import { useDictation } from './dictation/useDictation'
 import { QuoteChip } from './QuoteChip'
 import { clearQuote, messageWithQuote, useQuote } from './quoteInbox'
@@ -171,6 +171,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const primary = primaryButton({ hasText: text.trim() !== '', canSend: hasApiKey, attachmentsReady: intake.gate.canSend, running, sending, editingQueued: editingQueued !== null, voice: voiceInput(dictation.state, dictation.available), waiting: held !== null })
   // Why the voice button is off: no speech helper, or no way to send.
   const voiceTip = !dictation.available ? tStatic('meetings.dictation.error.unavailable') : voiceUnavailable('idle', hasApiKey)
+  // Another feature holds the microphone: the mic says which and looks muted; a click still tries.
+  const heldTip = heldMessage(dictation.heldBy, tStatic)
+  // Dictation is getting ready, listening, or writing down what was said.
+  const dictating = dictation.state === 'starting' || dictation.state === 'listening' || dictation.state === 'transcribing'
 
   // Each chat keeps its own unsent text.
   useEffect(() => {
@@ -435,13 +439,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     })
     return next.text
   }
-  const stopDictation = (): void => {
-    void dictation.stop().then((words) => {
-      if (words) insertWords(words)
-    })
-  }
+  // Stop keeps the words in the draft (they arrive through useDictation's onFinal).
+  const stopDictation = (): void => void dictation.stop()
+  // Send what you said: the words go into the draft and the draft goes out. Nothing heard sends nothing (the bar
+  // says so, and the draft stays); null means there was no session to stop, e.g. a second Enter.
   const sendTranscript = (): void => {
-    void dictation.stop().then((words) => void send(words ? insertWords(words) : undefined))
+    void dictation.take().then((words) => {
+      if (words) void send(insertWords(words))
+    })
   }
   const cancelHeld = (): void => {
     if (cancelHold(chatId)) setTextState(draftText(chatId))
@@ -695,10 +700,17 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               cancelEdit()
               return
             }
-            // CH-17: Esc in the composer stops a run (dictation's own Esc comes first).
-            if (e.key === 'Escape' && running && dictation.state !== 'listening') {
+            // CH-17: Esc in the composer stops a run; while dictation starts or listens, Esc is dictation's own.
+            if (e.key === 'Escape' && running && dictation.state !== 'listening' && dictation.state !== 'starting') {
               e.preventDefault()
               void stop()
+              return
+            }
+            // Enter while dictating (⌘↩ too): while listening it sends what you said, like the primary button; while
+            // the mic starts or the words are being written down it waits, and a held key's repeats are ignored.
+            if (e.key === 'Enter' && !e.shiftKey && dictating) {
+              e.preventDefault()
+              if (dictationEnter(dictation.state, e.repeat) === 'send-transcript') sendTranscript()
               return
             }
             // CH-16: ⌘↩ sends now, interrupting the run at its next safe point.
@@ -713,9 +725,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             }
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault()
-              // Enter while listening sends what you said, like the primary button.
-              if (dictation.state === 'listening') sendTranscript()
-              else void send()
+              // One send per press: a held Enter repeats.
+              if (dictationEnter(dictation.state, e.repeat) === 'send') void send()
             }
           }}
         />
@@ -751,7 +762,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           {/* DS-59: with text, the mic steps aside into a secondary circle (disabled until voice ships). */}
           {/* The secondary is the mic while there is text, and Stop while recording. */}
           {!slots?.mic && micSlot(primary) === 'mic' && (
-            <button type="button" className="chat-secondary chat-voice" aria-label={tStatic('meetings.dictation.dictate')} title={voiceTip ?? tStatic('meetings.dictation.dictate')} disabled={voiceTip !== null} onClick={() => void dictation.start()}>
+            <button type="button" className={cx('chat-secondary chat-voice', heldTip && 'dict-held')} aria-label={tStatic('meetings.dictation.dictate')} title={voiceTip ?? heldTip ?? tStatic('meetings.dictation.dictate')} disabled={voiceTip !== null} onClick={() => void dictation.start()}>
               <Mic aria-hidden="true" />
             </button>
           )}
@@ -763,9 +774,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           {editingQueued && <Button size="sm" variant="ghost" onClick={() => void saveQueued(null)}>{t('chat.composer.remove')}</Button>}
           <button
             type="button"
-            className={cx('chat-primary', `chat-primary--${primary.action}`)}
+            className={cx('chat-primary', `chat-primary--${primary.action}`, primary.action === 'voice' && !primary.disabled && heldTip && 'dict-held')}
             aria-label={primaryLabel(primary.action, name)}
-            title={(primary.action === 'voice' && primary.disabled ? voiceTip : null) ?? (primary.disabled && (primary.action === 'send' || primary.action === 'queue') ? sendHint : null) ?? (primary.action === 'queue' ? `${primaryLabel(primary.action, name)} · ${tStatic('chat.interrupt.hint')}` : primary.action === 'stop' ? tStatic('chat.stop.hint') : null) /* CH-16, CH-17 */ ?? primaryLabel(primary.action, name)}
+            title={(primary.action === 'voice' && primary.disabled ? voiceTip : null) ?? (primary.action === 'voice' ? heldTip : null) ?? (primary.disabled && (primary.action === 'send' || primary.action === 'queue') ? sendHint : null) ?? (primary.action === 'queue' ? `${primaryLabel(primary.action, name)} · ${tStatic('chat.interrupt.hint')}` : primary.action === 'stop' ? tStatic('chat.stop.hint') : null) /* CH-16, CH-17 */ ?? primaryLabel(primary.action, name)}
             disabled={primary.disabled || locked}
             onClick={onPrimary}
           >

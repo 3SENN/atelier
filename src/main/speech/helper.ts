@@ -9,14 +9,34 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
-import { SpeechError, type HelperCommand, type HelperLine } from '@shared/speech'
+import { SPEECH_HELPER_NO_START, SpeechError, type HelperCommand, type HelperLine } from '@shared/speech'
 import { encodeCommand, helperVersionOk, parseHelperLine } from './protocol'
 
 // Runs the native atelier-speech helper (protocol v2) and turns its JSON
 // lines into parsed events. The helper starts on first use with a version
 // handshake: an old binary is reported as outdated and never used. A helper
-// that dies is started again once, on the spot; one that keeps dying is left
-// alone for a few seconds. Ending its stdin makes it stop cleanly.
+// that dies is started again on the spot the first time; one that keeps
+// dying waits longer each time (1 s, 5 s, 30 s) until it has run for a
+// minute. Ending its stdin makes it stop cleanly.
+
+/** How long the first helper of a run has to answer `hello`: a new binary after an update, or a busy Mac, starts slowly. */
+const FIRST_HANDSHAKE_MS = 15_000
+/** After the first crash a helper restarts at once; each further one waits longer. */
+const RESTART_DELAYS_MS: readonly number[] = [0, 1_000, 5_000, 30_000]
+/** A helper that ran this long before it died counts as healthy: the next crash restarts it at once again. */
+const HEALTHY_AFTER_MS = 60_000
+
+/** What a request's timeout says unless the caller words it. */
+export const HELPER_NO_ANSWER = 'The speech helper did not answer.'
+/** The handshake's own timeout. */
+export const HELPER_NO_START = SPEECH_HELPER_NO_START
+/** Open requests of a helper that was restarted on purpose. */
+export const HELPER_RESTARTED = 'The speech helper restarted.'
+/** Requests made after the app shut the helper down (quitting). */
+export const HELPER_SHUT_DOWN = 'The speech helper has shut down.'
+
+/** Why Atelier ended a helper itself: a restart, the app quitting, an old binary, or no answer to `hello`. */
+export type RetireReason = 'restart' | 'shutdown' | 'outdated' | 'no-answer'
 
 /** One helper line as a v2 line, or null (kept under its original name). */
 export const parseSpeechLine = parseHelperLine
@@ -93,8 +113,14 @@ export interface HelperLinkOptions {
   assumeExists?: boolean
   /** How long the helper has to answer `hello`. */
   handshakeMs?: number
+  /** The same for the first helper of this run (15 s by default; `handshakeMs` when only that is given). */
+  firstHandshakeMs?: number
   /** After a failed start, how long before trying again. */
   retryAfterMs?: number
+  /** After the 1st, 2nd, 3rd… crash in a row, how long before the helper starts again (the last repeats). */
+  restartDelaysMs?: readonly number[]
+  /** A helper that ran this long before it died resets the crash count. */
+  healthyAfterMs?: number
   now?: () => number
 }
 
@@ -105,11 +131,21 @@ interface Waiter {
   timer: NodeJS.Timeout
 }
 
-export class HelperLink extends EventEmitter<{ line: [HelperLine]; exit: [code: number | null, expected: boolean]; state: [LinkState] }> {
+export class HelperLink extends EventEmitter<{
+  line: [HelperLine]
+  /** The running helper ended by itself (a crash, or a request Atelier made without detaching it). */
+  exit: [code: number | null, expected: boolean]
+  /** A helper Atelier ended itself (restart, quit, outdated, no answer) has exited; it no longer counts as running. */
+  retired: [code: number | null, reason: RetireReason]
+  state: [LinkState]
+}> {
   readonly #path: string | null
   readonly #spawn: SpawnHelper
   readonly #handshakeMs: number
+  readonly #firstHandshakeMs: number
   readonly #retryAfterMs: number
+  readonly #restartDelaysMs: readonly number[]
+  readonly #healthyAfterMs: number
   readonly #now: () => number
   #child: HelperProcess | null = null
   #state: LinkState
@@ -121,13 +157,28 @@ export class HelperLink extends EventEmitter<{ line: [HelperLine]; exit: [code: 
   #ending = false
   /** What the running helper added to v2 (`ready`'s features); empty until it answered. */
   #features: ReadonlySet<string> = new Set()
+  /** Helpers started in this run: the first gets longer for its handshake. */
+  #spawns = 0
+  /** Helpers Atelier ended itself, until their exit is reported (as `retired`). */
+  readonly #retiring = new Map<HelperProcess, RetireReason>()
+  /** Crashes in a row since the helper last ran for a minute. */
+  #crashes = 0
+  /** When the running helper answered its handshake. */
+  #readyAt = 0
+  /** A crash's delayed restart: until it runs, ensure() waits for it rather than start a helper that keeps dying. */
+  #restartPending: Promise<void> | null = null
+  #restartTimer: NodeJS.Timeout | null = null
+  #restartNow: (() => void) | null = null
 
   constructor(options: HelperLinkOptions) {
     super()
     this.#path = options.path && (options.assumeExists || existsSync(options.path)) ? options.path : null
     this.#spawn = options.spawn ?? spawnHelper
     this.#handshakeMs = options.handshakeMs ?? 5_000
+    this.#firstHandshakeMs = options.firstHandshakeMs ?? options.handshakeMs ?? FIRST_HANDSHAKE_MS
     this.#retryAfterMs = options.retryAfterMs ?? 5_000
+    this.#restartDelaysMs = options.restartDelaysMs?.length ? options.restartDelaysMs : RESTART_DELAYS_MS
+    this.#healthyAfterMs = options.healthyAfterMs ?? HEALTHY_AFTER_MS
     this.#now = options.now ?? Date.now
     this.#state = this.#path ? 'idle' : 'missing'
   }
@@ -141,18 +192,29 @@ export class HelperLink extends EventEmitter<{ line: [HelperLine]; exit: [code: 
     return this.#state === 'ready' && this.#child !== null
   }
 
-  /** What the helper can do besides v2 ('local-asr', 'diarize'), as its last `ready` said. */
+  /** What the helper can do besides v2 ('local-asr', 'diarize', 'cancel'), as its last `ready` said. */
   get features(): ReadonlySet<string> {
     return this.#features
   }
 
+  /** Requests still waiting for the helper's answer (the handshake included): a restart now would cut them off. */
+  get openRequests(): number {
+    return this.#waiters.size
+  }
+
+  /** Whether dispose() ran (the app is quitting). */
+  get disposed(): boolean {
+    return this.#disposed
+  }
+
   /** Starts the helper if needed. Rejects SpeechError('helper-missing' | 'helper-outdated' | 'helper-failed'). */
   ensure(): Promise<void> {
-    if (this.#disposed) return Promise.reject(new SpeechError('helper-failed', 'The speech helper has shut down.'))
+    if (this.#disposed) return Promise.reject(new SpeechError('helper-failed', HELPER_SHUT_DOWN))
     if (this.#state === 'missing') return Promise.reject(new SpeechError('helper-missing', 'The speech helper is not installed.'))
     if (this.#state === 'outdated') return Promise.reject(new SpeechError('helper-outdated', 'The speech helper is out of date.'))
     if (this.running) return Promise.resolve()
     if (this.#starting) return this.#starting
+    if (this.#restartPending) return this.#restartPending
     if (this.#now() < this.#failedUntil) return Promise.reject(new SpeechError('helper-failed', 'The speech helper failed to start.'))
     this.#starting = this.#start().finally(() => {
       this.#starting = null
@@ -174,8 +236,8 @@ export class HelperLink extends EventEmitter<{ line: [HelperLine]; exit: [code: 
     return reply
   }
 
-  /** Resolves with the next line `pick` accepts; rejects on timeout or when the helper exits. */
-  waitFor<T extends HelperLine>(pick: (line: HelperLine) => line is T, timeoutMs: number): Promise<T> {
+  /** Resolves with the next line `pick` accepts; rejects on timeout (with `timeoutMessage`) or when the helper exits. */
+  waitFor<T extends HelperLine>(pick: (line: HelperLine) => line is T, timeoutMs: number, timeoutMessage: string = HELPER_NO_ANSWER): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       const waiter: Waiter = {
         pick,
@@ -183,7 +245,7 @@ export class HelperLink extends EventEmitter<{ line: [HelperLine]; exit: [code: 
         reject,
         timer: setTimeout(() => {
           this.#waiters.delete(waiter)
-          reject(new SpeechError('helper-failed', 'The speech helper did not answer.'))
+          reject(new SpeechError('helper-failed', timeoutMessage))
         }, timeoutMs),
       }
       waiter.timer.unref?.()
@@ -191,25 +253,36 @@ export class HelperLink extends EventEmitter<{ line: [HelperLine]; exit: [code: 
     })
   }
 
-  /** Ends the running helper; the next ensure() starts a fresh one (macOS reads some grants only at launch). */
+  /**
+   * Ends the running helper; the next ensure() starts a fresh one (macOS reads some grants only at launch).
+   * Its open requests fail at once: the new helper never heard them.
+   */
   recycle(): void {
-    const child = this.#child
-    if (!child) return
-    this.#ending = true
-    this.#detach(child)
-    child.stdin.end()
-    setTimeout(() => child.kill(), 2_000).unref()
+    this.#retireCurrent('restart', HELPER_RESTARTED)
   }
 
   dispose(): void {
     this.#disposed = true
-    this.recycle()
+    // A restart still waiting runs now, and finds the link shut down: whoever waits for it hears so.
+    this.#restartNow?.()
+    this.#retireCurrent('shutdown', HELPER_SHUT_DOWN)
+  }
+
+  #retireCurrent(reason: RetireReason, message: string): void {
+    const child = this.#child
+    if (!child) return
+    this.#ending = true
+    this.#retire(child, reason)
+    this.#rejectWaiters(message)
+    child.stdin.end()
+    setTimeout(() => child.kill(), 2_000).unref()
   }
 
   async #start(): Promise<void> {
     const path = this.#path
     if (!path) throw new SpeechError('helper-missing', 'The speech helper is not installed.')
     this.#setState('starting')
+    const handshakeMs = this.#spawns++ === 0 ? this.#firstHandshakeMs : this.#handshakeMs
     let child: HelperProcess
     try {
       child = this.#spawn(path)
@@ -219,26 +292,30 @@ export class HelperLink extends EventEmitter<{ line: [HelperLine]; exit: [code: 
     }
     this.#attach(child)
     try {
-      const ready = await this.waitFor((l): l is Extract<HelperLine, { type: 'ready' }> => l.type === 'ready', this.#handshakeMs).catch((err: unknown) => {
+      const ready = await this.waitFor((l): l is Extract<HelperLine, { type: 'ready' }> => l.type === 'ready', handshakeMs, HELPER_NO_START).catch((err: unknown) => {
         throw err instanceof SpeechError ? err : new SpeechError('helper-failed', String(err))
       })
       // A v1 helper also says `ready` (at launch, with no version): never use it.
       if (!helperVersionOk(ready.version)) {
         this.#ending = true
-        this.#detach(child)
+        this.#retire(child, 'outdated')
         child.stdin.end()
         child.kill()
         this.#setState('outdated')
         throw new SpeechError('helper-outdated', 'The speech helper is out of date.')
       }
       this.#features = new Set(ready.features ?? [])
+      this.#readyAt = this.#now()
       this.#setState('ready')
     } catch (err) {
-      if (this.#state !== 'outdated') {
-        this.#detach(child)
+      // Restarted or shut down while it said hello: that was asked for, not a failed start.
+      const retired = this.#retiring.has(child)
+      if (this.#state !== 'outdated' && !retired) {
+        // Still attached: it never answered. Gone already: it died during the handshake.
+        this.#retire(child, 'no-answer')
         child.kill()
         this.#fail()
-      }
+      } else if (retired && this.#state === 'starting') this.#setState('idle')
       throw err
     }
   }
@@ -261,7 +338,12 @@ export class HelperLink extends EventEmitter<{ line: [HelperLine]; exit: [code: 
       if (this.#child === child) this.#lost(child, null)
     })
     child.once('exit', (code) => {
-      if (this.#child === child) this.#lost(child, code)
+      if (this.#child === child) return this.#lost(child, code)
+      // One Atelier ended itself: reported as such, never as a crash.
+      const reason = this.#retiring.get(child)
+      if (!reason) return
+      this.#retiring.delete(child)
+      this.emit('retired', code, reason)
     })
     try {
       child.stdin.write(encodeCommand({ cmd: 'hello' }))
@@ -270,23 +352,58 @@ export class HelperLink extends EventEmitter<{ line: [HelperLine]; exit: [code: 
     }
   }
 
+  /** Lets go of `child` on purpose; its exit is reported as `retired` with `reason`. */
+  #retire(child: HelperProcess, reason: RetireReason): void {
+    if (this.#child !== child) return
+    this.#retiring.set(child, reason)
+    this.#detach(child)
+  }
+
   #detach(child: HelperProcess): void {
     if (this.#child !== child) return
     this.#child = null
     if (this.#state === 'ready' || this.#state === 'starting') this.#setState('idle')
   }
 
-  #lost(child: HelperProcess, code: number | null): void {
-    const expected = this.#ending
-    this.#detach(child)
+  #rejectWaiters(message: string): void {
     for (const waiter of [...this.#waiters]) {
       clearTimeout(waiter.timer)
       this.#waiters.delete(waiter)
-      waiter.reject(new SpeechError('helper-failed', 'The speech helper stopped.'))
+      waiter.reject(new SpeechError('helper-failed', message))
     }
+  }
+
+  #lost(child: HelperProcess, code: number | null): void {
+    const expected = this.#ending
+    const wasReady = this.#state === 'ready'
+    this.#detach(child)
+    this.#rejectWaiters('The speech helper stopped.')
     this.emit('exit', code, expected)
-    // A crash gets one immediate restart, so the next request finds it ready.
-    if (!expected && !this.#disposed && this.#state === 'idle' && !this.#starting) void this.ensure().catch(() => undefined)
+    // One that died during its handshake is the failed start's to handle (#start).
+    if (expected || this.#disposed || !wasReady || this.#state !== 'idle' || this.#starting) return
+    // A crash restarts at once the first time; one that keeps crashing waits longer each time.
+    const now = this.#now()
+    if (now - this.#readyAt >= this.#healthyAfterMs) this.#crashes = 0
+    const delays = this.#restartDelaysMs
+    const delay = delays[Math.min(this.#crashes, delays.length - 1)] ?? 0
+    this.#crashes++
+    if (delay <= 0) {
+      void this.ensure().catch(() => undefined)
+      return
+    }
+    const waited = new Promise<void>((resolve) => {
+      this.#restartNow = resolve
+      this.#restartTimer = setTimeout(resolve, delay)
+      this.#restartTimer.unref?.()
+    })
+    this.#restartPending = waited.then(() => {
+      if (this.#restartTimer) clearTimeout(this.#restartTimer)
+      this.#restartTimer = null
+      this.#restartNow = null
+      this.#restartPending = null
+      return this.ensure()
+    })
+    void this.#restartPending.catch(() => undefined)
   }
 
   #deliver(line: HelperLine): void {

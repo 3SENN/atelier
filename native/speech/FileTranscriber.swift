@@ -31,6 +31,8 @@ final class FileTranscriber: @unchecked Sendable {
   private var cancelAnalyzer: (() -> Void)?
   /// The newer engine printed a segment (so it can't hand over to the older one).
   private var analyzerSpoke = false
+  /// The newer engine handles the language, so a missing recognizer means it can't listen now.
+  private var newerKnows = false
   private static let chunkMs: Double = 50_000
   /// Bilingual files run once per language: this pass's part of the progress bar,
   /// whether it ends the session, and whether a failure just ends it quietly.
@@ -61,8 +63,10 @@ final class FileTranscriber: @unchecked Sendable {
     guard durationMs > 0 else { return fail(.invalid, "The recording is empty.") }
     if #available(macOS 26.0, *), ModernSpeech.enabled {
       Task { [self] in
+        let knows = await ModernSpeech.knows(locale)
         let ready = await ModernSpeech.ready(locale, wait: modelWaitSeconds)
         queue.async { [self] in
+          newerKnows = knows
           if let ready { analyze(ready) } else { recognizeFile() }
         }
       }
@@ -75,7 +79,8 @@ final class FileTranscriber: @unchecked Sendable {
   private func recognizeFile() {
     guard !finished else { return }
     guard let recognizer = SFSpeechRecognizer(locale: speechLocale(locale)), recognizer.isAvailable else {
-      return fail(.localeUnsupported, "Speech recognition is not available for \(locale).")
+      let code = Engines.missing(locale, newerKnows: newerKnows)
+      return fail(code, Engines.message(code, locale))
     }
     let asset = AVURLAsset(url: url)
     if recognizer.supportsOnDeviceRecognition || durationMs <= FileTranscriber.chunkMs {
@@ -114,7 +119,8 @@ final class FileTranscriber: @unchecked Sendable {
     finished = true
     succeeded = !cancelled
     emit(["type": "progress", "session": session, "fraction": last ? 1 : share.to])
-    if last { emit(["type": "stopped", "session": session, "durationMs": ms(durationMs), "audio": NSNull()]) }
+    // A cancelled first language ends the session too: no second one follows it.
+    if last || cancelled { emit(["type": "stopped", "session": session, "durationMs": ms(durationMs), "audio": NSNull()]) }
     onDone?()
     onDone = nil
   }

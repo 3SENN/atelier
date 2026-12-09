@@ -19,6 +19,7 @@ import {
   type LearnedView,
   type ReadAloudModifier,
   type VoiceChord,
+  type VoiceStatus,
   type VoiceTarget,
 } from '@shared/voice'
 import { atelier, call, errorText } from '../../api'
@@ -88,6 +89,18 @@ function useSpeech(): { status: SpeechStatus | null; permissions: SpeechPermissi
   return { status, permissions, screen, refresh }
 }
 
+/** MV-01: voice's own status: whether it can listen, and why not (the helper, or a permission). */
+function useVoiceStatus(): VoiceStatus | null {
+  const [status, setStatus] = useState<VoiceStatus | null>(null)
+  useEffect(() => {
+    void call('voice', 'status').then(setStatus, () => setStatus(null))
+    return atelier.onAppEvent((e) => {
+      if (e.type === 'voice') setStatus(e.status)
+    })
+  }, [])
+  return status
+}
+
 /** The launcher's global shortcut: ready, or held by another app. */
 function useShortcutStatus(settings: SettingsView): { registered: boolean; conflict: boolean } | null {
   const [status, setStatus] = useState<{ registered: boolean; conflict: boolean } | null>(null)
@@ -104,6 +117,7 @@ function useShortcutStatus(settings: SettingsView): { registered: boolean; confl
 export function VoicePage({ settings, update, onOpenSection }: VoicePageProps): ReactElement {
   const v = settings.voice
   const { status, permissions, screen, refresh } = useSpeech()
+  const voiceStatus = useVoiceStatus()
   const shortcut = useShortcutStatus(settings)
   const voices = useVoices()
   const tts = useTtsStatus()
@@ -113,7 +127,11 @@ export function VoicePage({ settings, update, onOpenSection }: VoicePageProps): 
   const modifier = effectiveReadAloudModifier(v.chord, v.readAloudModifier)
   const modifiers = freeReadAloudModifiers(v.chord).map((m) => ({ value: m, label: t(`voice.settings.modifier.${m}` as MessageKey) }))
   const keys = keysLabel(v.chord)
-  const blocked = permissions && (permissions.microphone === 'denied' || permissions.microphone === 'restricted' || permissions.speech === 'denied' || permissions.speech === 'restricted')
+  // Voice's status says why it can't listen; until it has answered, the speech status and permissions do.
+  const unavailable = voiceStatus ? voiceStatus.unavailable : status && !status.available ? status.reason : null
+  const blocked =
+    unavailable === 'permission-denied' ||
+    (permissions && (permissions.microphone === 'denied' || permissions.microphone === 'restricted' || permissions.speech === 'denied' || permissions.speech === 'restricted'))
   const blockedPane = permissions && (permissions.microphone === 'denied' || permissions.microphone === 'restricted') ? 'microphone' : 'speech'
 
   const voiceOptions = [
@@ -176,8 +194,8 @@ export function VoicePage({ settings, update, onOpenSection }: VoicePageProps): 
           {error}
         </Notice>
       )}
-      {status && !status.available && status.reason && <Notice tone="warning">{t(`voice.settings.unavailable.${status.reason}` as MessageKey)}</Notice>}
-      {status?.available && blocked && (
+      {unavailable && unavailable !== 'permission-denied' && <Notice tone="warning">{t(`voice.settings.unavailable.${unavailable}` as MessageKey)}</Notice>}
+      {(!unavailable || unavailable === 'permission-denied') && blocked && (
         <Notice
           tone="warning"
           action={
@@ -290,7 +308,7 @@ export function VoicePage({ settings, update, onOpenSection }: VoicePageProps): 
 
       <Section title={t('voice.settings.micSection')} note={t('voice.settings.moreMic')} actions={onOpenSection ? <Button size="sm" variant="ghost" onClick={() => onOpenSection('transcription')}>{t('voice.settings.openTranscription')}</Button> : undefined}>
         <Card>
-          <VoiceMicTest disabled={Boolean(status && !status.available)} />
+          <VoiceMicTest disabled={Boolean(unavailable && unavailable !== 'permission-denied')} />
         </Card>
       </Section>
     </>

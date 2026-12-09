@@ -5,7 +5,7 @@
 
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { app, desktopCapturer, net, shell, systemPreferences } from 'electron'
+import { app, desktopCapturer, net, powerMonitor, shell, systemPreferences } from 'electron'
 import {
   LOCAL_MODEL_IDS,
   NO_SECOND_LOCALE,
@@ -19,8 +19,8 @@ import {
   type SpeechPermissions,
   type SpeechPurpose,
   type SpeechServices,
-  type SpeechSession,
 } from '@shared/speech'
+import { learningOn } from '@shared/voice'
 import type { AppContext } from '../features/types'
 import { pathSize } from '../coreStorage'
 import { captureSpeechExit } from '../diagnostics/capture'
@@ -31,12 +31,14 @@ import { registerStorageCategory } from '../storage'
 import { appRoot } from '../resources'
 import { calendarSource, desktopCallsSupported } from '../meetings/capture'
 import { createSpeechBroker, type SpeechBrokerHost } from './broker'
+import { createDictations } from './dictations'
 import { createSmokeSpeechHelper, smokeSpeechPermissions } from './fake'
 import { fakeM4a } from './fakeAudio'
 import { HelperLink, speechHelperPath } from './helper'
 import { createMicTest } from './micTest'
 import { ModelManager } from './models'
 import { createScreenAccess, screenPromptFile, setScreenAccess } from './screenAccess'
+import { dictationLearned, tidyDictation } from './tidy'
 
 // The speech domain's entry point: the protocol v2 broker over
 // the atelier-speech helper (the scripted fake under ATELIER_SMOKE, so the smoke
@@ -74,8 +76,10 @@ function createLink(ctx: AppContext): HelperLink {
   const link = ctx.smoke
     ? new HelperLink({ path: 'atelier-speech (smoke)', assumeExists: true, spawn: createSmokeSpeechHelper(fakeM4a), handshakeMs: 2_000 })
     : new HelperLink({ path: speechHelperPath({ platform: process.platform, packaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: appRoot() }) })
-  // DG-02: every helper exit goes to the diagnostics log, flagged when Atelier didn't ask for it.
+  // DG-02: every helper exit goes to the diagnostics log, flagged when Atelier didn't ask for it: crashes, and
+  // the helpers Atelier ended itself (a restart, quitting, an old binary, one that never said hello).
   link.on('exit', (code, expected) => captureSpeechExit(code, expected))
+  link.on('retired', (code, reason) => captureSpeechExit(code, reason !== 'no-answer', reason))
   return link
 }
 
@@ -110,7 +114,8 @@ export function setupSpeech(ctx: AppContext): SpeechSetup {
     platform,
     // The smoke run's fake helper decides for both, so the real Mac's grant never shows through.
     mainGranted: () => (ctx.smoke ? smokeSpeechPermissions.current.screen === 'granted' : mainScreenGranted()),
-    helperScreen: async () => (await broker.permissions()).screen,
+    // Screen access needs the answer as it is now: an idle helper that saw it off may restart to read it again.
+    helperScreen: async () => (await broker.permissions({ screen: true })).screen,
     requestScreen: async () => {
       try {
         return (await broker.request('screen')).screen
@@ -132,9 +137,10 @@ export function setupSpeech(ctx: AppContext): SpeechSetup {
   const test = createMicTest({
     broker,
     dir,
-    systemAudio: async () => (await broker.permissions()).screen === 'granted',
+    // Whether the test records system audio too depends on the grant as it is now.
+    systemAudio: async () => (await broker.permissions({ screen: true })).screen === 'granted',
   })
-  const dictations = new Map<string, SpeechSession>()
+  const dictations = createDictations(broker)
 
   // The report reaches the chrome when it changes; microphone plus speech is the getting-started signal.
   let reported: SpeechPermissions | null = null
@@ -150,11 +156,17 @@ export function setupSpeech(ctx: AppContext): SpeechSetup {
     if (!CHROME_PURPOSES.has(session.purpose)) return
     session.on((event) => ctx.broadcast({ type: 'speech-session', id: session.id, purpose: session.purpose, event }))
   })
+  // Which engine a session listens with is logged by the broker as it starts (purpose, mode, engine…).
   const offLines = broker.onLine((line) => {
     if (line.type === 'error' && !line.session) log.warn('speech', 'helper error', { code: line.code })
-    // Transcription engine: which of Apple's engines listened, for diagnostics.
-    if (line.type === 'started') log.info('speech', 'session started', { mode: line.mode, engine: line.engine ?? 'recognizer', onDevice: line.onDevice })
   })
+  // Sleep ends a dictation, voice or launcher session (meetings pause by themselves); after wake it would be listening to nothing.
+  const onSuspend = (): void => broker.suspend()
+  try {
+    powerMonitor.on('suspend', onSuspend)
+  } catch {
+    // No power monitor here (it needs the app to be ready).
+  }
   // Transcription engine: model progress reaches Settings › Transcription.
   const offAssets = broker.onAssets((assets) => {
     ctx.broadcast({ type: 'speech-assets', assets })
@@ -202,26 +214,25 @@ export function setupSpeech(ctx: AppContext): SpeechSetup {
       relaunch: () => screen.relaunch(),
       devices: tagged(() => broker.devices()),
       locales: tagged(() => broker.locales()),
-      startDictation: tagged(async () => {
-        const session = await broker.begin({ purpose: 'dictation', mode: 'dictation', levels: true })
-        dictations.set(session.id, session)
-        session.on((e) => {
-          if (e.type === 'stopped' || (e.type === 'error' && e.fatal)) dictations.delete(session.id)
-        })
-        return session.id
-      }),
-      stop: tagged(async (sessionId) => {
-        const session = dictations.get(sessionId)
-        if (!session) return
-        dictations.delete(sessionId)
-        await session.stop()
-      }),
-      cancel: (sessionId) => {
-        dictations.get(sessionId)?.cancel()
-        dictations.delete(sessionId)
+      startDictation: tagged(() => dictations.start()),
+      // Resolves once the session has ended; main keeps it until then, so a cancel after stop still reaches it.
+      stop: tagged((sessionId) => dictations.stop(sessionId)),
+      cancel: (sessionId) => dictations.cancel(sessionId),
+      // MV-15: tidied as the voice key tidies it, in the language listened in, with what was learned from corrections.
+      tidy: async (text) => {
+        try {
+          const s = ctx.settings.get()
+          return tidyDictation(text, {
+            locale: s.transcription.locale ?? app.getLocale(),
+            tidy: s.voice.tidy,
+            learned: learningOn(s, false) ? dictationLearned() : [],
+          })
+        } catch (err) {
+          // The words as said beat no words.
+          log.warn('speech', 'Tidying dictation failed', { error: err instanceof Error ? err.message : String(err) })
+          return text
+        }
       },
-      // Lane F1 replaces this with the voice key's cleanDictation.
-      tidy: async (text) => text,
     },
     transcription: {
       testStart: tagged(async () => {
@@ -275,8 +286,12 @@ export function setupSpeech(ctx: AppContext): SpeechSetup {
       offSessions()
       offLines()
       offAssets()
-      for (const session of dictations.values()) session.cancel()
-      dictations.clear()
+      try {
+        powerMonitor.off('suspend', onSuspend)
+      } catch {
+        // Never added.
+      }
+      dictations.dispose()
       // A download in flight stops; its .part files resume next time.
       for (const id of LOCAL_MODEL_IDS) models.cancel(id)
       offStorage()

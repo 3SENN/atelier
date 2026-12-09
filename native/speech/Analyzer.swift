@@ -18,6 +18,9 @@ import CoreMedia
 import Foundation
 import Speech
 
+/// How long a stop waits for the analyzer's last results before dropping it.
+let analyzerFinishSeconds: Double = 10
+
 @available(macOS 26.0, *)
 /// State lives on `queue`, so it crosses tasks safely.
 final class AnalyzerRecognizer: SourceRecognizer, @unchecked Sendable {
@@ -135,13 +138,15 @@ final class AnalyzerRecognizer: SourceRecognizer, @unchecked Sendable {
     }
   }
 
+  /// The last results get `analyzerFinishSeconds`: Atelier's dictation waits 15 s for
+  /// `stopped`. A finalize that throws or hangs still calls `done`.
   func finish(_ done: @escaping () -> Void) {
     queue.async { [self] in
       stopped = true
       guard let current = lane else { return done() }
       current.input.finish()
       Task { [self] in
-        let settled = await race(seconds: 10) { () async -> Bool in
+        let settled = await race(seconds: analyzerFinishSeconds) { () async -> Bool in
           try? await current.analyzer.finalizeAndFinishThroughEndOfInput()
           await current.results?.value
           return true
@@ -153,6 +158,17 @@ final class AnalyzerRecognizer: SourceRecognizer, @unchecked Sendable {
           done()
         }
       }
+    }
+  }
+
+  /// Drops the analyzer at once: results still on their way are not printed.
+  /// Synchronous, so nothing of this recognizer follows the caller's `stopped`.
+  func cancel() {
+    queue.sync {
+      stopped = true
+      guard let current = lane else { return }
+      lane = nil
+      current.close()
     }
   }
 

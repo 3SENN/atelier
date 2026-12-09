@@ -65,19 +65,57 @@ final class Canonicalizer {
   }
 }
 
-/// The microphone, on the device Atelier chose.
-final class MicCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
+/// What happened to a running microphone capture.
+enum MicEvent {
+  /// The device went away (unplugged, switched off, out of Bluetooth range).
+  case disconnected
+  /// macOS interrupted the capture (another app took the device); it may end by itself.
+  case interrupted
+  case interruptionEnded
+  /// Capture stopped by itself (a runtime error, coreaudiod restarting, sleep), with what it said.
+  case stopped(String)
+}
+
+/// The microphone, on the device Atelier chose. Each capture runs once, on
+/// one device: switching devices or restarting builds a new MicCapture,
+/// because AVFoundation won't take an output a session already has.
+final class MicCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
   private let session = AVCaptureSession()
   private let output = AVCaptureAudioDataOutput()
   private let queue = DispatchQueue(label: "com.sennechin.atelier.speech.mic")
   private let onBuffer: (CMSampleBuffer) -> Void
-  private let onInterrupted: (Bool) -> Void
+  private let onEvent: (MicCapture, MicEvent) -> Void
   private var observers: [NSObjectProtocol] = []
+  private let lock = NSLock()
+  private var lastBuffer: UInt64 = 0
+  private var delivered = false
+  private var ending = false
 
-  /// onInterrupted(true) when the microphone drops out, (false) when it is back.
-  init(onBuffer: @escaping (CMSampleBuffer) -> Void, onInterrupted: @escaping (Bool) -> Void) {
+  /// `onEvent` reports what happens to the capture once it runs, until `stop()`; from any thread.
+  init(onBuffer: @escaping (CMSampleBuffer) -> Void, onEvent: @escaping (MicCapture, MicEvent) -> Void) {
     self.onBuffer = onBuffer
-    self.onInterrupted = onInterrupted
+    self.onEvent = onEvent
+  }
+
+  /// When the last buffer came (uptimeNs), or the start when none has yet: a watchdog notices capture that went quiet.
+  var lastBufferAt: UInt64 {
+    lock.lock()
+    defer { lock.unlock() }
+    return lastBuffer
+  }
+
+  /// Any audio came.
+  var hasDelivered: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return delivered
+  }
+
+  private func report(_ event: MicEvent) {
+    lock.lock()
+    let ended = ending
+    lock.unlock()
+    if !ended { onEvent(self, event) }
   }
 
   func start(device: AVCaptureDevice) throws {
@@ -105,10 +143,19 @@ final class MicCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
     session.commitConfiguration()
     let center = NotificationCenter.default
     observers = [
-      center.addObserver(forName: .AVCaptureSessionWasInterrupted, object: session, queue: nil) { [weak self] _ in self?.onInterrupted(true) },
-      center.addObserver(forName: .AVCaptureSessionInterruptionEnded, object: session, queue: nil) { [weak self] _ in self?.onInterrupted(false) },
-      center.addObserver(forName: .AVCaptureDeviceWasDisconnected, object: device, queue: nil) { [weak self] _ in self?.onInterrupted(true) },
+      center.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: nil) { [weak self] _ in self?.report(.interrupted) },
+      center.addObserver(forName: AVCaptureSession.interruptionEndedNotification, object: session, queue: nil) { [weak self] _ in self?.report(.interruptionEnded) },
+      center.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: nil) { [weak self] note in
+        let error = note.userInfo?[AVCaptureSessionErrorKey] as? NSError
+        self?.report(.stopped(error?.localizedDescription ?? "The microphone stopped."))
+      },
+      // Sleep, a locked screen or coreaudiod restarting can stop the session without an error.
+      center.addObserver(forName: AVCaptureSession.didStopRunningNotification, object: session, queue: nil) { [weak self] _ in self?.report(.stopped("The microphone stopped.")) },
+      center.addObserver(forName: AVCaptureDevice.wasDisconnectedNotification, object: device, queue: nil) { [weak self] _ in self?.report(.disconnected) },
     ]
+    lock.lock()
+    lastBuffer = uptimeNs()
+    lock.unlock()
     session.startRunning()
     guard session.isRunning else {
       stop()
@@ -116,13 +163,21 @@ final class MicCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
     }
   }
 
+  /// Stops for good; nothing is reported after this.
   func stop() {
+    lock.lock()
+    ending = true
+    lock.unlock()
     for observer in observers { NotificationCenter.default.removeObserver(observer) }
     observers = []
     if session.isRunning { session.stopRunning() }
   }
 
   func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+    lock.lock()
+    lastBuffer = uptimeNs()
+    delivered = true
+    lock.unlock()
     onBuffer(sampleBuffer)
   }
 }
@@ -134,7 +189,7 @@ final class MicCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
 /// their sound (their helper processes' included). This needs the same Screen
 /// Recording grant as before, where a Core Audio process tap would ask for a
 /// second, separate permission. If the app has gone, the Mac's sound is used.
-final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
+final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
   private var stream: SCStream?
   private let apps: [String]
   private let onBuffer: (CMSampleBuffer) -> Void

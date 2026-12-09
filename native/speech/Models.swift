@@ -46,6 +46,11 @@ enum ModernSpeech {
     await AssetInventory.status(forModules: [transcriber(locale, live: true)])
   }
 
+  /// The newer engine handles `id` (its model may not be on this Mac yet).
+  static func knows(_ id: String) async -> Bool {
+    await ModelCatalog.shared.locale(for: id) != nil
+  }
+
   /// The locale to run the newer engine in, once its model is on this Mac.
   /// Starts installing it when it isn't, and waits up to `wait` seconds for
   /// that; nil means the older engine listens this time.
@@ -184,12 +189,17 @@ func prepareSpeech(_ json: [String: Any]) {
   Task { await ModernSpeech.prepare(id, install: install) }
 }
 
+/// How long `locales` waits for the newer engine's languages. A helper that
+/// has just started asks the system for them, which can take seconds; Atelier
+/// gives the answer 10 s.
+let localesWaitSeconds: Double = 6
+
 extension Locales {
   /// Prints the report; on macOS 26 it marks the languages the newer engine handles.
   static func send() {
     guard #available(macOS 26.0, *), ModernSpeech.enabled else { return emit(report()) }
     Task {
-      let found = await race(seconds: 2) { () async -> ([String], [String]) in
+      let found = await race(seconds: localesWaitSeconds) { () async -> ([String], [String]) in
         let supported = await ModelCatalog.shared.supportedLocales().map { $0.identifier(.bcp47) }
         let installed = await SpeechTranscriber.installedLocales.map { $0.identifier(.bcp47) }
         return (supported, installed)

@@ -7,13 +7,15 @@ import type { ReactElement } from 'react'
 import { Mic, Square, X } from 'lucide-react'
 import { useT } from '../../i18n/useT'
 import { Spinner, cx, useReducedMotion } from '../../ui'
-import { levelBars } from './logic'
+import { errorMessage, levelBars } from './logic'
 import { runErrorAction, type Dictation } from './useDictation'
 import './dictation.css'
 
-// What dictation shows while it runs (MV-07): a live level meter, the words
-// being heard, and Stop; then a short transcribing state; or the error with
-// the one action that fixes it. It sits just above the field it fills.
+// What dictation shows while it runs (MV-07): getting the microphone ready
+// (with Cancel: a cold helper can take a while), a live level meter, the
+// words being heard and Stop, a reconnecting line when the microphone drops
+// out, then a short transcribing state; or the error with the one action
+// that fixes it. It sits just above the field it fills.
 
 export function LevelBars({ level, bars = 4, className }: { level: number; bars?: number; className?: string }): ReactElement {
   const reduced = useReducedMotion()
@@ -44,7 +46,7 @@ export function DictationBar({ dictation, onStop, className }: DictationBarProps
     return (
       <div className={cx('dict-bar dict-bar--error', className)} role="alert">
         <Mic className="dict-bar__icon" aria-hidden="true" />
-        <span className="dict-bar__text">{t(error.copy.message)}</span>
+        <span className="dict-bar__text">{errorMessage(error.copy, t)}</span>
         {actionLabel && (
           <button type="button" className="dict-bar__action" onClick={() => runErrorAction(error, () => void dictation.start())}>
             {actionLabel}
@@ -61,6 +63,11 @@ export function DictationBar({ dictation, onStop, className }: DictationBarProps
       <div className={cx('dict-bar', className)} role="status">
         <Spinner size={12} />
         <span className="dict-bar__text dict-bar__text--muted">{state === 'starting' ? t('meetings.dictation.starting') : t('meetings.dictation.transcribing')}</span>
+        {state === 'starting' && (
+          <button type="button" className="dict-bar__action" onClick={dictation.cancel}>
+            {t('meetings.dictation.cancel')}
+          </button>
+        )}
       </div>
     )
   }
@@ -68,9 +75,15 @@ export function DictationBar({ dictation, onStop, className }: DictationBarProps
   const words = [heard, partial].filter(Boolean).join(' ')
   return (
     <div className={cx('dict-bar dict-bar--listening', className)}>
-      <LevelBars level={level} />
+      {dictation.reconnecting ? <Spinner size={12} /> : <LevelBars level={level} />}
       <span className="dict-bar__text" aria-live="polite">
-        {words ? <span className="dict-bar__words">{heard}{heard && partial ? ' ' : ''}<span className="dict-bar__partial">{partial}</span></span> : <span className="dict-bar__text--muted">{t('meetings.dictation.listening')}</span>}
+        {dictation.reconnecting ? (
+          <span className="dict-bar__text--muted" role="status">{t('meetings.dictation.reconnecting')}</span>
+        ) : words ? (
+          <span className="dict-bar__words">{heard}{heard && partial ? ' ' : ''}<span className="dict-bar__partial">{partial}</span></span>
+        ) : (
+          <span className="dict-bar__text--muted">{t('meetings.dictation.listening')}</span>
+        )}
       </span>
       <button type="button" className="dict-bar__action" onClick={onStop}>
         <Square aria-hidden="true" className="dict-bar__stop-glyph" />

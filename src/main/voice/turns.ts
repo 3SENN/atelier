@@ -8,7 +8,18 @@ import { z } from 'zod'
 import type { ChatAgentEvent, MessageAttachment, QueuedMessage } from '@shared/chats'
 import { parseInternalUrl } from '@shared/url'
 import { SpeechError, type SpeechSession, type SpeechSessionEvent } from '@shared/speech'
-import { HUD_SPEECH, learningOn, rescuableVoiceError, type HudAction, type HudPayload, type MicHint, type VoiceErrorCode, type VoiceSettings } from '@shared/voice'
+import {
+  HUD_SPEECH,
+  TRANSCRIPTION_FIX_ERRORS,
+  learningOn,
+  rescuableVoiceError,
+  stoppableHolder,
+  type HudAction,
+  type HudPayload,
+  type MicHint,
+  type VoiceErrorCode,
+  type VoiceSettings,
+} from '@shared/voice'
 import type { AppContext, WindowContext } from '../features/types'
 import { mainT } from '../i18n/mainT'
 import { errorMessage, log } from '../log'
@@ -16,11 +27,27 @@ import { screenAccess } from '../speech/screenAccess'
 import { bringForward, fixMicBlocked, fixScreenBlocked, openInAtelier, targetWindow } from './atelierNav'
 import { voiceChatTap } from './chatTap'
 import { cleanDictation, languageOf, type CleanupContext } from './cleanup'
-import { idleHud, reduceHud, type HudEvent } from './hud'
+import { hearing, idleHud, reduceHud, type HudEvent } from './hud'
 import { LearnStore } from './learnStore'
 import { observe } from './learning'
 import { captureScreen, captureTab, insertText, readFocus, readPageNames, replaceFieldText, watchField, type FocusRead, type Shot, type ShotResult } from './platform'
-import { checkRewrite, companionChat, fieldShape, hudTarget, joinTranscript, micHint, rewriteBudget, rewritePrompt, routeCommand, voiceErrorFor, type RouteDecision } from './router'
+import {
+  busyHolderOf,
+  checkRewrite,
+  companionChat,
+  fieldShape,
+  hudTarget,
+  joinTranscript,
+  micHint,
+  ownSessionBusy,
+  rewriteBudget,
+  rewritePrompt,
+  routeCommand,
+  sameField,
+  sameText,
+  voiceErrorFor,
+  type RouteDecision,
+} from './router'
 import type { VoiceRuntime } from './runtime'
 import { dictationOnly, voiceForCompanion } from '../decisions/uses' // DC-09, DC-12
 
@@ -30,6 +57,10 @@ import { dictationOnly, voiceForCompanion } from '../decisions/uses' // DC-09, D
 // A dictation is cleaned up before it's typed (MV-15, MV-16), a rewrite is
 // checked and timed (MV-15), corrections teach it when learning is on
 // (MV-17), and a turn that heard nothing says what the microphone did (MV-18).
+//
+// A turn let go keeps going while the next hold listens (MV-05: commands wait
+// for each other, never cancel each other): the next session starts once the
+// last one has ended, and the texts are typed or sent in the order spoken.
 
 /** Coalesces streamed reply chunks into HUD updates. */
 const REPLY_FLUSH_MS = 120
@@ -38,6 +69,14 @@ const PREVIEW_MAX = 1200
 const LEVEL_SAMPLES_MAX = 600
 /** How long the page's names may still take once the keys are let go. */
 const NAMES_WAIT_MS = 250
+/** How long a new hold waits for the last one's session to end (its last words) before asking for the microphone anyway. */
+const ENDING_WAIT_MS = 12_000
+/** Between tries while the voice key's own last session still holds the microphone. */
+const BUSY_RETRY_MS = 250
+/** A command the chat hasn't logged in this long, and that isn't waiting in its queue, didn't get through. */
+const START_WAIT_MS = 30_000
+/** A reply with no news from its chat for this long is shown as it stands; the chat has the rest. */
+const REPLY_QUIET_MS = 5 * 60_000
 
 export interface KeyContext {
   wc: WebContents
@@ -48,6 +87,16 @@ interface Turn {
   id: number
   context: KeyContext
   session: Promise<SpeechSession | null>
+  /** The microphone is open (the broker's begin resolved). */
+  started: boolean
+  /** How the hold ended: the keys let go, or the window lost focus (a permission prompt does that); null while held. */
+  released: 'keys' | 'blur' | null
+  /** When the hold began, to tell whether macOS asked for a permission during it. */
+  at: number
+  /** Where the words go; the HUD shows it while this turn is on screen. */
+  target: 'field' | 'companion'
+  /** The person switched the target in the HUD, so routing leaves it alone. */
+  switched: boolean
   finals: string[]
   partial: string
   failed: boolean
@@ -61,6 +110,9 @@ interface Turn {
   names: Promise<string[]>
   /** MV-18: the microphone's levels, for a turn that hears nothing. */
   levels: Array<{ rms: number; peak: number }>
+  /** Settles once this turn's session has ended (or never began). */
+  ended: Promise<void>
+  markEnded(): void
 }
 
 interface ReplyWatch {
@@ -72,6 +124,8 @@ interface ReplyWatch {
   turnId: string | null
 }
 
+type ErrorEvent = Extract<HudEvent, { type: 'error' }>
+
 export class VoiceTurns {
   readonly #ctx: AppContext
   readonly #rt: VoiceRuntime
@@ -79,9 +133,17 @@ export class VoiceTurns {
   #hovered = false
   #countdown: NodeJS.Timeout | null = null
   #countdownKey = ''
+  /** The hold in progress (keys down), or null. */
   #turn: Turn | null = null
+  /** Every turn not finished yet: held, finishing its last words, or being typed or sent. */
+  readonly #turns = new Map<number, Turn>()
+  /** The last turn let go (or cancelled): the next hold's session starts once it has ended. */
+  #ending: Promise<void> | null = null
+  /** MV-05: turns are typed or sent one after another, in the order spoken. */
+  #delivering: Promise<void> = Promise.resolve()
   #seq = 0
   #watch: ReplyWatch | null = null
+  #watchTimer: NodeJS.Timeout | null = null
   #flush: NodeJS.Timeout | null = null
   #lastVoiceChat: string | null = null
   /** The last released turn's window and screenshot, so a command switched to the companion afterwards keeps its picture. */
@@ -98,10 +160,12 @@ export class VoiceTurns {
   #watchSeq = 0
   /** Called when the last dictation appears or goes (the Edit menu's item). */
   onLastChanged: (() => void) | null = null
-  /** The turn the person dismissed: its text no longer goes into the field. */
-  #dismissed: number | null = null
-  /** The field rewrite under way, so a dismiss can stop it. */
-  #rewriteAbort: AbortController | null = null
+  /** Turns up to this one were dismissed: their text no longer goes into a field or a chat. */
+  #dismissed = 0
+  /** Field rewrites under way, by turn, so a dismiss can stop them. */
+  readonly #rewrites = new Map<number, AbortController>()
+  /** Errors of turns no longer on screen (a newer hold took the HUD), shown once the HUD is free. */
+  readonly #missed: ErrorEvent[] = []
 
   constructor(ctx: AppContext, rt: VoiceRuntime) {
     this.#ctx = ctx
@@ -114,7 +178,7 @@ export class VoiceTurns {
     ctx.float.on('closed', (kind) => {
       // A hidden HUD gets no mouseleave: a pointer that was on it (the close button) must not pause the next one's countdown.
       if (kind === 'voice-hud') this.#hovered = false
-      if (kind === 'voice-hud' && this.#hud.state !== 'idle' && this.#hud.state !== 'listening' && this.#hud.state !== 'transcribing') this.#set({ ...this.#hud, state: 'idle', countdownMs: null }, false)
+      if (kind === 'voice-hud' && this.#hud.state !== 'idle' && !hearing(this.#hud.state)) this.#set({ ...this.#hud, state: 'idle', countdownMs: null }, false)
     })
   }
 
@@ -127,15 +191,16 @@ export class VoiceTurns {
   }
 
   get busy(): boolean {
-    return this.#turn !== null
+    return this.#turns.size > 0
   }
 
   // ── the chord ──
 
   start(context: KeyContext, readAloud: boolean): void {
     const v = this.#ctx.settings.get().voice
+    // A hold whose key-up never came ends here. One already let go isn't touched: it finishes and still goes out.
     this.#cancelTurn()
-    this.#watch = null
+    this.#setWatch(null)
     const id = ++this.#seq
     const provisional = v.target === 'field' ? 'field' : 'companion'
     if (!this.#ctx.float.isOpen('voice-hud')) this.#hovered = false
@@ -143,10 +208,17 @@ export class VoiceTurns {
     this.#ctx.float.open('voice-hud', this.#hud)
     const win = context.win ?? this.#ctx.windows.fromWebContents(context.wc.id) ?? targetWindow(this.#ctx)
     const learning = learningOn(this.#ctx.settings.get(), win?.kind === 'private')
+    let markEnded = (): void => undefined
+    const ended = new Promise<void>((resolve) => (markEnded = resolve))
     const turn: Turn = {
       id,
       context: { wc: context.wc, win },
-      session: this.#begin(id, learning ? this.#learnStore().vocabulary() : []),
+      session: Promise.resolve(null),
+      started: false,
+      released: null,
+      at: Date.now(),
+      target: provisional,
+      switched: false,
       finals: [],
       partial: '',
       failed: false,
@@ -157,17 +229,21 @@ export class VoiceTurns {
       text: '',
       names: Promise.resolve([]),
       levels: [],
+      ended,
+      markEnded,
     }
+    this.#turn = turn
+    this.#turns.set(id, turn)
+    turn.session = this.#begin(turn, learning ? this.#learnStore().vocabulary() : [], this.#ending)
     turn.route = readFocus(context.wc).then((focus) => {
       turn.focus = focus
       const decision = routeCommand(v.target, focus)
       // While you speak: the page's names, only when the text is going into one of its fields.
-      if (decision.kind === 'field' && v.tidy && this.#turn === turn) turn.names = readPageNames(context.wc)
-      if (this.#turn === turn) this.#apply({ type: 'target', target: hudTarget(decision) })
+      if (decision.kind === 'field' && v.tidy && !turn.cancelled) turn.names = readPageNames(context.wc)
+      if (!turn.switched) this.#retarget(turn, hudTarget(decision))
       return decision
     })
-    turn.shot = v.screenshot ? this.#screenshot(v, win) : Promise.resolve(null)
-    this.#turn = turn
+    turn.shot = v.screenshot ? this.#screenshot(turn, v, win) : Promise.resolve(null)
     this.#rt.changed()
   }
 
@@ -175,37 +251,53 @@ export class VoiceTurns {
     this.#apply({ type: 'read-aloud-on' })
   }
 
-  async end(readAloud: boolean): Promise<void> {
+  /** The keys were let go (or the window lost focus): the turn finishes its last words, then goes out. */
+  async end(readAloud: boolean, why: 'release' | 'blur' = 'release'): Promise<void> {
     const turn = this.#turn
     if (!turn) return
-    if (readAloud) this.#apply({ type: 'read-aloud-on' })
-    this.#apply({ type: 'release' })
+    this.#turn = null
+    turn.released = why === 'blur' ? 'blur' : 'keys'
+    this.#ending = turn.ended
+    if (readAloud) this.#applyFor(turn.id, { type: 'read-aloud-on' })
+    this.#applyFor(turn.id, { type: 'release' })
+    this.#rt.changed()
+    // Let go before the microphone opened: #begin cancels the session once it opens (or reports why it couldn't).
+    if (!turn.started) return
     const session = await turn.session
     if (session) await session.stop().catch((err: unknown) => log.warn('voice', 'stop failed', { error: errorMessage(err) }))
-    if (this.#turn !== turn || turn.cancelled) return
-    this.#turn = null
-    this.#rt.changed()
-    if (turn.failed) return
+    turn.markEnded()
+    if (turn.cancelled || turn.failed) return this.#forget(turn)
     turn.text = joinTranscript(turn.finals, turn.partial)
     this.#released = { id: turn.id, win: turn.context.win, shot: turn.shot }
-    if (!turn.text) return this.#error('no-speech', undefined, undefined, micHint(turn.levels) ?? undefined)
+    if (!turn.text) {
+      this.#forget(turn)
+      return this.#error(turn.id, 'no-speech', undefined, undefined, micHint(turn.levels) ?? undefined)
+    }
+    // MV-05: a turn let go while the last one is still being typed or sent goes out after it.
+    const delivery = this.#delivering.then(() => this.#deliver(turn)).finally(() => this.#forget(turn))
+    this.#delivering = delivery.catch(() => undefined)
+    return delivery
+  }
+
+  async #deliver(turn: Turn): Promise<void> {
+    if (!this.#live(turn.id)) return
     // MV-15: what was said, tidied (fillers, taken-back words); a field gets its own fit below.
     const said = this.#clean(turn.text, { learned: this.#learning(turn.context.win)?.words() ?? [] }).text || turn.text
     this.#remember(said, turn.context.win)
     const decision = await turn.route
-    if (this.#hud.turn !== turn.id) return
+    if (!this.#live(turn.id)) return
     // DC-12: in auto mode a request for the companion ("open my calendar") leaves the focused field alone when a decision model is sure.
-    if (this.#hud.target === 'field' && decision.kind === 'field' && this.#ctx.settings.get().voice.target === 'auto' && turn.focus) {
+    if (turn.target === 'field' && decision.kind === 'field' && !turn.switched && this.#ctx.settings.get().voice.target === 'auto' && turn.focus) {
       const attrs = turn.focus.attrs
       const forCompanion = await voiceForCompanion(turn.text, { label: attrs?.label || attrs?.placeholder || attrs?.name || '', value: turn.focus.value }, turn.context.win?.kind === 'private')
-      if (this.#hud.turn !== turn.id) return
-      if (forCompanion && this.#hud.target === 'field') this.#apply({ type: 'target', target: 'companion' })
+      if (!this.#live(turn.id)) return
+      if (forCompanion && turn.target === 'field') this.#retarget(turn, 'companion')
     }
-    if (this.#hud.target === 'field') {
-      if (decision.kind !== 'field') return this.#error('no-field', said)
+    if (turn.target === 'field') {
+      if (decision.kind !== 'field') return this.#error(turn.id, 'no-field', said)
       return this.#toField(turn, said)
     }
-    return this.#toCompanion(said, turn.context.win, await turn.shot)
+    return this.#toCompanion(turn.id, said, turn.context.win, await turn.shot)
   }
 
   /** Edit › Paste Last Dictation: types the last dictation into whatever has focus. */
@@ -251,21 +343,29 @@ export class VoiceTurns {
     return cleanDictation(text, { language: this.#language(), ...ctx }, { tidy: this.#ctx.settings.get().voice.tidy })
   }
 
-  /** Esc, a new hold, or dismiss: speech stops at once. */
+  /** What a turn heard so far, tidied: the words an error keeps for Copy text and Ask. */
+  #heard(turn: Turn): string {
+    const text = joinTranscript(turn.finals, turn.partial)
+    if (!text) return ''
+    return this.#clean(text, { learned: this.#learning(turn.context.win)?.words() ?? [] }).text.trim() || text
+  }
+
+  /** Esc, a new hold, a microphone opening anywhere, or dismiss: speech stops at once. */
   stopSpeech(): boolean {
     if (this.#hud.state !== 'speaking') return false
     this.#apply({ type: 'speech-ended' })
     return true
   }
 
-
   action(action: HudAction): void {
     switch (action) {
       case 'dismiss':
-        // Nothing of this turn reaches the field any more: a rewrite under way stops.
-        this.#dismissed = this.#hud.turn
-        this.#rewriteAbort?.abort()
+        // Nothing of this turn, nor of one let go before it and still on its way, reaches a field or a chat any more.
+        this.#dismissed = this.#seq
+        for (const abort of this.#rewrites.values()) abort.abort()
         this.#cancelTurn()
+        for (const turn of [...this.#turns.values()]) this.#drop(turn)
+        this.#missed.length = 0
         this.close()
         return
       case 'open-chat': {
@@ -304,16 +404,18 @@ export class VoiceTurns {
 
   close(): void {
     this.#clearCountdown()
-    this.#watch = null
+    this.#setWatch(null)
     this.#hovered = false
     if (this.#hud.state !== 'idle') this.#set({ ...this.#hud, state: 'idle', countdownMs: null })
     this.#ctx.float.close('voice-hud')
   }
 
   dispose(): void {
-    this.#rewriteAbort?.abort()
+    for (const abort of this.#rewrites.values()) abort.abort()
     this.#cancelTurn()
+    for (const turn of [...this.#turns.values()]) this.#drop(turn)
     this.#clearCountdown()
+    this.#setWatch(null)
     if (this.#flush) clearTimeout(this.#flush)
     this.#watchSeq++
     this.#learned?.flush()
@@ -323,62 +425,144 @@ export class VoiceTurns {
 
   // ── listening ──
 
-  async #begin(id: number, vocabulary: string[]): Promise<SpeechSession | null> {
-    try {
-      const session = await this.#rt.broker().begin({ purpose: 'voice-command', mode: 'dictation', levels: true, ...(vocabulary.length ? { vocabulary } : {}) })
-      const turn = this.#turn
-      if (!turn || turn.id !== id || turn.cancelled) {
-        session.cancel()
+  async #begin(turn: Turn, vocabulary: string[], after: Promise<void> | null): Promise<SpeechSession | null> {
+    // One session at a time: the last hold's last words come in first.
+    if (after) await settleWithin(after, ENDING_WAIT_MS)
+    const deadline = Date.now() + ENDING_WAIT_MS
+    for (;;) {
+      if (turn.cancelled) {
+        turn.markEnded()
         return null
       }
-      session.on((e) => this.#onSession(id, e))
-      return session
-    } catch (err) {
-      if (this.#turn?.id === id) {
-        this.#turn.failed = true
-        this.#error(voiceErrorFor(err), undefined, err)
+      let session: SpeechSession
+      try {
+        session = await this.#rt.broker().begin({ purpose: 'voice-command', mode: 'dictation', levels: true, ...(vocabulary.length ? { vocabulary } : {}) })
+      } catch (err) {
+        // The voice key's own last session is still finishing: wait a moment and ask again.
+        if (ownSessionBusy(err, ['voice-command']) && Date.now() < deadline && !turn.cancelled) {
+          await sleep(BUSY_RETRY_MS)
+          continue
+        }
+        turn.markEnded()
+        if (!turn.cancelled) {
+          turn.failed = true
+          this.#forget(turn)
+          this.#error(turn.id, voiceErrorFor(err), undefined, err)
+        }
+        return null
       }
-      return null
+      // Dismissed, or let go before the microphone opened: nothing was heard, so the session goes at once.
+      if (turn.cancelled || turn.released) {
+        session.cancel()
+        void settleWithin(session.stop(), ENDING_WAIT_MS).then(() => turn.markEnded())
+        if (!turn.cancelled) this.#abandoned(turn)
+        return null
+      }
+      turn.started = true
+      session.on((e) => this.#onSession(turn, e))
+      // Only now does the HUD say it listens (and play its start tone): the first words aren't lost.
+      this.#applyFor(turn.id, { type: 'listening' })
+      return session
     }
   }
 
-  #onSession(id: number, e: SpeechSessionEvent): void {
-    const turn = this.#turn
-    if (!turn || turn.id !== id) return
+  /** A hold let go before the microphone opened. After macOS asked for a permission (its prompt ended the hold), say it can listen now. */
+  #abandoned(turn: Turn): void {
+    this.#forget(turn)
+    if (this.#hud.turn !== turn.id) return
+    if (this.#rt.askedSince(turn.at)) {
+      this.#apply({ type: 'allowed' })
+      if (!this.#ctx.float.isOpen('voice-hud')) this.#ctx.float.open('voice-hud', this.#hud)
+      return
+    }
+    // A quick press: nothing to say.
+    this.close()
+  }
+
+  #onSession(turn: Turn, e: SpeechSessionEvent): void {
+    if (turn.cancelled) return
+    const shown = this.#hud.turn === turn.id
     switch (e.type) {
       case 'partial':
         turn.partial = e.text
-        this.#apply({ type: 'partial', text: e.text })
+        if (shown) this.#apply({ type: 'partial', text: e.text })
         return
       case 'final':
         turn.finals.push(e.text)
         turn.partial = ''
-        this.#apply({ type: 'final', text: e.text })
+        if (shown) this.#apply({ type: 'final', text: e.text })
         return
       case 'level':
-        this.#ctx.float.send('voice-hud', { type: 'level', source: e.source, rms: e.rms, peak: e.peak })
+        if (shown) this.#ctx.float.send('voice-hud', { type: 'level', source: e.source, rms: e.rms, peak: e.peak })
         if (e.source === 'mic' && turn.levels.length < LEVEL_SAMPLES_MAX) turn.levels.push({ rms: e.rms, peak: e.peak })
         return
-      case 'error':
-        if (!e.fatal) return
-        turn.failed = true
-        this.#error(voiceErrorFor(new SpeechError(e.code, e.message)), undefined, new SpeechError(e.code, e.message))
+      case 'interrupted':
+      case 'restored':
+        // MV-08: the helper switches to another microphone and says so; the turn goes on.
+        // Only the microphone itself (`capture`); recognition dropping out restarts by itself.
+        if (e.source === 'mic' && e.capture && shown) this.#apply({ type: 'reconnecting', on: e.type === 'interrupted' })
         return
+      case 'error': {
+        const err = new SpeechError(e.code, e.message)
+        if (!e.fatal) {
+          // An older helper reports a lost microphone this way and goes on without one: end the turn, keep the words.
+          if (e.code === 'device-missing' || e.code === 'recording-failed') this.#micLost(turn, err)
+          return
+        }
+        if (turn.failed) return
+        turn.failed = true
+        // MV-04: what was heard before it failed can still be copied or sent.
+        this.#error(turn.id, voiceErrorFor(err), this.#heard(turn) || undefined, err)
+        return
+      }
       default:
         return
     }
   }
 
+  /** The microphone went away under an older helper: stop for the last words, then show them with the error. */
+  #micLost(turn: Turn, err: SpeechError): void {
+    if (turn.failed || turn.cancelled) return
+    turn.failed = true
+    void turn.session
+      .then((s) => (s ? settleWithin(s.stop(), ENDING_WAIT_MS) : undefined))
+      .then(() => {
+        turn.markEnded()
+        if (turn.cancelled) return
+        this.#error(turn.id, 'recording-failed', this.#heard(turn) || undefined, err)
+      })
+  }
+
+  /** Ends the hold in progress (its key-up never came, or it was dismissed); a turn already let go isn't touched. */
   #cancelTurn(): void {
     const turn = this.#turn
     if (!turn) return
-    turn.cancelled = true
     this.#turn = null
-    void turn.session.then((s) => s?.cancel())
+    this.#ending = turn.ended
+    this.#drop(turn)
+  }
+
+  /** Nothing of `turn` goes out; its session ends at once. */
+  #drop(turn: Turn): void {
+    if (turn.cancelled) return
+    turn.cancelled = true
+    this.#forget(turn)
+    this.#rewrites.get(turn.id)?.abort()
+    void turn.session
+      .then((s) => {
+        if (!s) return
+        s.cancel()
+        return settleWithin(s.stop(), ENDING_WAIT_MS)
+      })
+      .then(() => turn.markEnded())
     this.#rt.changed()
   }
 
-  async #screenshot(v: VoiceSettings, win: WindowContext | null): Promise<ShotResult | null> {
+  #forget(turn: Turn): void {
+    this.#turns.delete(turn.id)
+  }
+
+  async #screenshot(turn: Turn, v: VoiceSettings, win: WindowContext | null): Promise<ShotResult | null> {
     let result: ShotResult
     if (v.screenshotSource === 'screen') {
       const bounds = win && !win.window.isDestroyed() ? win.window.getBounds() : 'cursor'
@@ -389,15 +573,21 @@ export class VoiceTurns {
       if (!tab || win?.tabs.isChromeDrawn(tab)) return null
       result = await captureTab(this.#rt.masker(), tab.id)
     }
-    if (!result.ok && this.#turn) {
+    if (!result.ok && !turn.cancelled) {
       // Allowed in System Settings since launch: only a relaunch lets this process capture.
       const relaunch = result.reason === 'screen-missing' && !this.#ctx.smoke && (await screenAccess().status().catch(() => null)) === 'relaunch'
-      if (this.#turn) this.#apply({ type: 'notice', notice: relaunch ? 'screen-relaunch' : result.reason })
+      this.#applyFor(turn.id, { type: 'notice', notice: relaunch ? 'screen-relaunch' : result.reason })
     }
     return result
   }
 
   // ── routing ──
+
+  /** Where a turn goes, mirrored in the HUD while it shows that turn. */
+  #retarget(turn: Turn, target: 'field' | 'companion'): void {
+    turn.target = target
+    this.#applyFor(turn.id, { type: 'target', target })
+  }
 
   async #toField(turn: Turn, said: string): Promise<void> {
     const v = this.#ctx.settings.get().voice
@@ -407,7 +597,7 @@ export class VoiceTurns {
     const host = hostOf(wc)
     // MV-15, MV-16: tidied, with the page's names and what was learned, and fitted to the text around the caret.
     const names = v.tidy ? await Promise.race([turn.names, new Promise<string[]>((resolve) => setTimeout(() => resolve([]), NAMES_WAIT_MS))]) : []
-    if (!this.#current(turn.id)) return
+    if (!this.#live(turn.id)) return
     const cleaned = this.#clean(turn.text, {
       before: focus?.before ?? null,
       after: focus?.after ?? null,
@@ -420,14 +610,17 @@ export class VoiceTurns {
     const typed = cleaned.text || said
     // DC-09: plain dictation skips the rewrite when a decision model is sure; edit requests still wait on the companion.
     const dictated = v.rewriteField && focus ? await dictationOnly(turn.text, focus.value, turn.context.win?.kind === 'private') : false
-    if (!this.#current(turn.id)) return
+    if (!this.#live(turn.id)) return
     if (v.rewriteField && focus && !dictated) return this.#rewrite(turn, focus, said, typed)
     try {
+      // Time has passed since the hold began: the words go only into the field they were spoken for.
+      if (!(await this.#stillFocused(wc, focus, false))) return this.#error(turn.id, 'insert-failed', said)
+      if (!this.#live(turn.id)) return
       await insertText(wc, typed)
-      this.#apply({ type: 'inserted', how: 'typed', text: typed.trim() })
+      this.#applyFor(turn.id, { type: 'inserted', how: 'typed', text: typed.trim() })
       this.#remember(typed.trim(), turn.context.win)
     } catch (err) {
-      return this.#error('insert-failed', said, err)
+      return this.#error(turn.id, 'insert-failed', said, err)
     }
     if (store && focus) this.#watchCorrections(wc, store, typed, focus.value, host)
   }
@@ -435,45 +628,61 @@ export class VoiceTurns {
   /** MV-15: the model rewrites the field, within a time budget; a rewrite that adds what wasn't said never reaches it. */
   async #rewrite(turn: Turn, focus: FocusRead, said: string, typed: string): Promise<void> {
     const wc = turn.context.wc
-    this.#apply({ type: 'rewriting' })
+    this.#applyFor(turn.id, { type: 'rewriting' })
     const abort = new AbortController()
-    this.#rewriteAbort = abort
+    this.#rewrites.set(turn.id, abort)
     const timer = setTimeout(() => abort.abort(), rewriteBudget(focus.value.length))
     let out: string
     try {
       const { system, prompt } = rewritePrompt(focus.value, said)
       out = await this.#ctx.quick.text({ system, prompt, maxTokens: 2000, signal: abort.signal })
     } catch (err) {
-      // Dismissed, or a newer turn: nothing to say.
-      if (!this.#current(turn.id)) return
+      // Dismissed: nothing to say.
+      if (!this.#live(turn.id)) return
       // Out of time: the field stays as it was, and what you said can still be copied or sent.
-      if (abort.signal.aborted) return this.#error('rewrite-slow', said, err)
-      return this.#error(voiceErrorFor(err), said, err)
+      if (abort.signal.aborted) return this.#error(turn.id, 'rewrite-slow', said, err)
+      return this.#error(turn.id, voiceErrorFor(err), said, err)
     } finally {
       clearTimeout(timer)
-      if (this.#rewriteAbort === abort) this.#rewriteAbort = null
+      if (this.#rewrites.get(turn.id) === abort) this.#rewrites.delete(turn.id)
     }
-    if (!this.#current(turn.id)) return
+    if (!this.#live(turn.id)) return
     const check = checkRewrite(focus.value, said, out, focus.length)
     try {
       if (check.ok) {
+        // The rewrite took a while: it replaces the field only while that field has focus and still holds what it had.
+        if (!(await this.#stillFocused(wc, focus, true))) return this.#error(turn.id, 'insert-failed', check.text)
+        if (!this.#live(turn.id)) return
         await replaceFieldText(wc, check.text)
-        this.#apply({ type: 'inserted', how: 'rewritten', text: check.text })
+        this.#applyFor(turn.id, { type: 'inserted', how: 'rewritten', text: check.text })
         return
       }
       log.info('voice', 'rewrite set aside', { reason: check.reason })
       // Dictation the model got wrong is typed as it was said; an edit it got wrong leaves the field alone.
-      if (!check.append) return this.#error(check.reason === 'field-too-long' ? 'rewrite-too-long' : 'rewrite-unsure', said)
+      if (!check.append) return this.#error(turn.id, check.reason === 'field-too-long' ? 'rewrite-too-long' : 'rewrite-unsure', said)
+      if (!(await this.#stillFocused(wc, focus, false))) return this.#error(turn.id, 'insert-failed', said)
+      if (!this.#live(turn.id)) return
       await insertText(wc, typed)
-      this.#apply({ type: 'inserted', how: 'typed', text: typed.trim() })
+      this.#applyFor(turn.id, { type: 'inserted', how: 'typed', text: typed.trim() })
     } catch (err) {
-      this.#error('insert-failed', said, err)
+      this.#error(turn.id, 'insert-failed', said, err)
     }
   }
 
-  /** Whether turn `id` is still the HUD's and wasn't dismissed: only then may its text reach the field. */
-  #current(id: number): boolean {
-    return this.#hud.turn === id && this.#dismissed !== id
+  /**
+   * Whether the field the hold began in still has focus: the same field, and for a rewrite (`whole`) the same text,
+   * since select-all then replaces it. A read that fails counts as moved for a rewrite only.
+   */
+  async #stillFocused(wc: WebContents, before: FocusRead | null, whole: boolean): Promise<boolean> {
+    if (!before) return true
+    const now = await readFocus(wc)
+    if (!now) return !whole
+    return sameField(before, now, whole)
+  }
+
+  /** Whether turn `id` may still type or send: it wasn't dismissed. */
+  #live(id: number): boolean {
+    return id > this.#dismissed
   }
 
   /** The learning store when learning (and AI) is on and the window isn't private; null otherwise. */
@@ -492,11 +701,12 @@ export class VoiceTurns {
     })
   }
 
-  async #toCompanion(text: string, win: WindowContext | null, shot: ShotResult | null): Promise<void> {
-    const turn = this.#hud.turn
+  async #toCompanion(id: number, said: string, win: WindowContext | null, shot: ShotResult | null): Promise<void> {
+    // The chat logs the text trimmed ("… new paragraph" leaves line breaks at the end): the reply is matched on the same.
+    const text = said.trim()
     const ready = await this.#ctx.quick.ready().catch(() => ({ ok: false }))
-    if (this.#hud.turn !== turn) return
-    if (!ready.ok) return this.#error('no-engine', text)
+    if (!this.#live(id)) return
+    if (!ready.ok) return this.#error(id, 'no-engine', text)
     const attachments: MessageAttachment[] = shot?.ok ? [this.#attachment(shot.shot)] : []
     const tab = win?.tabs.active() ?? null
     const route = parseInternalUrl(tab?.internalUrl ?? '')
@@ -507,9 +717,11 @@ export class VoiceTurns {
       chatPage: route?.page === 'chat' ? route.id : null,
       lastVoiceChat: inPrivate && last && this.#ctx.agent.privateState(last) === null ? null : last,
       tabChat: tab?.agentChatId ?? null,
-      isViewed: (id) => this.#ctx.agent.isViewed(id),
+      isViewed: (chat) => this.#ctx.agent.isViewed(chat),
     })
-    this.#watch = { turn, chatId: target?.chatId ?? null, text, started: false, markdown: '', turnId: null }
+    // A turn no longer on screen (a newer hold has the HUD) still goes to the chat; only the HUD's turn is followed.
+    const watching = this.#hud.turn === id
+    if (watching) this.#setWatch({ turn: id, chatId: target?.chatId ?? null, text, started: false, markdown: '', turnId: null })
     let chatId: string
     let queued = false
     try {
@@ -520,22 +732,24 @@ export class VoiceTurns {
         chatId = this.#ctx.agent.start(text, inPrivate ? { private: true } : {}, attachments)
       }
     } catch (err) {
-      this.#watch = null
-      return this.#error('failed', text, err)
+      if (watching) this.#setWatch(null)
+      return this.#error(id, 'failed', text, err)
     }
-    if (this.#watch) this.#watch.chatId = chatId
+    const watch = watching && this.#watch?.turn === id ? this.#watch : null
+    if (watch) watch.chatId = chatId
     this.#lastVoiceChat = chatId
     if (queued) this.#waiting.set(chatId, [...(this.#waiting.get(chatId) ?? []), text])
     if ((!target || target.openPanel) && win) win.send({ type: 'voice-open-chat', chatId })
+    if (!watch) return
     let companionId = ''
     try {
       companionId = this.#ctx.agent.view(chatId).setup.companionId
     } catch {
       // The float shows the active companion.
     }
-    const started = this.#watch?.started ?? false
     this.#apply({ type: 'sent', chatId, companionId, queued: queued ? Math.max(1, this.#queues.get(chatId)?.length ?? 1) : 0 })
-    if (started) this.#apply({ type: 'reply-started' })
+    if (watch.started) this.#apply({ type: 'reply-started' })
+    this.#armWatch()
   }
 
   #attachment(shot: Shot): MessageAttachment {
@@ -548,15 +762,27 @@ export class VoiceTurns {
     const watch = this.#watch
     if (!watch || this.#hud.turn !== watch.turn) return
     if (!watch.started) {
-      if (event.type === 'user-message' && event.text === watch.text && (watch.chatId === null || watch.chatId === chatId)) {
+      if (event.type === 'user-message' && sameText(event.text, watch.text) && (watch.chatId === null || watch.chatId === chatId)) {
         watch.started = true
         watch.chatId = chatId
         this.#dropWaiting(chatId, watch.text)
         if (this.#hud.chatId) this.#apply({ type: 'reply-started' })
+        this.#armWatch()
+        return
+      }
+      if (watch.chatId === null || chatId !== watch.chatId) return
+      this.#armWatch()
+      // Failed before the chat logged it (an attachment it couldn't read, AI turned off): the words can be copied or sent again.
+      // While it waits in the queue, the run ahead of it is what these events are about.
+      const failed = event.type === 'error' || (event.type === 'status' && event.status === 'idle')
+      if (failed && !this.#waitingIn(chatId, watch.text)) {
+        this.#setWatch(null)
+        this.#error(watch.turn, 'failed', watch.text, event.type === 'error' ? new Error(event.message) : undefined)
       }
       return
     }
     if (chatId !== watch.chatId) return
+    this.#armWatch()
     switch (event.type) {
       case 'text-delta':
         if (watch.turnId && watch.turnId !== event.turnId && watch.markdown) watch.markdown += '\n\n'
@@ -568,8 +794,8 @@ export class VoiceTurns {
         this.#apply({ type: 'citation', title: event.title, url: event.url })
         return
       case 'error':
-        this.#watch = null
-        this.#error('failed', undefined, new Error(event.message))
+        this.#setWatch(null)
+        this.#error(watch.turn, 'failed', undefined, new Error(event.message))
         return
       case 'status':
         if (event.status === 'running') return
@@ -582,6 +808,38 @@ export class VoiceTurns {
       default:
         return
     }
+  }
+
+  #setWatch(watch: ReplyWatch | null): void {
+    this.#watch = watch
+    if (!watch && this.#watchTimer) {
+      clearTimeout(this.#watchTimer)
+      this.#watchTimer = null
+    }
+  }
+
+  /** The safety net: a command that never reaches its chat fails, and a reply whose chat goes quiet is shown as it stands. */
+  #armWatch(): void {
+    if (this.#watchTimer) clearTimeout(this.#watchTimer)
+    this.#watchTimer = null
+    const watch = this.#watch
+    if (!watch) return
+    this.#watchTimer = setTimeout(() => this.#watchQuiet(watch), watch.started ? REPLY_QUIET_MS : START_WAIT_MS)
+  }
+
+  #watchQuiet(watch: ReplyWatch): void {
+    this.#watchTimer = null
+    if (this.#watch !== watch || this.#hud.turn !== watch.turn) return
+    if (watch.started) return this.#finishReply()
+    // MV-05: still waiting behind the command before it.
+    if (watch.chatId && this.#waitingIn(watch.chatId, watch.text)) return this.#armWatch()
+    log.info('voice', 'a command never reached its chat')
+    this.#setWatch(null)
+    this.#error(watch.turn, 'failed', watch.text)
+  }
+
+  #waitingIn(chatId: string, text: string): boolean {
+    return (this.#waiting.get(chatId) ?? []).some((t) => sameText(t, text))
   }
 
   #scheduleFlush(): void {
@@ -598,7 +856,7 @@ export class VoiceTurns {
     if (!watch) return
     if (this.#flush) clearTimeout(this.#flush)
     this.#flush = null
-    this.#watch = null
+    this.#setWatch(null)
     this.#apply({ type: 'reply', markdown: preview(watch.markdown) })
     this.#apply({ type: 'reply-done' })
   }
@@ -611,13 +869,23 @@ export class VoiceTurns {
       if (still.length) this.#waiting.set(chatId, still)
       else this.#waiting.delete(chatId)
     }
+    // The command ahead of this one failed, so the chat holds the queue: say so instead of waiting on.
+    const watch = this.#watch
+    if (watch && !watch.started && watch.chatId === chatId && this.#hud.turn === watch.turn) {
+      const held = queued.find((q) => sameText(q.text, watch.text))
+      if (held?.failed) {
+        this.#setWatch(null)
+        this.#error(watch.turn, 'failed', watch.text, new Error(held.failed))
+        return
+      }
+    }
     if (this.#hud.chatId === chatId && this.#hud.state === 'thinking') this.#apply({ type: 'queued', count: queued.length })
   }
 
   #dropWaiting(chatId: string, text: string): void {
     const mine = this.#waiting.get(chatId)
     if (!mine) return
-    const i = mine.indexOf(text)
+    const i = mine.findIndex((t) => sameText(t, text))
     if (i >= 0) mine.splice(i, 1)
     if (!mine.length) this.#waiting.delete(chatId)
   }
@@ -636,35 +904,43 @@ export class VoiceTurns {
       }
     }
     this.#waiting.delete(chatId)
-    this.#watch = null
+    this.#setWatch(null)
     this.close()
   }
 
   #switchTarget(): void {
     const p = this.#hud
-    if (p.state === 'listening' || p.state === 'transcribing') {
-      this.#apply({ type: 'target', target: p.target === 'field' ? 'companion' : 'field' })
+    if (hearing(p.state)) {
+      const target = p.target === 'field' ? 'companion' : 'field'
+      const turn = this.#turns.get(p.turn)
+      if (turn) {
+        turn.switched = true
+        this.#retarget(turn, target)
+      } else this.#apply({ type: 'target', target })
       return
     }
-    // A command that could not be typed (no field, failed insert, a rewrite set aside) can still go to the companion.
+    // A command that could not be typed or sent (no field, failed insert, a rewrite set aside, a lost microphone) can still go to the companion.
     if (p.state === 'error' && p.error?.text && rescuableVoiceError(p.error.code)) {
       const released = this.#released?.id === p.turn ? this.#released : null
       const win = released?.win ?? targetWindow(this.#ctx)
       const text = p.error.text
       this.#set({ ...p, state: 'transcribing', target: 'companion', settled: text, error: null, countdownMs: null })
-      void (released?.shot ?? Promise.resolve(null)).then((shot) => this.#toCompanion(text, win, shot))
+      void (released?.shot ?? Promise.resolve(null)).then((shot) => this.#toCompanion(p.turn, text, win, shot))
     }
   }
 
   #fix(): void {
-    const code = this.#hud.error?.code
+    const error = this.#hud.error
+    const code = error?.code
     // Asks macOS when it never has, else opens the pane for what is off now; holding the keys again retries.
     if (code === 'mic-blocked') void fixMicBlocked(this.#rt.broker(), this.#rt.blockedPane())
     else if (code === 'no-engine') openInAtelier(this.#ctx, 'atelier://settings/model')
     else if (code === 'another-recording') {
       const meetingId = this.#rt.recordingMeeting()
       if (meetingId) openInAtelier(this.#ctx, `atelier://meetings/${meetingId}`)
-    } else if (!code && (this.#hud.notice === 'screen-missing' || this.#hud.notice === 'screen-relaunch')) void fixScreenBlocked()
+    } else if (code === 'mic-busy' && stoppableHolder(error?.holder)) this.#rt.stopHolder(error.holder)
+    else if (code && TRANSCRIPTION_FIX_ERRORS.includes(code)) openInAtelier(this.#ctx, 'atelier://settings/transcription')
+    else if (!code && (this.#hud.notice === 'screen-missing' || this.#hud.notice === 'screen-relaunch')) void fixScreenBlocked()
     this.close()
   }
 
@@ -676,11 +952,32 @@ export class VoiceTurns {
 
   // ── payload plumbing ──
 
-  #error(code: VoiceErrorCode, text?: string, err?: unknown, hint?: MicHint): void {
+  /** Turn `id` failed. On screen it shows now; a turn a newer hold has taken the HUD from shows once the HUD is free. */
+  #error(id: number, code: VoiceErrorCode, text?: string, err?: unknown, hint?: MicHint): void {
     if (err) log.info('voice', 'turn failed', { code, error: errorMessage(err) })
     if (err instanceof SpeechError && (err.code === 'mic-denied' || err.code === 'speech-denied')) this.#rt.noteBlocked(err.code)
-    this.#apply({ type: 'error', code, text, ...(hint ? { hint } : {}) })
+    const holder = code === 'mic-busy' ? busyHolderOf(err) : undefined
+    const e: ErrorEvent = { type: 'error', code, ...(text ? { text } : {}), ...(hint ? { hint } : {}), ...(holder ? { holder } : {}) }
+    if (this.#hud.turn !== id && this.#hud.state !== 'idle') {
+      this.#missed.push(e)
+      return
+    }
+    this.#apply(e)
     if (!this.#ctx.float.isOpen('voice-hud')) this.#ctx.float.open('voice-hud', this.#hud)
+  }
+
+  /** The next error a newer turn kept off the HUD, once that turn is done showing; false when there is none. */
+  #showMissed(): boolean {
+    const next = this.#missed.shift()
+    if (!next) return false
+    this.#apply(next)
+    if (!this.#ctx.float.isOpen('voice-hud')) this.#ctx.float.open('voice-hud', this.#hud)
+    return true
+  }
+
+  /** Applies `e` while the HUD shows turn `id`; a turn no longer on screen changes nothing there. */
+  #applyFor(id: number, e: HudEvent): void {
+    if (this.#hud.turn === id) this.#apply(e)
   }
 
   #apply(e: HudEvent): void {
@@ -705,7 +1002,7 @@ export class VoiceTurns {
     this.#countdown = setTimeout(() => {
       this.#countdown = null
       this.#countdownKey = ''
-      this.close()
+      if (!this.#showMissed()) this.close()
     }, p.countdownMs)
   }
 
@@ -714,6 +1011,24 @@ export class VoiceTurns {
     this.#countdown = null
     this.#countdownKey = ''
   }
+}
+
+/** `p` settled, or `ms` passed: whichever comes first (never rejects). */
+function settleWithin(p: Promise<unknown>, ms: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined
+  return Promise.race([
+    p.then(
+      () => undefined,
+      () => undefined,
+    ),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ms)
+    }),
+  ]).finally(() => clearTimeout(timer))
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 /** The site a field is on, for its habits (MV-17): http(s) hosts only, never the address. */

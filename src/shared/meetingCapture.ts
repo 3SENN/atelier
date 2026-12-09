@@ -6,7 +6,7 @@
 // Meeting capture: detecting meeting sites, the meeting card, the
 // recorder and the recording widget with its wrap-up.
 import type { DesktopCallAppId } from './desktopCalls'
-import type { AudioOnlyReason } from './meetings'
+import type { AudioOnlyReason, MeetingWarning } from './meetings'
 import type { SpeechErrorCode, PermissionKind, SpeechPermissions } from './speech'
 
 export type MeetingProvider = 'meet' | 'zoom' | 'teams' | 'webex' | 'whereby' | 'jitsi'
@@ -164,7 +164,7 @@ export interface CaptureStatus {
   elapsedMs: number
   systemAudio: boolean
   origin: { tabId: string | null; url: string | null }
-  warnings: Array<'screen-missing' | 'device-fallback' | 'interrupted'>
+  warnings: MeetingWarning[]
   /** 'lid' while the lid is closed. */
   pausedBy: 'user' | 'lid' | null
   /** Recording audio only (chosen, or this Mac can't transcribe), and why. */

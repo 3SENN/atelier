@@ -107,19 +107,56 @@ final class PartWriter {
   }
 }
 
+/// A merge a cancel can stop: its export is cancelled, and neither the parts
+/// nor anything it wrote stay behind.
+final class MergeJob: @unchecked Sendable {
+  private let lock = NSLock()
+  private var export: AVAssetExportSession?
+  private var stopped = false
+
+  var cancelled: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return stopped
+  }
+
+  /// False once cancelled: the export must not start.
+  fileprivate func attach(_ export: AVAssetExportSession) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !stopped else { return false }
+    self.export = export
+    return true
+  }
+
+  func cancel() {
+    lock.lock()
+    stopped = true
+    let running = export
+    lock.unlock()
+    running?.cancelExport()
+  }
+}
+
 enum Merger {
   /// Closes a session's parts, drops the empty ones and merges the rest.
-  static func merge(_ writers: [PartWriter], into target: URL, completion: @escaping (Result<Int, Error>) -> Void) {
+  static func merge(_ writers: [PartWriter], into target: URL, job: MergeJob? = nil, completion: @escaping (Result<Int, Error>) -> Void) {
     for writer in writers { writer.close() }
     for writer in writers where writer.frames == 0 { writer.discard() }
-    merge(writers.filter { $0.frames > 0 }.map(\.part), into: target, completion: completion)
+    merge(writers.filter { $0.frames > 0 }.map(\.part), into: target, job: job, completion: completion)
   }
 
   /// Merges parts that hold audio into `target` (an .m4a) and reports its
   /// size. The parts are deleted once it is written; when nothing could be
-  /// written they stay, so `recover` can try again on the next run.
-  static func merge(_ parts: [Part], into target: URL, completion: @escaping (Result<Int, Error>) -> Void) {
+  /// written they stay, so `recover` can try again on the next run. A
+  /// cancelled `job` deletes the parts and the target, and fails.
+  static func merge(_ parts: [Part], into target: URL, job: MergeJob? = nil, completion: @escaping (Result<Int, Error>) -> Void) {
     let done: (Result<Int, Error>) -> Void = { result in
+      if job?.cancelled == true {
+        for part in parts { try? FileManager.default.removeItem(at: part.url) }
+        try? FileManager.default.removeItem(at: target)
+        return completion(.failure(failure(12, "The recording was thrown away.")))
+      }
       if case .success = result {
         for part in parts { try? FileManager.default.removeItem(at: part.url) }
       }
@@ -132,8 +169,8 @@ enum Merger {
     }
     // One source from the start: its audio as it is, in an .m4a.
     if parts.count == 1, let only = parts.first, only.startMs < 1 {
-      export(AVURLAsset(url: only.url), preset: AVAssetExportPresetPassthrough, to: target) { error in
-        if let error { fallback(parts, target, error, done) } else { done(.success(size(of: target))) }
+      export(AVURLAsset(url: only.url), preset: AVAssetExportPresetPassthrough, to: target, job: job) { error in
+        if let error { fallback(parts, target, error, job, done) } else { done(.success(size(of: target))) }
       }
       return
     }
@@ -147,18 +184,18 @@ enum Merger {
         try lane.insertTimeRange(CMTimeRange(start: .zero, duration: asset.duration), of: track, at: at)
       }
     } catch {
-      fallback(parts, target, error, done)
+      fallback(parts, target, error, job, done)
       return
     }
-    export(composition, preset: AVAssetExportPresetAppleM4A, to: target) { error in
-      if let error { fallback(parts, target, error, done) } else { done(.success(size(of: target))) }
+    export(composition, preset: AVAssetExportPresetAppleM4A, to: target, job: job) { error in
+      if let error { fallback(parts, target, error, job, done) } else { done(.success(size(of: target))) }
     }
   }
 
   /// A failed merge keeps the microphone's part (the first), encoded afresh, rather than nothing.
-  private static func fallback(_ parts: [Part], _ target: URL, _ error: Error, _ done: @escaping (Result<Int, Error>) -> Void) {
-    guard let first = parts.first else { return done(.failure(error)) }
-    export(AVURLAsset(url: first.url), preset: AVAssetExportPresetAppleM4A, to: target) { again in
+  private static func fallback(_ parts: [Part], _ target: URL, _ error: Error, _ job: MergeJob?, _ done: @escaping (Result<Int, Error>) -> Void) {
+    guard let first = parts.first, job?.cancelled != true else { return done(.failure(error)) }
+    export(AVURLAsset(url: first.url), preset: AVAssetExportPresetAppleM4A, to: target, job: job) { again in
       if again == nil {
         done(.success(size(of: target)))
       } else {
@@ -168,7 +205,7 @@ enum Merger {
     }
   }
 
-  private static func export(_ asset: AVAsset, preset: String, to target: URL, _ completion: @escaping (Error?) -> Void) {
+  private static func export(_ asset: AVAsset, preset: String, to target: URL, job: MergeJob?, _ completion: @escaping (Error?) -> Void) {
     try? FileManager.default.removeItem(at: target)
     guard let export = AVAssetExportSession(asset: asset, presetName: preset) else {
       completion(failure(11, "The recording could not be saved."))
@@ -176,6 +213,10 @@ enum Merger {
     }
     export.outputURL = target
     export.outputFileType = .m4a
+    guard job?.attach(export) != false else {
+      completion(failure(12, "The recording was thrown away."))
+      return
+    }
     export.exportAsynchronously {
       completion(export.status == .completed ? nil : (export.error ?? failure(11, "The recording could not be saved.")))
     }

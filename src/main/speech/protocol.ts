@@ -69,8 +69,8 @@ const lineSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('level'), session, source, rms: unit, peak: unit }),
   z.object({ type: z.literal('paused'), session }),
   z.object({ type: z.literal('resumed'), session }),
-  z.object({ type: z.literal('interrupted'), session, source }),
-  z.object({ type: z.literal('restored'), session, source }),
+  z.object({ type: z.literal('interrupted'), session, source, capture: z.boolean().optional() }),
+  z.object({ type: z.literal('restored'), session, source, capture: z.boolean().optional() }),
   z.object({ type: z.literal('progress'), session, fraction: unit }),
   z.object({
     type: z.literal('error'),

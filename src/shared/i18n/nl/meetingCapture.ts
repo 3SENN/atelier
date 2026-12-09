@@ -70,6 +70,7 @@ export const capture = {
   'capture.widget.starting': 'Starten…',
   'capture.widget.finishing': 'Afronden…',
   'capture.widget.reconnecting': 'Opnieuw verbinden…',
+  'capture.widget.micLost': 'Microfoon losgekoppeld: alleen de anderen worden opgenomen',
   'capture.widget.micOnly': 'Alleen je microfoon wordt opgenomen. Sta Schermopname toe om ook de anderen te horen.',
   'capture.widget.micOnlyFix': 'Alleen je microfoon wordt opgenomen. Zet Schermopname aan om ook de anderen te horen.',
   'capture.widget.audioOnlySpeech': 'Alleen audio wordt opgenomen: Spraakherkenning staat uit voor {brand}, dus er is geen transcript. Open de instellingen voor Transcriptie.',

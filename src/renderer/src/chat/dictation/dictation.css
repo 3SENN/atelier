@@ -161,6 +161,16 @@
   fill: currentColor;
 }
 
+/* Another feature holds the microphone: the mic looks muted (its tooltip says who), and a click still tries. */
+.dict-held,
+.dict-held-icon {
+  opacity: 0.5;
+}
+
+.dict-held:hover:not(:disabled) {
+  opacity: 0.8;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .dict-level__bar {
     transition: none;

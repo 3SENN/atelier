@@ -176,6 +176,15 @@ describe('recorder lifecycle', () => {
     expect(other.store.meetings.size).toBe(0)
   })
 
+  it('starts after a dictation that is only finishing its last words: the broker waits for it, nothing refuses', async () => {
+    const h = harness()
+    const begin = vi.spyOn(h.broker, 'begin')
+    vi.spyOn(h.broker, 'status').mockReturnValueOnce({ available: true, reason: null, active: { id: 'd1', purpose: 'dictation', mode: 'dictation', ending: true } })
+    const id = await h.recorder.start({ kind: 'meeting' })
+    expect(begin).toHaveBeenCalledOnce()
+    expect(h.store.meetings.get(id)).toBeTruthy()
+  })
+
   it('fails before saving anything when the microphone is denied', async () => {
     const h = harness()
     h.broker.setPermissions({ microphone: 'denied', speech: 'granted', screen: 'granted' })
@@ -300,6 +309,25 @@ describe('recorder lifecycle', () => {
     h.broker.emit({ type: 'restored', source: 'system' })
     expect(h.recorder.status().warnings).not.toContain('interrupted')
     expect(h.store.meetings.get(id)?.warnings).toEqual(['screen-missing', 'device-fallback', 'interrupted'])
+  })
+
+  it('goes on recording the others when the microphone is lost mid-call, and says so', async () => {
+    const h = harness()
+    const id = await h.recorder.start({ kind: 'meeting' })
+    h.broker.emit({ type: 'interrupted', source: 'mic' })
+    h.broker.emit({ type: 'error', source: 'mic', code: 'device-missing', message: 'gone', fatal: false })
+    expect(h.recorder.status()).toMatchObject({ state: 'recording' })
+    expect(h.recorder.status().warnings).toEqual(['mic-lost'])
+    expect(h.store.meetings.get(id)?.warnings).toContain('mic-lost')
+  })
+
+  it('ends a meeting whose only microphone is lost, keeping its transcript and audio', async () => {
+    const h = harness()
+    const id = await h.recorder.start({ kind: 'meeting' })
+    h.broker.emit({ type: 'final', source: 'mic', text: 'Before it dropped.', startMs: 0, endMs: 900 })
+    h.broker.emit({ type: 'error', source: 'mic', code: 'device-missing', message: 'gone', fatal: true })
+    await vi.waitFor(() => expect(h.store.meetings.get(id)?.finish).toMatchObject({ status: 'transcribed', audio: { path: '/tmp/a.m4a', bytes: 1234 } }))
+    expect(h.store.meetings.get(id)?.warnings).toContain('mic-lost')
   })
 
   it('finishes as failed with the error when the helper fails', async () => {

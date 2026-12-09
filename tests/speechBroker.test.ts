@@ -6,7 +6,7 @@
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { HelperCommand, HelperLine, SpeechSessionEvent, SpeechStatus, TranscriptionSettings } from '../src/shared/speech'
 import { createSpeechBroker } from '../src/main/speech/broker'
 import { createFakeSpeechHelper, type FakeLine } from '../src/main/speech/fake'
@@ -305,18 +305,25 @@ describe('SpeechBroker', () => {
     expect(old.statuses.at(-1)?.reason).toBe('helper-outdated')
   })
 
-  it('reports permissions, and restarts an idle helper to see a new Screen Recording grant', async () => {
+  it('reports permissions, and restarts an idle helper to see a new Screen Recording grant only when asked to', async () => {
+    // As on macOS, a helper reads the grant when it starts.
     let screen: 'granted' | 'denied' = 'denied'
-    const spawn = createFakeSpeechHelper([{ on: 'permissions', lines: () => [{ type: 'permissions', microphone: 'granted', speech: 'granted', screen } as HelperLine] }])
+    let atLaunch: 'granted' | 'denied' = screen
+    const fake = createFakeSpeechHelper([{ on: 'permissions', lines: () => [{ type: 'permissions', microphone: 'granted', speech: 'granted', screen: atLaunch } as HelperLine] }])
+    const spawn = Object.assign((path: string) => ((atLaunch = screen), fake(path)), { last: () => fake.last() })
     const { broker } = setup([], { spawn })
     const seen: string[] = []
     broker.onPermissions((p) => seen.push(p.screen))
     expect(await broker.permissions()).toMatchObject({ screen: 'denied' })
     const first = spawn.last()
     screen = 'granted'
-    expect(await broker.permissions()).toMatchObject({ screen: 'granted' })
+    // A plain check (the chrome's poll, a dictation start) asks the running helper as it is.
+    expect(await broker.permissions()).toMatchObject({ screen: 'denied' })
+    expect(spawn.last()).toBe(first)
+    // One that needs the screen answer (screen access, the mic test, a meeting card) gets a fresh helper.
+    expect(await broker.permissions({ screen: true })).toMatchObject({ screen: 'granted' })
     expect(spawn.last()).not.toBe(first)
-    expect(seen).toEqual(['denied', 'granted'])
+    expect(seen).toEqual(['denied', 'denied', 'granted'])
   })
 
   it('answers a poll with the last report while a prompt is up', async () => {
@@ -489,6 +496,32 @@ describe('createMicTest', () => {
     expect(existsSync(join(dir, 'test.m4a'))).toBe(true)
     test.remove()
     expect(test.info().exists).toBe(false)
+  })
+
+  it('keeps a test stopped from elsewhere (the voice key, sleep), so the next one can start at once', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'atelier-mictest-'))
+    const spawn = createFakeSpeechHelper([
+      DEVICES,
+      LOCALES,
+      {
+        on: 'stop',
+        lines: (_cmd, session) => {
+          const start = spawn.last()?.commands.find((c): c is Extract<HelperCommand, { cmd: 'start' }> => c.cmd === 'start')
+          const path = start?.record?.path ?? ''
+          writeFileSync(path, 'audio')
+          return [{ type: 'stopped', session, durationMs: 2200, audio: { path, bytes: 5 } }]
+        },
+      },
+    ])
+    const { broker } = setup([], { spawn })
+    const test = createMicTest({ broker, dir, systemAudio: async () => false })
+    const session = await test.start()
+    // Someone else ends the broker's session, not the test.
+    await session.stop()
+    await vi.waitFor(() => expect(test.running()).toBeNull())
+    expect(test.info()).toEqual({ exists: true, durationMs: 2200, url: 'atelier-media://speech/test' })
+    await expect(test.start()).resolves.toBeTruthy()
+    test.dispose()
   })
 
   it('records the microphone only without Screen Recording, and fails cleanly without audio', async () => {

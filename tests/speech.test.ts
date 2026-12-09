@@ -212,6 +212,116 @@ describe('HelperLink', () => {
     expect(helpers).toHaveLength(2)
   })
 
+  it('fails the open requests of a restarted helper at once, and counts them', async () => {
+    const { link: l } = link()
+    await l.ensure()
+    expect(l.openRequests).toBe(0)
+    const pending = l.request({ cmd: 'devices' }, (x): x is Extract<HelperLine, { type: 'devices' }> => x.type === 'devices', 5_000)
+    await tick()
+    expect(l.openRequests).toBe(1)
+    l.recycle()
+    await expect(pending).rejects.toMatchObject({ code: 'helper-failed', message: 'The speech helper restarted.' })
+    expect(l.openRequests).toBe(0)
+  })
+
+  it('gives the first helper of a run longer to say hello, with its own message', async () => {
+    let answer = false
+    const late = (cmd: Record<string, unknown>, self: ScriptedHelper): void => {
+      if (cmd.cmd === 'hello' && answer) setTimeout(() => self.say({ type: 'ready', version: 2 }), 60)
+    }
+    const helpers: ScriptedHelper[] = []
+    const l = new HelperLink({
+      path: '/fake/atelier-speech',
+      assumeExists: true,
+      handshakeMs: 30,
+      firstHandshakeMs: 150,
+      retryAfterMs: 0,
+      spawn: () => {
+        const h = new ScriptedHelper(late)
+        helpers.push(h)
+        return h
+      },
+    })
+    // A first helper answering after 60 ms is in time (150 ms); a later one isn't (30 ms).
+    answer = true
+    await l.ensure()
+    l.recycle()
+    await expect(l.ensure()).rejects.toMatchObject({ code: 'helper-failed', message: "The speech helper didn't start in time." })
+    expect(helpers).toHaveLength(2)
+  })
+
+  it('backs off a helper that keeps dying: at once, then after a wait; ensure waits for it', async () => {
+    let clock = 0
+    const helpers: ScriptedHelper[] = []
+    const l = new HelperLink({
+      path: '/fake/atelier-speech',
+      assumeExists: true,
+      handshakeMs: 200,
+      retryAfterMs: 0,
+      restartDelaysMs: [0, 60, 120],
+      healthyAfterMs: 1_000,
+      now: () => clock,
+      spawn: () => {
+        const h = new ScriptedHelper(v2)
+        helpers.push(h)
+        return h
+      },
+    })
+    await l.ensure()
+    // The first crash restarts at once.
+    helpers.at(-1)?.crash()
+    for (let i = 0; i < 5 && helpers.length < 2; i++) await tick()
+    await l.ensure()
+    expect(helpers).toHaveLength(2)
+    // The second, soon after, waits: nothing is spawned straight away, and ensure() waits rather than failing.
+    helpers.at(-1)?.crash()
+    await tick()
+    await tick()
+    expect(helpers).toHaveLength(2)
+    const at = Date.now()
+    await l.ensure()
+    expect(Date.now() - at).toBeGreaterThanOrEqual(45)
+    expect(helpers).toHaveLength(3)
+    // One that ran for its healthy stretch first restarts at once again.
+    clock += 2_000
+    helpers.at(-1)?.crash()
+    for (let i = 0; i < 5 && helpers.length < 4; i++) await tick()
+    expect(helpers).toHaveLength(4)
+  })
+
+  it('reports the exit of a helper it ended itself as retired, with the reason, never as a crash', async () => {
+    const spawn = createFakeSpeechHelper()
+    const l = new HelperLink({ path: 'fake', assumeExists: true, spawn, handshakeMs: 200 })
+    const exits: unknown[] = []
+    const retired: unknown[] = []
+    l.on('exit', (code) => exits.push(code))
+    l.on('retired', (code, reason) => retired.push(reason))
+    await l.ensure()
+    l.recycle()
+    await l.ensure()
+    l.dispose()
+    await tick()
+    expect(retired).toEqual(['restart', 'shutdown'])
+    expect(exits).toEqual([])
+    // A helper that never says hello is ended as well, and says why.
+    const silent = createFakeSpeechHelper([{ on: 'hello', lines: [] }])
+    const s = new HelperLink({ path: 'fake', assumeExists: true, spawn: silent, handshakeMs: 20 })
+    const why: unknown[] = []
+    s.on('retired', (_code, reason) => why.push(reason))
+    await expect(s.ensure()).rejects.toMatchObject({ message: "The speech helper didn't start in time." })
+    await tick()
+    expect(why).toEqual(['no-answer'])
+  })
+
+  it('answers quietly once shut down: no restart, a clear error for anything that needs it', async () => {
+    const spawn = createFakeSpeechHelper()
+    const l = new HelperLink({ path: 'fake', assumeExists: true, spawn, handshakeMs: 200 })
+    await l.ensure()
+    l.dispose()
+    expect(l.disposed).toBe(true)
+    await expect(l.ensure()).rejects.toMatchObject({ code: 'helper-failed', message: 'The speech helper has shut down.' })
+  })
+
   it('works over the scripted fake helper', async () => {
     const spawn = createFakeSpeechHelper()
     const l = new HelperLink({ path: 'fake', assumeExists: true, spawn })

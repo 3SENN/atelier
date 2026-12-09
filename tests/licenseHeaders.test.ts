@@ -16,7 +16,9 @@ import { describe, expect, it } from 'vitest'
 
 const REPO = join(__dirname, '..')
 const SOURCE = /\.(ts|tsx|mts|cts|js|mjs|cjs|css|swift|cs|h|m|mm|c|cc|cpp|py|sh|html|nsh|gyp|yml|yaml|plist|csproj)$/
-const NOT_SOURCE = [/^tests\/fixtures\//, /^src\/renderer\/public\//]
+// The reading-time example is a template people copy into packs of their own; it is published, signed, in the
+// community index (MIT) exactly as it is here, so it carries no notice to copy along.
+const NOT_SOURCE = [/^tests\/fixtures\//, /^src\/renderer\/public\//, /^packs\/atelier-example-reading-time\//]
 /** The art's sources: the asset recipes, and the scripts that draw the mark and render Pip. */
 const ART = ['scripts/companion-assets/', 'scripts/app-icons/art.mjs', 'scripts/app-icons/render-pip.mjs', 'scripts/app-icons/pip/']
 const isArt = (file: string): boolean => ART.some((path) => (path.endsWith('/') ? file.startsWith(path) : file === path))

@@ -14,12 +14,14 @@
 // question lights up as it is answered.
 import { useEffect, useId, useReducer, useRef, useState, type ReactElement } from 'react'
 import { Briefcase, Check, Clock, Compass, Gauge, MessageSquareText, Mic, ShieldCheck, Square, User, WandSparkles } from 'lucide-react'
-import { SETUP_QUESTIONS, initialQuestions, questionAnswered, questionsReducer, type QuestionsState, type SetupQuestion, type SetupState } from '@shared/onboarding'
+import { SETUP_QUESTIONS, initialQuestions, questionAnswered, questionsReducer, type QuestionsAction, type QuestionsState, type SetupQuestion, type SetupState } from '@shared/onboarding'
 import type { InterviewTurn } from '@shared/userProfile'
 import { call, errorText } from '../../api'
-import { useDictation } from '../../chat/dictation/useDictation'
+import { DictationBar } from '../../chat/dictation/DictationBar'
+import { heldMessage } from '../../chat/dictation/logic'
+import { useDictation, type Dictation } from '../../chat/dictation/useDictation'
 import { TipsCarousel } from '../../guidance/TipsCarousel'
-import { Button, Spinner } from '../../ui'
+import { Button, Spinner, cx, useLatest } from '../../ui'
 import { useMotion } from '../../ui/motion'
 import { InlineConnectors } from './Connectors'
 import { InterviewStep } from './Interview'
@@ -48,6 +50,14 @@ function questionTiles(state: QuestionsState): SceneTile[] {
   })
 }
 const THINK_MS = 700
+/** A text card's answer is at most this long (its input's maxLength). */
+const TEXT_MAX = 300
+
+/** Dictated words after what is already in a text card. */
+function withWords(current: QuestionsState['answers'][string] | undefined, words: string): string {
+  const before = typeof current === 'string' ? current.trim() : ''
+  return (before ? `${before} ${words}` : words).slice(0, TEXT_MAX)
+}
 
 function timeZone(): string {
   try {
@@ -102,6 +112,22 @@ function QuestionCards({ setup, next, back, save, ready, say }: StepProps): Reac
   const thinkTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const q: SetupQuestion | undefined = SETUP_QUESTIONS[state.index]
   const finished = state.index >= SETUP_QUESTIONS.length
+  const latest = useLatest(state)
+  // Dictation for the text cards (ON-06) lives here, above the cards, so Continue can wait for the last words
+  // instead of a card that goes away taking them with it. Words land in the card it started on, as one line.
+  const target = useRef<string | null>(null)
+  const dictation = useDictation(
+    (words) => {
+      const id = target.current
+      if (id) dispatch({ type: 'set', id, value: withWords(latest.current.answers[id], words) })
+    },
+    { singleLine: true },
+  )
+  const dictating = dictation.state === 'listening' || dictation.state === 'transcribing'
+  /** Continue is waiting for dictated words; a second press waits its turn. */
+  const advancing = useRef(false)
+  // Another card (Back, Skip, a jump): a dictation still running is let go, and its note cleared.
+  useEffect(() => dictation.cancel(), [state.index])
 
   useEffect(() => {
     ready()
@@ -116,9 +142,26 @@ function QuestionCards({ setup, next, back, save, ready, say }: StepProps): Reac
     const value = s.answers[id]
     if (value !== undefined) void save({ answers: { [id]: value } })
   }
-  const advance = (kind: 'next' | 'skip'): void => {
-    if (!q) return
-    const after = reduce(state, { type: kind })
+  const advance = async (kind: 'next' | 'skip'): Promise<void> => {
+    if (!q || advancing.current) return
+    let now = state
+    if (kind === 'next' && dictating) {
+      // Words still being dictated belong to this answer: wait for them, then go on.
+      advancing.current = true
+      const spoken = await dictation.take().finally(() => {
+        advancing.current = false
+      })
+      now = latest.current
+      if (now.index !== state.index) return
+      if (spoken) {
+        const set: QuestionsAction = { type: 'set', id: q.id, value: withWords(now.answers[q.id], spoken) }
+        now = reduce(now, set)
+        dispatch(set)
+      }
+    }
+    // Nothing heard and nothing typed: stay (the bar says nothing was heard).
+    if (kind === 'next' && !questionAnswered(q, now)) return
+    const after = reduce(now, { type: kind })
     persist(after, q.id)
     dispatch({ type: kind })
     // A short thinking pause after a real answer; never any lookup.
@@ -189,11 +232,11 @@ function QuestionCards({ setup, next, back, save, ready, say }: StepProps): Reac
         actions={
           <>
             {q.kind !== 'info' && (
-              <Button variant="ghost" disabled={state.thinking} onClick={() => advance('skip')}>
+              <Button variant="ghost" disabled={state.thinking} onClick={() => void advance('skip')}>
                 {t('firstRun.welcomeQuestions.skip')}
               </Button>
             )}
-            <Button variant="primary" disabled={state.thinking || !questionAnswered(q, state)} onClick={() => advance('next')}>
+            <Button variant="primary" disabled={state.thinking || (!questionAnswered(q, state) && !dictating)} onClick={() => void advance('next')}>
               {q.kind === 'info' ? t('firstRun.welcomeQuestions.letSGo') : t('firstRun.welcomeQuestions.continue')}
             </Button>
           </>
@@ -210,7 +253,17 @@ function QuestionCards({ setup, next, back, save, ready, say }: StepProps): Reac
             <TipsCarousel />
           </div>
         ) : (
-          <Card q={q} state={state} dispatch={dispatch} onSubmit={() => questionAnswered(q, state) && advance('next')} />
+          <Card
+            q={q}
+            state={state}
+            dispatch={dispatch}
+            onSubmit={() => void advance('next')}
+            dictation={dictation}
+            onDictate={() => {
+              target.current = q.id
+              void dictation.start()
+            }}
+          />
         )}
       </StepFrame>
     </>
@@ -224,12 +277,18 @@ interface CardProps {
   onSubmit(): void
 }
 
-function Card({ q, state, dispatch, onSubmit }: CardProps): ReactElement | null {
+interface TextCardProps extends CardProps {
+  /** The text cards' dictation, kept by QuestionCards. */
+  dictation: Dictation
+  onDictate(): void
+}
+
+function Card({ q, state, dispatch, onSubmit, dictation, onDictate }: TextCardProps): ReactElement | null {
   switch (q.kind) {
     case 'info':
       return null
     case 'text':
-      return <TextCard q={q} state={state} dispatch={dispatch} onSubmit={onSubmit} />
+      return <TextCard q={q} state={state} dispatch={dispatch} onSubmit={onSubmit} dictation={dictation} onDictate={onDictate} />
     case 'confirm':
       return <ConfirmCard q={q} state={state} dispatch={dispatch} onSubmit={onSubmit} />
     case 'single':
@@ -241,32 +300,47 @@ function Card({ q, state, dispatch, onSubmit }: CardProps): ReactElement | null 
   }
 }
 
-function TextCard({ q, state, dispatch, onSubmit }: CardProps): ReactElement {
+function TextCard({ q, state, dispatch, onSubmit, dictation, onDictate }: TextCardProps): ReactElement {
   const t = useT()
   const id = useId()
   const value = typeof state.answers[q.id] === 'string' ? (state.answers[q.id] as string) : ''
   const set = (text: string): void => dispatch({ type: 'set', id: q.id, value: text })
-  const dictation = useDictation((words) => set(value ? `${value} ${words}` : words))
   const listening = dictation.state === 'listening'
+  // Another feature holds the microphone: the button says which and looks muted; a click still tries.
+  const held = listening ? null : heldMessage(dictation.heldBy, t)
   return (
     <div className="co-field">
       <label className="ui-sr-only" htmlFor={id}>{q.prompt}</label>
       <div className="co-field__row">
-        <input id={id} className="co-input" value={value} placeholder={q.placeholder} maxLength={300} autoFocus onChange={(e) => set(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && onSubmit()} />
+        <input
+          id={id}
+          className="co-input"
+          value={value}
+          placeholder={q.placeholder}
+          maxLength={TEXT_MAX}
+          autoFocus
+          onChange={(e) => set(e.target.value)}
+          onKeyDown={(e) => {
+            // One Continue per press (a held Enter repeats); none while a typed character is still being composed.
+            if (e.key === 'Enter' && !e.repeat && !e.nativeEvent.isComposing) onSubmit()
+          }}
+        />
         {q.dictation && dictation.available && (
           <Button
             variant={listening ? 'primary' : 'secondary'}
             icon={listening ? <Square /> : <Mic />}
             aria-pressed={listening}
             loading={dictation.state === 'starting' || dictation.state === 'transcribing'}
-            onClick={() => void (listening ? dictation.stop() : dictation.start())}
+            {...(held ? { title: held } : {})}
+            className={cx(held && 'dict-held')}
+            onClick={() => (listening ? void dictation.stop() : onDictate())}
           >
             {listening ? t('firstRun.welcomeQuestions.stop') : t('firstRun.welcomeQuestions.speak')}
           </Button>
         )}
       </div>
-      {listening && dictation.partial && <p className="co-hint" aria-live="polite">{dictation.partial}</p>}
-      {dictation.error && <p className="co-field__error" role="alert">{t('firstRun.welcomeQuestions.theMicrophoneIsnT')}</p>}
+      {/* Getting the mic ready (with Cancel), the words as they're heard, or what went wrong with its fix; cleared on the next try. */}
+      {q.dictation && <DictationBar dictation={dictation} onStop={() => void dictation.stop()} className="dict-bar--inline" />}
     </div>
   )
 }

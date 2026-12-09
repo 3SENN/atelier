@@ -3,8 +3,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { MessageKey } from '@shared/i18n/core'
-import type { PermissionKind, SpeechErrorCode, SpeechPermissions } from '@shared/speech'
+import type { MessageKey, MessageVars } from '@shared/i18n/core'
+import type { PermissionKind, SpeechErrorCode, SpeechPermissions, SpeechPurpose } from '@shared/speech'
+import { holderKey } from '../../speech/errorCopy'
 import type { PrimaryInput, PrimaryState } from '../logic/composer'
 
 // Pure rules behind dictation in the composer (MV-07, DS-59): what the mic
@@ -19,6 +20,17 @@ export function voiceInput(state: DictationState, available: boolean): NonNullab
   if (state === 'listening') return 'recording'
   if (state === 'starting' || state === 'transcribing') return 'transcribing'
   return 'idle'
+}
+
+/**
+ * What Enter does in a field with dictation: send the draft, send what you
+ * said (while listening), or nothing: a held key's repeats, and while the mic
+ * starts or the words are being written down (the draft would go first and
+ * the words after it, as a second message).
+ */
+export function dictationEnter(state: DictationState, repeat: boolean): 'send' | 'send-transcript' | 'ignore' {
+  if (repeat || state === 'starting' || state === 'transcribing') return 'ignore'
+  return state === 'listening' ? 'send-transcript' : 'send'
 }
 
 /** What the mic slot holds beside the primary button: the mic, Stop while recording, or nothing. */
@@ -63,10 +75,18 @@ export type ErrorAction = { kind: 'privacy'; what: PermissionKind } | { kind: 's
 export interface ErrorCopy {
   message: MessageKey
   action: ErrorAction
+  /** A busy error names what holds the microphone. */
+  holder?: SpeechPurpose
+}
+
+/** Where a failure happened: while starting (nothing was heard yet), and who holds the microphone on a busy. */
+export interface ErrorContext {
+  starting?: boolean
+  holder?: SpeechPurpose
 }
 
 /** Atelier's words for every dictation failure, each with the one thing that fixes it. */
-export function dictationErrorCopy(code: SpeechErrorCode): ErrorCopy {
+export function dictationErrorCopy(code: SpeechErrorCode, context: ErrorContext = {}): ErrorCopy {
   switch (code) {
     case 'mic-denied':
       return { message: 'meetings.dictation.error.micDenied', action: { kind: 'privacy', what: 'microphone' } }
@@ -77,7 +97,8 @@ export function dictationErrorCopy(code: SpeechErrorCode): ErrorCopy {
     case 'mic-busy':
       return { message: 'meetings.dictation.error.micBusy', action: { kind: 'retry' } }
     case 'busy':
-      return { message: 'meetings.dictation.error.busy', action: null }
+      // Try again works once the holder is done.
+      return { message: 'meetings.dictation.error.busy', action: { kind: 'retry' }, ...(context.holder ? { holder: context.holder } : {}) }
     case 'device-missing':
       return { message: 'meetings.dictation.error.deviceMissing', action: { kind: 'settings' } }
     case 'locale-unsupported':
@@ -96,8 +117,19 @@ export function dictationErrorCopy(code: SpeechErrorCode): ErrorCopy {
     case 'invalid':
     case 'model-failed':
     case 'failed':
-      return { message: 'meetings.dictation.error.failed', action: { kind: 'retry' } }
+      // A start that failed (the helper didn't answer in time) never got going, so it didn't "stop".
+      return { message: context.starting ? 'meetings.dictation.error.startFailed' : 'meetings.dictation.error.failed', action: { kind: 'retry' } }
   }
+}
+
+/** The error's sentence; a busy one says what holds the microphone. */
+export function errorMessage(copy: ErrorCopy, t: (key: MessageKey, vars?: MessageVars) => string): string {
+  return copy.holder ? t('speech.error.busyHolder', { holder: t(holderKey(copy.holder)) }) : t(copy.message)
+}
+
+/** The mic button's tooltip while something else holds the microphone; null when it's free. */
+export function heldMessage(holder: SpeechPurpose | null, t: (key: MessageKey, vars?: MessageVars) => string): string | null {
+  return holder ? t('meetings.dictation.held', { holder: t(holderKey(holder)) }) : null
 }
 
 /** Level bar heights (0..1) for a meter of `bars` bars, centre loudest, from one RMS reading. */

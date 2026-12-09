@@ -154,8 +154,13 @@ export function captureRoutineOutcomes(store: RoutineOutcomeSource): () => void 
   return () => void store.off('changed', onChanged)
 }
 
-/** The speech helper exited: its code and whether Atelier asked it to. For the speech HelperLink's 'exit'. */
-export function captureSpeechExit(code: number | null, expected: boolean): void {
-  if (expected && (code === 0 || code === null)) log.info('speech', 'The speech helper quit', { code })
-  else log.warn('speech', 'The speech helper stopped unexpectedly', { code, expected })
+/**
+ * The speech helper exited: its code and whether Atelier asked it to. For the speech HelperLink's 'exit' (a crash)
+ * and 'retired' (`reason`: one Atelier ended itself: a restart, quitting, an old binary, one that never said hello).
+ */
+export function captureSpeechExit(code: number | null, expected: boolean, reason?: 'restart' | 'shutdown' | 'outdated' | 'no-answer'): void {
+  const detail: { code: number | null; reason?: string } = reason ? { code, reason } : { code }
+  if (reason === 'no-answer') log.warn('speech', "The speech helper was stopped: it didn't answer", detail)
+  else if (expected && (code === 0 || code === null)) log.info('speech', reason === 'restart' ? 'The speech helper quit to start afresh' : 'The speech helper quit', detail)
+  else log.warn('speech', 'The speech helper stopped unexpectedly', { ...detail, expected })
 }

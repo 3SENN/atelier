@@ -59,6 +59,11 @@ const HOLDER: Record<SpeechPurpose, MessageKey> = {
   file: 'speech.holder.file',
 }
 
+/** The phrase for what holds the microphone ("a meeting recording"). */
+export function holderKey(holder: SpeechPurpose): MessageKey {
+  return HOLDER[holder]
+}
+
 /** The copy for a code; a busy error names what holds the helper when it is known. */
 export function errorCopy(code: SpeechNoticeCode, holder?: SpeechPurpose): SpeechCopy {
   const entry = COPY[code]

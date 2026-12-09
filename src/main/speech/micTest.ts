@@ -89,12 +89,17 @@ export function createMicTest(deps: MicTestDeps): MicTest {
       const both = await deps.systemAudio().catch(() => false)
       const next = await deps.broker.begin({ purpose: 'level-test', mode: both ? 'meeting' : 'dictation', record: recording, transcribe: false, levels: true })
       session = next
-      // A test that loses the helper ends without a file.
       next.on((e) => {
-        if (e.type === 'error' && e.fatal && session === next) {
+        if (session !== next) return
+        // A test that loses the helper ends without a file.
+        if (e.type === 'error' && e.fatal) {
           session = null
           if (timer) clearTimeout(timer)
           timer = null
+        } else if (e.type === 'stopped' && !stopping) {
+          // Stopped from elsewhere (the voice key's Stop the test, the Mac going to sleep): kept as if Stop was
+          // pressed, once the session has its result, so a new test can start and this one can be played.
+          queueMicrotask(() => void stop().catch(() => undefined))
         }
       })
       timer = setTimeout(() => void stop().catch(() => undefined), maxMs)

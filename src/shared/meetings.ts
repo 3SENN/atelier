@@ -28,7 +28,8 @@ export function audioOnlyFallback(code: SpeechErrorCode): AudioOnlyReason | null
   return code === 'speech-denied' || code === 'locale-unsupported' ? code : null
 }
 
-export type MeetingWarning = 'screen-missing' | 'device-fallback' | 'interrupted'
+/** `mic-lost`: the microphone went away mid-call and none could take over; the other side was still recorded. */
+export type MeetingWarning = 'screen-missing' | 'device-fallback' | 'interrupted' | 'mic-lost'
 
 /** Statuses whose transcript can still change; an attached meeting is held until it leaves them (MV-14). */
 export const UNSETTLED_STATUSES: readonly MeetingStatus[] = ['live', 'finishing']

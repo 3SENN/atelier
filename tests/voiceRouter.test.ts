@@ -71,8 +71,15 @@ describe('voice errors', () => {
     expect(voiceErrorFor(new SpeechError('no-speech'))).toBe('no-speech')
     expect(voiceErrorFor(new SpeechError('recording-failed'))).toBe('recording-failed')
     expect(voiceErrorFor(new SpeechError('device-missing'))).toBe('recording-failed')
-    expect(voiceErrorFor(new SpeechError('helper-missing'))).toBe('failed')
-    expect(voiceErrorForCode('locale-unsupported')).toBe('failed')
+    // Each helper state has its own words and fix.
+    expect(voiceErrorFor(new SpeechError('helper-missing'))).toBe('helper-missing')
+    expect(voiceErrorFor(new SpeechError('helper-outdated'))).toBe('helper-outdated')
+    expect(voiceErrorFor(new SpeechError('helper-failed'))).toBe('helper-failed')
+    expect(voiceErrorFor(new SpeechError('unsupported-platform'))).toBe('unsupported-platform')
+    expect(voiceErrorForCode('locale-unsupported')).toBe('locale-unsupported')
+    expect(voiceErrorForCode('recognizer-unavailable')).toBe('recognizer-unavailable')
+    expect(voiceErrorForCode('model-failed')).toBe('model-failed')
+    expect(voiceErrorForCode('invalid')).toBe('failed')
   })
 
   it('names a missing engine and treats anything else as a generic failure', () => {
