@@ -218,8 +218,9 @@ export const WATCH_MS = { first: 8000, quiet: 4000, max: 45_000 } as const
 // which empties the box, still counts what was sent), or null when nothing
 // changed. Only the field the dictation went into is watched (it must hold
 // what was typed), never a password field. Only events are listened to:
-// nothing runs in between.
-const watchScript = (typed: string): string => `(() => {
+// nothing runs in between. Only the person's own edits count: an input event
+// the page makes itself (isTrusted false) can't teach Atelier a word.
+export const watchScript = (typed: string): string => `(() => {
   const typed = ${JSON.stringify(typed.slice(0, 200))}
   let el = document.activeElement
   while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement
@@ -244,7 +245,8 @@ const watchScript = (typed: string): string => `(() => {
       window.removeEventListener('pagehide', finish, true)
       resolve(last === start ? null : last)
     }
-    const onInput = () => {
+    const onInput = (e) => {
+      if (!e || !e.isTrusted) return
       const v = read()
       if (v.trim()) last = v
       clearTimeout(quiet)
