@@ -3,19 +3,23 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { existsSync } from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
 import { app as electronApp, net, utilityProcess } from 'electron'
 import { chooseTtsVoice, guessLanguage, TTS_LANGUAGES, ttsLanguageFor, ttsVoiceName, type TtsLanguage, type TtsLanguageStatus, type TtsServices, type TtsStatus } from '@shared/tts'
 import { onnxRuntimeHere } from '../decisions/device'
 import { MiniInstaller } from '../decisions/deviceMini'
+import { pathSize } from '../coreStorage'
 import type { Feature } from '../features/types'
-import { mainLanguage } from '../i18n/mainT'
+import { mainLanguage, mainT } from '../i18n/mainT'
 import { log } from '../log'
+import { registerResetStep } from '../reset'
 import { onResourceChange, shouldRelease } from '../resourceSaver'
+import { registerStorageCategory } from '../storage'
 import { TtsDevice, ttsDir } from './device'
 import { TTS_MANIFESTS } from './manifest'
-import { TTS_SPEED_NEED, TtsChecker, ttsMachine, ttsSupport } from './support'
+import { TTS_SPEED_NEED, TtsChecker, ttsDownloadError, ttsMachine, ttsSupport } from './support'
 
 // The Atelier voice, main side (ST-16, RD-06): each language's optional download (Settings › Voice), the helper that
 // reads aloud with it (device.ts), and Services.tts for the windows that play it. ATELIER_VOICE_MODELS uses a folder
@@ -79,6 +83,35 @@ export function createTtsFeature(): Feature {
         for (const l of TTS_LANGUAGES) installers[l].cancel()
         device.dispose()
       })
+      // The downloaded voices show in Settings › Your data, and Reset Atelier deletes them with this computer's
+      // speed checks. A folder set from outside (ATELIER_VOICE_MODELS) is never Atelier's to remove.
+      const checksFile = join(app.dataDir, 'voice-checks.json')
+      const ownFolders = (): string[] => (external ? [] : TTS_LANGUAGES.flatMap((l) => [join(app.dataDir, `voice-${l}`), join(app.dataDir, `voice-${l}.partial`)]))
+      const removeVoices = async (): Promise<void> => {
+        for (const l of TTS_LANGUAGES) installers[l].remove()
+      }
+      stops.push(
+        registerStorageCategory({
+          id: 'tts-voices',
+          label: mainT('tts.storage.voices'),
+          order: 66,
+          measure: async () => (await Promise.all(ownFolders().map((f) => pathSize(f)))).reduce((sum, n) => sum + n, 0),
+          clear: { label: mainT('tts.storage.voicesClear'), run: removeVoices },
+        }),
+        registerResetStep({
+          id: 'tts-voices',
+          order: 56,
+          label: mainT('tts.storage.voices'),
+          run: async ({ dryRun }) => {
+            const removed = [...ownFolders(), checksFile].filter((p) => existsSync(p))
+            if (!dryRun) {
+              await removeVoices()
+              checker.clear()
+            }
+            return { removed }
+          },
+        }),
+      )
       // A voice an Atelier update made out of date is never run again: it goes a minute after start, not at it. A
       // language downloaded but not checked on this computer (the check was cut short, the data folder moved) is
       // checked then too.
@@ -108,7 +141,7 @@ export function createTtsFeature(): Feature {
           const total = TTS_MANIFESTS[language].model.reduce((sum, f) => sum + f.size, 0)
           return { state: 'slow', speed: verdict.speed, need: TTS_SPEED_NEED, total }
         }
-        return s
+        return s.state === 'failed' ? { ...s, error: ttsDownloadError(s.error) } : s
       }
       const status = (): TtsStatus => ({
         unsupported,
@@ -124,8 +157,9 @@ export function createTtsFeature(): Feature {
           // Downloaded again (Try again, after a check this computer didn't pass): checked again.
           checker.forget(language)
           void installers[language].install().then(() => {
-            const state = installers[language].status().state
-            log.info('tts', 'Atelier voice download ended', { language, status: state })
+            const ended = installers[language].status()
+            const state = ended.state
+            log.info('tts', 'Atelier voice download ended', { language, status: state, ...(ended.state === 'failed' ? { error: ended.error } : {}) })
             if (state === 'ready') void checker.check(language)
           })
           return status()

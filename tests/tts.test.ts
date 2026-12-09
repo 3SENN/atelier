@@ -15,7 +15,7 @@ import { chooseTtsVoice, defaultTtsVoice, guessLanguage, parseTtsVoice, TTS_LANG
 import type { DeviceProcess } from '../src/main/decisions/device'
 import { TtsDevice, ttsDir } from '../src/main/tts/device'
 import { TTS_FILES, TTS_MANIFESTS } from '../src/main/tts/manifest'
-import { TTS_SPEED_NEED, TtsChecker, ttsSupport, ttsThreadLadder, type TtsHost } from '../src/main/tts/support'
+import { TTS_SPEED_NEED, TtsChecker, ttsDownloadError, ttsSupport, ttsThreadLadder, type TtsHost } from '../src/main/tts/support'
 import { Stretch } from '../src/main/tts/stretch'
 import { prepareText, splitText, type TextConfig } from '../src/main/tts/text'
 import { VoiceTokenizer, type TokenizerJson } from '../src/main/tts/tokenizer'
@@ -297,6 +297,15 @@ describe('the speed check', () => {
     expect(c.verdict('nl')).toBeNull()
   })
 
+  it('forgets every verdict, with its file, on Reset Atelier', async () => {
+    const { c } = checker({ 2: 9.4 })
+    await c.check('nl')
+    await c.check('en')
+    c.clear()
+    expect([c.verdict('nl'), c.verdict('en')]).toEqual([null, null])
+    expect(checker({}).c.verdict('nl')).toBeNull()
+  })
+
   it('leaves no verdict when the check can’t run, and runs one check at a time', async () => {
     const failing = checker({ 2: new Error('The Atelier voice stopped.') })
     await expect(failing.c.check('en')).resolves.toBeNull()
@@ -308,6 +317,22 @@ describe('the speed check', () => {
     expect(await a).toEqual(await b)
     expect(measure).toHaveBeenCalledTimes(1)
     expect(c.checking('en')).toBe(false)
+  })
+})
+
+describe('a download that didn’t finish', () => {
+  it('says why in the app’s language, whatever words the installer used', async () => {
+    const { setLanguage } = await import('../src/shared/i18n/core')
+    expect(ttsDownloadError('Not enough free disk space (162 MB needed)')).toBe('there isn’t enough free disk space (162 MB needed).')
+    setLanguage('nl')
+    try {
+      expect(ttsDownloadError('Not enough free disk space (162 MB needed)')).toBe('er is niet genoeg vrije schijfruimte (162 MB nodig).')
+      expect(ttsDownloadError('flow_lm.onnx did not match its checksum')).toBe('een bestand klopte niet met zijn controlesom en is weggegooid.')
+      expect(ttsDownloadError('decoder.onnx: HTTP 503')).toBe('de server antwoordde HTTP 503.')
+      expect(ttsDownloadError('net::ERR_CONNECTION_RESET')).toBe('het werd onderbroken. Controleer de verbinding en probeer opnieuw.')
+    } finally {
+      setLanguage('en')
+    }
   })
 })
 

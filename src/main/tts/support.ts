@@ -3,9 +3,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import { TTS_LANGUAGES, type TtsLanguage, type TtsUnsupported } from '@shared/tts'
+import { mainT } from '../i18n/mainT'
 import { log } from '../log'
 
 // Which computers get the Atelier voice (ST-16a). Before anything is offered for download: whether this computer can
@@ -165,6 +166,12 @@ export class TtsChecker {
     return verdict
   }
 
+  /** Reset Atelier: every verdict goes, with the file, and each language is checked again after its next download. */
+  clear(): void {
+    for (const l of TTS_LANGUAGES) delete this.#file.languages[l]
+    rmSync(this.#o.file, { force: true })
+  }
+
   #save(): void {
     try {
       writeFileSync(this.#o.file, JSON.stringify(this.#file))
@@ -172,4 +179,18 @@ export class TtsChecker {
       log.warn('tts', 'The Atelier voice checks could not be saved', { error: err instanceof Error ? err.message : String(err) })
     }
   }
+}
+
+/**
+ * What a failed download of the Atelier voice says in Settings, in the app's language. The installer it shares with
+ * the decision models words its failures in English (a full disk, a checksum, a server's answer, else a dropped
+ * connection); those words go to the log.
+ */
+export function ttsDownloadError(raw: string): string {
+  const disk = /disk space \((\d+) MB needed\)/.exec(raw)
+  if (disk) return mainT('tts.error.disk', { size: Number(disk[1]) })
+  if (/checksum/.test(raw)) return mainT('tts.error.checksum')
+  const http = /HTTP (\d{3})/.exec(raw)
+  if (http) return mainT('tts.error.http', { status: Number(http[1]) })
+  return mainT('tts.error.interrupted')
 }
