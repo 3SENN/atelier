@@ -526,8 +526,13 @@ export class MeetingFileStore extends EventEmitter<{ changed: [id: string]; live
       // A rejoin that failed or could only record leaves the earlier transcript standing; one that heard nothing new keeps its notes.
       const heard = entry.segments.some((s) => s.startMs >= part.offsetMs)
       status = !heard && entry.summary ? 'summarized' : 'transcribed'
-      // One that never got going (its session couldn't start) leaves no trace.
-      if (!heard && r.status === 'failed' && !r.audio) meta.parts.pop()
+      // One that never got going (its session couldn't start) leaves no trace. One whose helper failed
+      // after recording some of it left those parts: it stays, and the next start puts them back together
+      // (dropping it would leave them orphaned, and a later rejoin would record over the same file).
+      const file = partFile(meta.parts.length - 1)
+      const left = !heard && r.status === 'failed' && !r.audio && leftParts(join(this.root, id)).has(file)
+      if (left) this.#leftBehindParts.push({ id, path: join(this.root, id, file) })
+      if (!heard && r.status === 'failed' && !r.audio && !left) meta.parts.pop()
       // MV-20: a stretch with no lines has no voices to tell apart: done once the stretches before it are.
       else if (!heard && meta.diarized === meta.parts.length) meta.diarized = meta.parts.length + 1
     }

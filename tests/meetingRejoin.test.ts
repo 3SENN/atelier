@@ -192,6 +192,22 @@ describe('the store continues a meeting', () => {
     expect(s.get(id)).toMatchObject({ status: 'live', summary: { title: 'Early notes' } })
   })
 
+  it('keeps a failed rejoin whose helper left recording parts, so the next start puts them back together', () => {
+    const s = store()
+    const id = finished(s, { audio: 10 })
+    const r = s.resume(id, T0 + 60_000)
+    // The helper failed mid-stretch: its parts are still beside audio-2.m4a.
+    writeFileSync(join(root, id, '.audio-2.m4a.mic.0.part.wav'), 'wav')
+    s.finish(id, { endedAt: T0 + 2 * 60_000, durationMs: 90_000, audio: null, status: 'failed', error: 'helper-failed' })
+    expect(s.get(id)).toMatchObject({ status: 'transcribed' })
+    expect(s.get(id)?.parts).toHaveLength(1)
+    expect(s.recoverableParts()).toEqual([{ id, path: r!.audioPath }])
+    s.partRecovered(id, r!.audioPath, 300)
+    expect(s.get(id)?.parts?.[0]?.audioUrl).toBe(`atelier-media://meeting/${id}/audio-2`)
+    // A later rejoin records to the next file, never over these.
+    expect(s.resume(id, T0 + 3 * 60_000)?.audioPath).toBe(join(root, id, 'audio-3.m4a'))
+  })
+
   it('marks a rejoin that could only be recorded, so the page offers to transcribe it again', () => {
     const s = store()
     const id = finished(s, { audio: 10 })
