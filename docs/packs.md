@@ -290,7 +290,9 @@ const { granted } = await atelier.permissions.request({ network: ['shop.example.
 - The prompt names each host. A host must be an exact public name: no
   wildcard, address, port, single label or local name (`localhost`, `.local`,
   `.lan`, `.internal`, `home.arpa` and the like), at most 10 a question and 300
-  in all.
+  in all. When your organisation's permission ceiling lists the hosts packs
+  may reach, a website outside that list can't be granted, and one granted
+  before stops being reached.
 - A granted website is reached only through `atelier.fetch` and
   `atelier.render`, never straight from the page: it isn't in the CSP or the
   session's allowed hosts. No key, sign-in token or cookie ever goes to it,

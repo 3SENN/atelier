@@ -27,7 +27,7 @@ vi.mock('electron', () => ({
 
 import { NO_PACK_PERMISSIONS, PACK_MANIFEST_FILE, type PackManifest } from '@shared/packs'
 import { parseValues } from '../src/main/system/registry'
-import { NO_POLICY, ceilingProblems, parsePolicy, policyRefusal, readPolicy } from '../src/main/packs/policy'
+import { NO_POLICY, ceilingAllowsHost, ceilingHostRefusal, ceilingProblems, parsePolicy, policyRefusal, readPolicy } from '../src/main/packs/policy'
 import { encodeArchive, packHash, sha256 } from '../src/main/packs/files'
 import type { PackFiles } from '../src/main/packs/manifest'
 import { createPacksService } from '../src/main/packs/service'
@@ -116,6 +116,21 @@ describe('who may come in', () => {
     expect(ceilingProblems(ceiling, m({ optionalPermissions: { model: true } }))).toEqual(['using a model account'])
     expect(ceilingProblems(ceiling, m({ secrets: [{ id: 'K', name: 'K', hosts: ['api.corp.example'], header: 'Authorization' }] }))).toEqual(['asking for keys'])
     expect(policyRefusal(parsePolicy({ PackPermissionCeiling: ceiling }, 't').policy, m({ permissions: { ...NO_PACK_PERMISSIONS, model: true } }), null, { kind: 'file' })).toMatch(/using a model account/)
+  })
+
+  it('holds websites the person names to the ceiling’s hosts too', () => {
+    const ceiling = { network: ['*.corp.example', 'api.partner.example'] }
+    // A pack asking for websites fits the ceiling as long as it doesn't forbid anyHost…
+    expect(ceilingProblems(ceiling, m({ optionalPermissions: { anyHost: true } }))).toEqual([])
+    // …but each website it is given must be one the ceiling lets packs reach.
+    expect(ceilingAllowsHost(ceiling, 'shop.corp.example')).toBe(true)
+    expect(ceilingAllowsHost(ceiling, 'api.partner.example')).toBe(true)
+    expect(ceilingAllowsHost(ceiling, 'shop.example.nl')).toBe(false)
+    expect(ceilingHostRefusal(ceiling, 'shop.example.nl')).toBe('Your organisation doesn’t let packs go as far as sending requests to shop.example.nl.')
+    expect(ceilingHostRefusal(ceiling, 'shop.corp.example')).toBeNull()
+    // No host list in the ceiling, or no ceiling: any public website.
+    expect(ceilingAllowsHost({ model: false }, 'shop.example.nl')).toBe(true)
+    expect(ceilingAllowsHost(null, 'shop.example.nl')).toBe(true)
   })
 
   it('can keep packs from asking for websites, rendering pages, running in the background and suggesting questions', () => {

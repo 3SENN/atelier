@@ -253,6 +253,24 @@ export function ceilingProblems(ceiling: PackPolicy['ceiling'], m: Pick<PackMani
 }
 
 /**
+ * Whether the ceiling lets packs reach a host: its `network` list, when it has
+ * one, holds for websites the person names (anyHost) as much as for a
+ * manifest's hosts.
+ */
+export function ceilingAllowsHost(ceiling: PackPolicy['ceiling'], host: string): boolean {
+  if (!ceiling?.network) return true
+  return packCoversHost(
+    ceiling.network.map((h) => normalizePackHost(h) ?? h),
+    host,
+  )
+}
+
+/** Why the ceiling keeps packs from a website someone names, in words, or null. */
+export function ceilingHostRefusal(ceiling: PackPolicy['ceiling'], host: string): string | null {
+  return ceilingAllowsHost(ceiling, host) ? null : mainT('packs.policy.ceiling', { what: mainT('packs.policy.over.network', { host }) })
+}
+
+/**
  * Why the organisation doesn't let this pack in (`install`) or keep running
  * (`run`), or null. Blocked, not allowed and beyond the permission ceiling
  * hold for both; where a pack may come from (sideloading, the indexes) only

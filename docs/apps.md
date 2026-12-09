@@ -920,7 +920,8 @@ field tool, onboarding and training. What a business needs on top:
     (`false`: web servers on this computer only, never on the Wi-Fi), `anyHost`
     (websites the person names), `render` (pages in a hidden browser), `jobs`
     (background jobs) and `companion` (questions handed to the companion);
-    optional permissions count;
+    optional permissions count, and with `network` set, a website the person
+    names must be within it too;
   - `PackSideloading`: `false` lets packs in only from indexes; the Packs page
     then offers no file, link or folder install and says why;
   - `AppConfig`: per pack, the values of its `env` (tenant address, feature

@@ -116,7 +116,7 @@ import { companionHandoff } from './companionFiles'
 import { packResultBlock } from './toolResult'
 import { packTheme, watchPackTheme } from './theme'
 import { ReachResolver, connectionAllowance, connectionStates, connectionValues, hostsWithinReach, requestAllowed, requestRefusal, type ConnectionChoice } from './connections'
-import { policyReach } from './policy'
+import { ceilingAllowsHost, ceilingHostRefusal, policyReach } from './policy'
 import {
   PACK_CONNECTION_LIMITS,
   narrowerReach,
@@ -1430,7 +1430,9 @@ Say it in ${languageName(language)}.`
     const local = at.mode === 'installed' && this.#store.devFolder(at.packId) ? { network: ['localhost', '127.0.0.1'] } : null
     const extra = granted || local ? { ...(granted ?? {}), network: [...new Set([...(granted?.network ?? []), ...(local?.network ?? [])])] } : null
     // Websites allowed under anyHost stay apart from the network list: atelier.fetch and atelier.render reach them, the page itself doesn't.
-    const hosts = manifest.optionalPermissions?.anyHost ? (granted?.hosts ?? []) : []
+    // The organisation's ceiling bounds them too: a website it doesn't let packs reach is left out, even one allowed before.
+    const ceiling = this.#store.policy.ceiling
+    const hosts = manifest.optionalPermissions?.anyHost ? (granted?.hosts ?? []).filter((h) => ceilingAllowsHost(ceiling, h)) : []
     return { packId: at.packId, mode: at.mode, manifest: extra ? { ...manifest, permissions: mergePermissions(manifest.permissions, extra) } : manifest, hosts }
   }
 
@@ -2040,6 +2042,8 @@ Say it in ${languageName(language)}.`
         else {
           const problem = publicHostProblem(h)
           if (problem) throw new Error(`${h} ${problem}.`)
+          const outside = ceilingHostRefusal(this.#store.policy.ceiling, h)
+          if (outside) throw new Error(outside)
           if (!(ctx.hosts ?? []).includes(h) && !websites.includes(h)) websites.push(h)
         }
       }
