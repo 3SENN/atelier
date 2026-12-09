@@ -3,9 +3,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useRef, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
 import type { ChatSort, SettingsPatch, SidebarOptions, TabSort } from '@shared/ipc'
 import { DEFAULT_DESTINATION_ORDER, destinationOrder, type Destination } from '@shared/url'
+import { optionDestinations } from '@shared/features'
 import { Clock, LayoutGrid, MessageCircle, RotateCcw } from 'lucide-react'
 import { atelier, errorText } from '../../api'
 import { CheckRow, SegmentedControl, toast, useLatest } from '../../ui'
@@ -66,9 +67,24 @@ export function SidebarOptionsPanel({ options, closing = false, onClose }: Sideb
   )
 }
 
+/** ST-71: whether AI is on, kept live (the chrome and the overlay both hear the settings change). */
+function useAiOn(): boolean {
+  const [ai, setAi] = useState(() => atelier.initial.settings.aiEnabled !== false)
+  useEffect(
+    () =>
+      atelier.onAppEvent((event) => {
+        if (event.type === 'settings') setAi(event.view.aiEnabled !== false)
+      }),
+    [],
+  )
+  return ai
+}
+
 /** The options themselves, shared by the in-sidebar panel and the overlay surface. */
 export function SidebarOptionsBody({ options, onClose }: { options: SidebarOptions; onClose(): void }): ReactElement {
   const t = useT()
+  // ST-71: with AI off its rows and the Chats section aren't there to show, hide or sort.
+  const ai = useAiOn()
   const both = options.sections === 'tabs-and-chats'
   return (
     <>
@@ -76,7 +92,7 @@ export function SidebarOptionsBody({ options, onClose }: { options: SidebarOptio
       <div className="side-options__group" role="group" aria-labelledby="side-options-show">
         <span className="side-options__label" id="side-options-show">{t('tabs.sidebarOptions.showInTheSidebar')}</span>
         {/* SH-07b: in the order the rows stand in. */}
-        {destinationOrder(options.order).filter((slot): slot is Destination => slot !== 'more').map((dest) => {
+        {optionDestinations(options.order, { aiEnabled: ai, meetings: true }).map((dest) => {
           const Icon = DESTINATION_INFO[dest].icon
           return (
             <CheckRow
@@ -98,7 +114,7 @@ export function SidebarOptionsBody({ options, onClose }: { options: SidebarOptio
             <span className="ui-check-row__label">{t('tabs.sidebarOptions.resetOrder')}</span>
           </button>
         )}
-        <CheckRow label={t('tabs.sidebarOptions.chatsSection')} icon={<MessageCircle />} checked={both} onChange={(on) => save({ sections: on ? 'tabs-and-chats' : 'tabs-only' })} />
+        {ai && <CheckRow label={t('tabs.sidebarOptions.chatsSection')} icon={<MessageCircle />} checked={both} onChange={(on) => save({ sections: on ? 'tabs-and-chats' : 'tabs-only' })} />}
         <CheckRow label={t('tabs.sidebarOptions.whenEachWasLast')} icon={<Clock />} checked={options.showLastUsed} onChange={(showLastUsed) => save({ showLastUsed })} />
       </div>
 
@@ -123,21 +139,23 @@ export function SidebarOptionsBody({ options, onClose }: { options: SidebarOptio
 
       <div className="side-options__rule" role="separator" />
 
-      <div className="side-options__row">
-        <span className="side-options__label" id="side-options-chat-sort">{t('tabs.sidebarOptions.sortChats')}</span>
-        <SegmentedControl<ChatSort>
-          size="sm"
-          label={t('tabs.sidebarOptions.sortChats')}
-          disabled={!both}
-          value={!both && options.chatSort === 'progress' ? 'recent' : options.chatSort}
-          onChange={(chatSort) => save({ chatSort })}
-          options={[
-            { value: 'recent', label: t('tabs.sidebarOptions.recent') },
-            { value: 'manual', label: t('tabs.sidebarOptions.manual') },
-            { value: 'progress', label: t('tabs.sidebarOptions.progress'), disabled: !both, title: t('tabs.sidebarOptions.waitingForYouFirst') },
-          ]}
-        />
-      </div>
+      {ai && (
+        <div className="side-options__row">
+          <span className="side-options__label" id="side-options-chat-sort">{t('tabs.sidebarOptions.sortChats')}</span>
+          <SegmentedControl<ChatSort>
+            size="sm"
+            label={t('tabs.sidebarOptions.sortChats')}
+            disabled={!both}
+            value={!both && options.chatSort === 'progress' ? 'recent' : options.chatSort}
+            onChange={(chatSort) => save({ chatSort })}
+            options={[
+              { value: 'recent', label: t('tabs.sidebarOptions.recent') },
+              { value: 'manual', label: t('tabs.sidebarOptions.manual') },
+              { value: 'progress', label: t('tabs.sidebarOptions.progress'), disabled: !both, title: t('tabs.sidebarOptions.waitingForYouFirst') },
+            ]}
+          />
+        </div>
+      )}
 
       <div className="side-options__row">
         <span className="side-options__label">{t('tabs.sidebarOptions.sortTabs')}</span>

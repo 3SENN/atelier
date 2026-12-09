@@ -13,7 +13,7 @@ vi.mock('electron', () => ({
   safeStorage: { isEncryptionAvailable: () => false },
 }))
 
-import { AI_COMMANDS, AI_DESTINATIONS, destinationsGone, destinationsOff, destinationsOffered, featureOffAt, launchChoices, pageGone } from '@shared/features'
+import { AI_COMMANDS, AI_DESTINATIONS, destinationsGone, destinationsOff, destinationsOffered, featureOffAt, launchChoices, optionDestinations, pageGone } from '@shared/features'
 import { SETTINGS_INDEX } from '@shared/settingsIndex'
 import { AI_OFF_REASON, EngineUnavailableError, createQuickModel } from '../src/main/agent/quick'
 import { CommandRegistry } from '../src/main/commands'
@@ -169,6 +169,17 @@ describe('the organisation’s policy (ST-76)', () => {
     const next = new SettingsStore(dir)
     expect(next.get().aiEnabled).toBe(false)
     expect(next.view().managed).toBeUndefined()
+  })
+})
+
+describe('sidebar options with AI off (SH-09, ST-71)', () => {
+  it('lists no AI destination to show or hide, and keeps your order and an off Meetings', () => {
+    const order = ['packs', 'meetings', 'more', 'chats', 'files']
+    expect(optionDestinations(order, { aiEnabled: true, meetings: true }).filter((d) => order.includes(d))).toEqual(['packs', 'meetings', 'chats', 'files'])
+    const off = optionDestinations(order, { aiEnabled: false, meetings: false })
+    for (const d of AI_DESTINATIONS) expect(off).not.toContain(d)
+    expect(off.slice(0, 2)).toEqual(['packs', 'meetings'])
+    expect(off).toContain('workspace')
   })
 })
 

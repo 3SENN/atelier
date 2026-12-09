@@ -10,7 +10,7 @@
 // turn it on. AI is the exception: with AI off its rows are gone altogether,
 // as the person chose just the browser.
 import type { CommandId } from './shortcuts'
-import { destinationOf, parseInternalUrl, type Destination } from './url'
+import { destinationOf, destinationOrder, parseInternalUrl, type Destination } from './url'
 
 /** The destinations that belong to the companion: gone while AI is off (ST-71). */
 export const AI_DESTINATIONS: readonly Destination[] = ['chats', 'routines', 'connectors', 'skills', 'files']
@@ -51,6 +51,16 @@ export function destinationsGone(s: FeatureSwitches): ReadonlySet<Destination> {
  */
 export function destinationsOffered(s: FeatureSwitches): ReadonlySet<Destination> {
   return new Set<Destination>(s.meetings ? [] : ['meetings'])
+}
+
+/**
+ * SH-09, SH-07b: the destinations sidebar options list, in your order: the
+ * ones whose feature is gone (AI's, with AI off) aren't there to show or hide.
+ * An off Meetings stays listed, as it stays in More (ST-77).
+ */
+export function optionDestinations(order: readonly string[] | null | undefined, s: FeatureSwitches): Destination[] {
+  const gone = destinationsGone(s)
+  return destinationOrder(order).filter((slot): slot is Destination => slot !== 'more' && !gone.has(slot))
 }
 
 /** Whether an atelier:// page is gone with its feature (an AI destination, or a chat, while AI is off). */
