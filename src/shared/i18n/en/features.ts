@@ -14,6 +14,7 @@ export const features = {
   'features.ai.switch': 'Companion and AI',
   'features.ai.description': 'Your companion and everything that uses a model: chats, routines, skills, connectors, memory, meeting summaries and Ask on pages. Off, {brand} is a browser that sends nothing to a model.',
   'features.ai.offNote': 'AI is off. Nothing is sent to a model, and your chats, routines and settings wait here for when you turn it back on.',
+  'features.ai.offNoModel': 'AI is off in Settings › Features, so nothing is sent to a model. Turn it on there first.',
   'features.ai.offTitle': 'Turn off AI?',
   'features.ai.offIntro': 'Until you turn it back on, these go:',
   'features.ai.off.panel': 'The companion panel, chats and the Chats section',

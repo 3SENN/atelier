@@ -244,6 +244,7 @@ export function createDecisionsFeature(): Feature {
         // atelier-device:// is answered on this computer (device.ts), everything else over the network.
         fetch: app.smoke ? smokeFetch : device.route(electronFetch),
         quick: () => app.quick ?? null,
+        aiOff: () => !app.settings.get().aiEnabled,
         device,
         mini: installer,
         step: steps,

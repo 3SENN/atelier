@@ -15,6 +15,7 @@ export const features = {
   'features.ai.switch': 'Companion en AI',
   'features.ai.description': 'Je companion en alles wat een model gebruikt: chats, routines, skills, connectors, geheugen, samenvattingen van vergaderingen en Vraag op pagina’s. Uit is {brand} een browser die niets naar een model stuurt.',
   'features.ai.offNote': 'AI staat uit. Er gaat niets naar een model, en je chats, routines en instellingen wachten hier tot je het weer aanzet.',
+  'features.ai.offNoModel': 'AI staat uit in Instellingen › Functies, dus er gaat niets naar een model. Zet het daar eerst aan.',
   'features.ai.offTitle': 'AI uitzetten?',
   'features.ai.offIntro': 'Tot je het weer aanzet, verdwijnt dit:',
   'features.ai.off.panel': 'Het companion-paneel, chats en het onderdeel Chats',

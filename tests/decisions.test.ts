@@ -1223,6 +1223,22 @@ describe('the decider', () => {
     expect(d.ready()).toBe(false)
   })
 
+  it('asks no model at all while AI is off, not even to test one (ST-71)', async () => {
+    const settings = settingsWith({ models: [{ provider: 'openrouter', model: 'liquid/d1' }] })
+    const fetch = fakeFetch([noulReply('ok', 0.9, 'liquid/d1')])
+    const keys = new DecisionKeys(dir, sealer)
+    keys.set('openrouter', 'ts-test-key')
+    let aiOff = true
+    const d = new Decisions({ dataDir: dir, settings: () => settings, keys, fetch, now: () => clock, quick: () => null, aiOff: () => aiOff })
+    await expect(d.test({ provider: 'openrouter', model: 'liquid/d1' })).resolves.toMatchObject({ ok: false, provider: 'openrouter', model: 'liquid/d1', error: 'failed', detail: expect.stringContaining('AI is off') })
+    await expect(d.test()).resolves.toMatchObject({ ok: false, error: 'failed' })
+    expect(fetch.calls).toHaveLength(0)
+    // Back on, the same test asks the model.
+    aiOff = false
+    await expect(d.test({ provider: 'openrouter', model: 'liquid/d1' })).resolves.toMatchObject({ ok: true })
+    expect(fetch.calls).toHaveLength(1)
+  })
+
   it('keeps a key for each provider and server of yours, and refuses an unknown one', () => {
     const keys = new DecisionKeys(dir, sealer)
     keys.set('openrouter', 'sk-or-1')

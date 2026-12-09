@@ -32,6 +32,7 @@ import { EngineUnavailableError, type QuickModel } from '../agent/quick'
 import { recordUsage } from '../agent/usageSink'
 import { log, redact } from '../log'
 import { writeAtomic } from '../workspace/fsutil'
+import { mainT } from '../i18n/mainT'
 import { claudeDecide } from './claude'
 import { DecisionError, endpointFor, listModels, modelsUrlOf, requestDecision, type Endpoint, type FetchLike } from './client'
 import type { DecisionKeys } from './keys'
@@ -166,6 +167,12 @@ export interface DecisionsDeps {
   step?: { status(): MiniStatus; readonly version?: string }
   /** atelier-vision's download state (pictures), shown next to them. */
   vision?: { status(): MiniStatus; readonly version?: string }
+  /**
+   * ST-71: AI is off in Settings › Features. `settings()` then reads as off
+   * already; this also stops the test call, which otherwise asks a model with
+   * the switch off (to check one before you turn it on).
+   */
+  aiOff?(): boolean
   now?: () => number
 }
 
@@ -407,6 +414,8 @@ export class Decisions implements Decider {
   async test(ref?: DecisionModelRef): Promise<DecisionTestResult> {
     const s = this.#d.settings()
     const target = ref ?? s.models[0]
+    // ST-71: with AI off no model is asked, not even to check it answers.
+    if (this.#d.aiOff?.()) return { ...(target ?? { provider: 'openrouter', model: '' }), ok: false, error: 'failed', detail: mainT('features.ai.offNoModel') }
     if (!target)
       return {
         ok: false,
