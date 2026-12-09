@@ -115,6 +115,21 @@ describe('DraftHistory', () => {
     expect(h.count('p')).toBe(1)
   })
 
+  it('closes a change an earlier run left open, so it can be gone back over', () => {
+    const files = memoryFiles()
+    const root = tmp()
+    const before = new DraftHistory(root, files, () => 1000)
+    files.set('a.js', 'one')
+    const seq = before.begin('p', nova, 'chat:c1')
+    before.before('p', seq, 'a.js')
+    files.set('a.js', 'two')
+    // Atelier quits mid-reply: the next run reads the history from disk.
+    const after = new DraftHistory(root, files, () => 2000)
+    expect(after.list('p')).toEqual([{ seq, at: 1000, author: nova, open: false, files: [{ path: 'a.js', change: 'changed' }], wentBackTo: null }])
+    expect(after.goBack('p', seq, { kind: 'you', name: null, chatId: null })).not.toBeNull()
+    expect(files.text('a.js')).toBe('one')
+  })
+
   it('keeps a file’s first version of a change, and drops a change that changed nothing', () => {
     const files = memoryFiles()
     const h = new DraftHistory(tmp(), files)

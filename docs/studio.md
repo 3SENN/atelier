@@ -115,8 +115,8 @@ required connections that aren't set (see *Connections*).
 - **Go back to before this** restores every file that change, or a later one, touched, as it was
   before. Atelier records that as a new change, so it can be undone the same way.
 - A companion's reply is one change, however many files it writes: Atelier keeps each file as it
-  was before the reply's first write to it, and closes the change when the reply ends. An edit by
-  hand is one change.
+  was before the reply's first write to it, and closes the change when the reply ends (or, when
+  Atelier quit mid-reply, the next time it reads the history). An edit by hand is one change.
 - Atelier keeps the last 50 changes per draft in `<packs>/studio/<id>/` (`history.json`, and each
   version once, by its SHA-256, in `blobs/`). Only the files a change touched are kept, never the
   whole draft. The history goes when the draft does.

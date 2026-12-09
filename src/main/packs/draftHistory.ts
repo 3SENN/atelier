@@ -67,6 +67,12 @@ export class DraftHistory {
     const parsed = historyFile.safeParse(readJson(join(this.#dir(id), 'history.json')))
     const h: HistoryFile = parsed.success ? parsed.data : { version: 1, next: 1, changes: [] }
     this.#kept.set(id, h)
+    // Read from disk, an open change is one an earlier run left (Atelier quit or crashed mid-reply): no reply
+    // goes on now, so it closes with the files as they are, and can be gone back over like any other.
+    if (h.changes.some((c) => c.open)) {
+      this.#settle(id, h)
+      this.#save(id, h)
+    }
     return h
   }
 
