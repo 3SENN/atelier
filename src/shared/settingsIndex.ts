@@ -19,6 +19,15 @@ export interface SettingsIndexEntry {
   keywords: string[]
   /** The row's data-settings-anchor; '' for a whole page. */
   anchor: string
+  /** A row the page shows only sometimes: with AI on (ST-71), or in the sidebar layout. Elsewhere search leaves it out. */
+  shownWhen?: 'ai' | 'sidebar-layout'
+}
+
+/** Whether the row is on its page now, so a search result never leads to a row that isn't there. */
+export function settingsEntryShown(entry: Pick<SettingsIndexEntry, 'shownWhen'>, now: { aiEnabled: boolean; layout: string }): boolean {
+  if (entry.shownWhen === 'ai') return now.aiEnabled
+  if (entry.shownWhen === 'sidebar-layout') return now.layout === 'sidebar'
+  return true
 }
 
 export const SETTINGS_INDEX: SettingsIndexEntry[] = [
@@ -62,7 +71,7 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
   { id: 'companion-floor', page: 'appearance', title: 'settings.appearance.companionFloor', keywords: ['companions on new tab', 'floor', 'lounge', 'new tab', 'companions'], anchor: 'companion-floor' },
   { id: 'accent', page: 'appearance', title: 'settings.appearance.accent', keywords: ['accent', 'companion colour', 'highlight'], anchor: 'accent' },
   { id: 'layout', page: 'appearance', title: 'settings.appearance.layout', keywords: ['layout', 'sidebar', 'top tabs', 'vertical tabs', 'horizontal tabs'], anchor: 'layout' },
-  { id: 'sidebar-edge-reveal', page: 'appearance', title: 'settings.appearance.edgeReveal', keywords: ['auto-hide sidebar', 'hide sidebar', 'autohide', 'sidebar on hover', 'edge', 'peek sidebar', 'compact mode'], anchor: 'sidebar-edge-reveal' },
+  { id: 'sidebar-edge-reveal', page: 'appearance', title: 'settings.appearance.edgeReveal', keywords: ['auto-hide sidebar', 'hide sidebar', 'autohide', 'sidebar on hover', 'edge', 'peek sidebar', 'compact mode'], anchor: 'sidebar-edge-reveal', shownWhen: 'sidebar-layout' },
   { id: 'font-size', page: 'appearance', title: 'settings.appearance.fontSize', keywords: ['font size', 'text size', 'type size'], anchor: 'font-size' },
   { id: 'density', page: 'appearance', title: 'settings.appearance.density', keywords: ['density', 'compact', 'comfortable', 'spacing'], anchor: 'density' },
   { id: 'interface-zoom', page: 'appearance', title: 'settings.appearance.uiZoom', keywords: ['zoom', 'interface zoom', 'scale', 'bigger', 'smaller'], anchor: 'interface-zoom' },
@@ -70,7 +79,7 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
   { id: 'bookmarks-bar', page: 'appearance', title: 'settings.appearance.bookmarksBar', keywords: ['bookmarks bar', 'favourites bar', 'favorites bar'], anchor: 'bookmarks-bar' },
   { id: 'full-urls', page: 'appearance', title: 'settings.appearance.fullUrls', keywords: ['full address', 'full url', 'show url'], anchor: 'full-urls' },
   { id: 'rounded-page', page: 'appearance', title: 'settings.appearance.roundedPage', keywords: ['rounded corners', 'rounded borders', 'corners', 'border radius', 'gap', 'card', 'page frame'], anchor: 'rounded-page' },
-  { id: 'new-tab-mode', page: 'search', title: 'address.search.newTabMode', keywords: ['new tab', 'ask or search', 'new tab search', 'start page', 'composer'], anchor: 'new-tab-mode' },
+  { id: 'new-tab-mode', page: 'search', title: 'address.search.newTabMode', keywords: ['new tab', 'ask or search', 'new tab search', 'start page', 'composer'], anchor: 'new-tab-mode', shownWhen: 'ai' },
   { id: 'picture-in-picture', page: 'appearance', title: 'settings.appearance.pip', keywords: ['picture in picture', 'pip', 'video'], anchor: 'picture-in-picture' },
   { id: 'media-card', page: 'appearance', title: 'settings.appearance.mediaCard', keywords: ['media', 'now playing', 'music', 'controls'], anchor: 'media-card' },
   { id: 'now-playing', page: 'appearance', title: 'media.settings.button', keywords: ['media', 'now playing', 'music', 'video', 'speed', 'toolbar'], anchor: 'now-playing' },

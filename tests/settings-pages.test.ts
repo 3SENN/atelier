@@ -11,7 +11,8 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { EN } from '@shared/i18n/en'
 import { NOTIFICATION_CATEGORIES } from '@shared/notifications'
-import { SETTINGS_INDEX, settingsRowUrl } from '@shared/settingsIndex'
+import { SETTINGS_INDEX, settingsEntryShown, settingsRowUrl } from '@shared/settingsIndex'
+import { createAddressProviders, type AddressSources } from '../src/main/omniboxProviders'
 import { SETTINGS_PAGES } from '@shared/url'
 import type { ImportBrowser } from '@shared/browserImport'
 import { clampNavWidth, NAV_WIDTH, navWidthForKey, settingsQuery } from '../src/renderer/src/settings/logic/nav'
@@ -54,6 +55,25 @@ describe('settings index (ST-05)', () => {
     for (const page of ['general', 'appearance', 'languages', 'default-browser', 'notifications', 'privacy', 'import', 'storage', 'about', 'dock-icon']) {
       expect(SETTINGS_INDEX.some((e) => e.page === page && e.anchor === ''), page).toBe(true)
     }
+  })
+
+  it('leaves out rows their page hides now, so a result never leads nowhere', async () => {
+    const entry = (id: string) => SETTINGS_INDEX.find((e) => e.id === id)!
+    // Settings › Search › New tab is gone with AI off; Appearance's edge reveal shows only in the sidebar layout.
+    expect(entry('new-tab-mode').shownWhen).toBe('ai')
+    expect(entry('sidebar-edge-reveal').shownWhen).toBe('sidebar-layout')
+    expect(settingsEntryShown(entry('new-tab-mode'), { aiEnabled: false, layout: 'sidebar' })).toBe(false)
+    expect(settingsEntryShown(entry('sidebar-edge-reveal'), { aiEnabled: true, layout: 'horizontal' })).toBe(false)
+    expect(settingsEntryShown(entry('rounded-page'), { aiEnabled: false, layout: 'horizontal' })).toBe(true)
+    const rows = async (now: { aiEnabled: boolean; layout: string }, text: string): Promise<string[]> => {
+      const sources = { settings: { get: () => now }, history: () => null, bookmarks: () => null, windows: () => [], chats: () => null, commands: {}, suggest: async () => [], platform: 'darwin' } as unknown as AddressSources
+      const provider = createAddressProviders(sources).find((p) => p.id === 'address.settings')!
+      return (await provider.query(text, {} as never)).map((r) => r.id)
+    }
+    expect(await rows({ aiEnabled: true, layout: 'sidebar' }, 'typing on a new tab')).toContain('settings:new-tab-mode')
+    expect(await rows({ aiEnabled: false, layout: 'sidebar' }, 'typing on a new tab')).not.toContain('settings:new-tab-mode')
+    expect(await rows({ aiEnabled: true, layout: 'sidebar' }, 'show the sidebar at the left edge')).toContain('settings:sidebar-edge-reveal')
+    expect(await rows({ aiEnabled: true, layout: 'horizontal' }, 'show the sidebar at the left edge')).not.toContain('settings:sidebar-edge-reveal')
   })
 
   it('links a row with ?highlight and a page without', () => {

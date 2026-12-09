@@ -8,7 +8,7 @@ import { emptyTree, flattenLinks } from '@shared/bookmarks'
 import { t, type MessageKey } from '@shared/i18n/core'
 import { OMNIBOX_GROUPS, frecency, matchRanges, textScore, typedForm, type OmniboxProvider, type OmniboxRow, type UniversalFilter } from '@shared/omnibox'
 import { resolveEngine, engineSearchUrl, type SearchEngineDef } from '@shared/searchEngines'
-import { SETTINGS_INDEX, settingsRowUrl } from '@shared/settingsIndex'
+import { SETTINGS_INDEX, settingsEntryShown, settingsRowUrl } from '@shared/settingsIndex'
 import { pageGone } from '@shared/features'
 import { HOLD_PREFIX, SHORTCUTS, formatKeys } from '@shared/shortcuts'
 import { INTERNAL_PAGES, SETTINGS_PAGES, chatUrl, internalPageTitle, isInternalUrl, looksLikeAddress, omniboxToUrl, parseInternalUrl, settingsPageTitle } from '@shared/url'
@@ -297,7 +297,10 @@ export function createAddressProviders(sources: AddressSources): OmniboxProvider
       const q = text.trim()
       if (q.length < 2) return []
       const rows: Array<{ row: OmniboxRow; score: number }> = []
+      const now = sources.settings.get()
       for (const entry of SETTINGS_INDEX) {
+        // A row its page hides now (AI off, the top-tabs layout) would lead nowhere.
+        if (!settingsEntryShown(entry, now)) continue
         const title = t(entry.title as MessageKey)
         const score = Math.max(textScore(title, '', q), ...entry.keywords.map((k) => (textScore(k, '', q) > 0 ? 30 : 0)))
         if (score === 0) continue
