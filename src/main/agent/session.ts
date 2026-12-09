@@ -503,6 +503,8 @@ export class AgentSession {
 
   /** Throws the reason this chat can't compact now, so the caller hears it before the run starts. */
   checkCompact(): ChatContent {
+    // ST-71: compacting asks the model for a summary, so it waits for AI like every run.
+    if (this.#deps.settings.get().aiEnabled === false) throw new Error(mainT('chat.mainErrors.aiOff'))
     const content = this.#content
     if (!content) throw new Error('Send a message before compacting this chat.')
     if (this.#abort || this.#busy) throw new Error('Wait for the reply to finish, or stop it, before compacting.')

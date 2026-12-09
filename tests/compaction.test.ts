@@ -119,14 +119,14 @@ describe('manual outcomes', () => {
 
 const presets: CompanionPreset[] = [{ id: 'nova', name: 'Nova', tagline: '', personality: 'Curious.', look: DEFAULT_LOOK }]
 
-function setup(model = 'claude-opus-5-5') {
+function setup(model = 'claude-opus-5-5', state = { aiEnabled: true }) {
   const dir = mkdtempSync(join(tmpdir(), 'atelier-compact-'))
   const chats = new ChatStore(dir, FIRST_COMPANION_ID)
   const events: ChatAgentEvent[] = []
   const smoke = createSmokeClient()
   const tabs = { find: () => undefined, active: () => null, activeId: () => null, rail: () => null, activate: () => undefined, all: () => [], info: () => ({ title: '', url: '' }), setAgentControlled: () => undefined, setNeedsInput: () => undefined } as unknown as TabManager
   const host = new AgentHost({
-    settings: { get: () => ({ model, effort: 'medium', webTools: false, memory: false, confirmConsequentialActions: true, documents: false }), view: () => ({ hasApiKey: true }), apiKey: () => 'test-key' },
+    settings: { get: () => ({ model, effort: 'medium', webTools: false, memory: false, confirmConsequentialActions: true, documents: false, aiEnabled: state.aiEnabled }), view: () => ({ hasApiKey: true }), apiKey: () => 'test-key' },
     tabs,
     bridge: {} as never,
     memory: { execute: async () => 'ok' },
@@ -205,6 +205,20 @@ describe('compaction in a chat', () => {
     expect(JSON.stringify(sent)).not.toContain('first question')
     // The whole history is still saved.
     expect(JSON.stringify(t.chats.load(id).messages)).toContain('first question')
+  })
+
+  it('compacts nothing while AI is off: no summary request goes out (ST-71)', async () => {
+    smokeRichChat.reset()
+    const state = { aiEnabled: true }
+    const t = setup('claude-opus-5-5', state)
+    const id = t.host.start('first question')
+    await t.idle(id)
+    smokeRichChat.reset()
+    state.aiEnabled = false
+    expect(() => t.host.compact(id)).toThrow(/AI is turned off/)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(smokeRichChat.lastRequest).toBeNull()
+    expect(compactions(t.eventsOf(id)).filter((c) => c.trigger === 'manual')).toEqual([])
   })
 
   it('sends no compaction on models without it', async () => {

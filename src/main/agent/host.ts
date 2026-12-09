@@ -764,6 +764,7 @@ export class AgentHost implements AgentHostApi {
 
   /** SS-03: compacts the chat now. A reason it can't throws here; the run's own errors show in the chat. */
   compact(id: string): void {
+    this.#aiOn()
     this.#writable(id)
     const session = this.#session(id)
     session.checkCompact()

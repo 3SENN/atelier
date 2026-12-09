@@ -758,7 +758,8 @@ export class PacksRuntime {
     const key = JSON.stringify(g)
     if (this.#gateway?.key !== key) {
       const client = gatewayQuickClient(g)
-      this.#gateway = { key, quick: createQuickModel({ engine: () => 'api-key', apiKey: () => g.key ?? g.token, client: () => client, others: {} }) }
+      // ST-71: a call under way stops at its next round once AI is turned off.
+      this.#gateway = { key, quick: createQuickModel({ engine: () => 'api-key', apiKey: () => g.key ?? g.token, client: () => client, others: {}, aiOff: () => !this.#app.settings.get().aiEnabled }) }
     }
     return this.#gateway.quick
   }
