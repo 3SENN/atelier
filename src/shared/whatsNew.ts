@@ -12,6 +12,17 @@ import type { WhatsNewEntry } from './updates'
 // card combines every entry since the version you last saw.
 export const WHATS_NEW: readonly WhatsNewEntry[] = [
   {
+    version: '1.10.1',
+    date: '2026-12-09',
+    title: 'Sign-ins that close themselves',
+    highlights: [
+      {
+        title: 'A page that closes itself closes its tab',
+        body: 'A sign-in that ends with “You can close this window” now closes its tab, instead of leaving error messages behind.',
+      },
+    ],
+  },
+  {
     version: '1.10.0',
     date: '2026-12-09',
     title: 'Choose what runs',
