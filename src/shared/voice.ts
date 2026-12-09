@@ -78,9 +78,18 @@ export type VoiceErrorCode =
   | 'insert-failed'
   | 'no-engine'
   | 'another-recording'
-  /** MV-15: the model's rewrite didn't look right (it invented a link, a number or a name, or ran out of time), so the field is unchanged. */
+  /** MV-15: the model's rewrite didn't look right (it invented a link, a number or a name), so the field is unchanged. */
   | 'rewrite-unsure'
+  /** MV-15: the rewrite ran out of time; without its answer dictation and an edit can't be told apart, so the field is unchanged. */
+  | 'rewrite-slow'
+  /** MV-15: an edit asked of a field longer than the rewrite sees, so the field is unchanged. */
+  | 'rewrite-too-long'
   | 'failed'
+
+/** Errors whose words can still be copied or sent to the companion (the HUD's Copy text and Ask). */
+export function rescuableVoiceError(code: VoiceErrorCode | null | undefined): boolean {
+  return code === 'no-field' || code === 'insert-failed' || code === 'rewrite-unsure' || code === 'rewrite-slow' || code === 'rewrite-too-long'
+}
 
 /** MV-18: what the levels say about a turn that heard nothing: a silent microphone, one that's too loud, or a noisy room. */
 export type MicHint = 'mic-silent' | 'too-loud' | 'noisy'

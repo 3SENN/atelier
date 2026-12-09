@@ -8,7 +8,7 @@ import { z } from 'zod'
 import type { ChatAgentEvent, MessageAttachment, QueuedMessage } from '@shared/chats'
 import { parseInternalUrl } from '@shared/url'
 import { SpeechError, type SpeechSession, type SpeechSessionEvent } from '@shared/speech'
-import { HUD_SPEECH, learningOn, type HudAction, type HudPayload, type MicHint, type VoiceErrorCode, type VoiceSettings } from '@shared/voice'
+import { HUD_SPEECH, learningOn, rescuableVoiceError, type HudAction, type HudPayload, type MicHint, type VoiceErrorCode, type VoiceSettings } from '@shared/voice'
 import type { AppContext, WindowContext } from '../features/types'
 import { mainT } from '../i18n/mainT'
 import { errorMessage, log } from '../log'
@@ -447,7 +447,7 @@ export class VoiceTurns {
       // Dismissed, or a newer turn: nothing to say.
       if (!this.#current(turn.id)) return
       // Out of time: the field stays as it was, and what you said can still be copied or sent.
-      if (abort.signal.aborted) return this.#error('rewrite-unsure', said, err)
+      if (abort.signal.aborted) return this.#error('rewrite-slow', said, err)
       return this.#error(voiceErrorFor(err), said, err)
     } finally {
       clearTimeout(timer)
@@ -463,7 +463,7 @@ export class VoiceTurns {
       }
       log.info('voice', 'rewrite set aside', { reason: check.reason })
       // Dictation the model got wrong is typed as it was said; an edit it got wrong leaves the field alone.
-      if (!check.append) return this.#error('rewrite-unsure', said)
+      if (!check.append) return this.#error(check.reason === 'field-too-long' ? 'rewrite-too-long' : 'rewrite-unsure', said)
       await insertText(wc, typed)
       this.#apply({ type: 'inserted', how: 'typed', text: typed.trim() })
     } catch (err) {
@@ -647,7 +647,7 @@ export class VoiceTurns {
       return
     }
     // A command that could not be typed (no field, failed insert, a rewrite set aside) can still go to the companion.
-    if (p.state === 'error' && p.error?.text && (p.error.code === 'no-field' || p.error.code === 'insert-failed' || p.error.code === 'rewrite-unsure')) {
+    if (p.state === 'error' && p.error?.text && rescuableVoiceError(p.error.code)) {
       const released = this.#released?.id === p.turn ? this.#released : null
       const win = released?.win ?? targetWindow(this.#ctx)
       const text = p.error.text

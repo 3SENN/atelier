@@ -144,7 +144,7 @@ describe('the field rewrite (MV-15)', () => {
     await edit.dictate('make this shorter')
     expect(platform.replaced).toEqual([])
     expect(platform.typed).toEqual([])
-    expect(edit.turns.hud()).toMatchObject({ state: 'error', error: { code: 'rewrite-unsure' } })
+    expect(edit.turns.hud()).toMatchObject({ state: 'error', error: { code: 'rewrite-too-long', text: 'Make this shorter' } })
     edit.turns.dispose()
 
     const dictation = setup({ rewriteField: true, rewrite: async () => `${seen} See you then.` })
@@ -152,6 +152,28 @@ describe('the field rewrite (MV-15)', () => {
     expect(platform.replaced).toEqual([])
     expect(platform.typed).toEqual(['See you then'])
     dictation.turns.dispose()
+  })
+})
+
+describe('a rewrite out of time (MV-15)', () => {
+  it('leaves the field alone and says it took too long, with the words still to copy', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      platform.value = 'Dear Anna,'
+      const slow = setup({
+        rewriteField: true,
+        rewrite: (signal) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')))),
+      })
+      const done = slow.dictate('see you then')
+      await vi.advanceTimersByTimeAsync(13_000)
+      await done
+      expect(platform.replaced).toEqual([])
+      expect(platform.typed).toEqual([])
+      expect(slow.turns.hud()).toMatchObject({ state: 'error', error: { code: 'rewrite-slow', text: 'See you then' } })
+      slow.turns.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

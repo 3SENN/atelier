@@ -7,7 +7,7 @@ import '../../voice/floatShim'
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { ArrowRightLeft, Copy, MessageSquare, Square, Volume2, X } from 'lucide-react'
 import type { CompanionMood } from '@shared/companion'
-import { HUD_SPEECH, chordAccelerator, type HudAction, type HudPayload, type VoiceState } from '@shared/voice'
+import { HUD_SPEECH, chordAccelerator, rescuableVoiceError, type HudAction, type HudPayload, type VoiceState } from '@shared/voice'
 import { t, type MessageKey } from '../../i18n/useT'
 import { formatShortcut } from '../../ui/logic/shortcut'
 import { useMotion } from '../../ui/motion'
@@ -137,7 +137,7 @@ export function VoiceHud(): ReactElement | null {
   const heard = p.state === 'listening' || p.state === 'transcribing' || (p.target === 'field' && p.state !== 'error') || (p.state === 'thinking' && !p.answer?.markdown)
   const fix = p.error ? FIXES[p.error.code] : p.notice && p.target === 'companion' ? NOTICE_FIXES[p.notice] : undefined
   const canSwitch = p.state === 'listening' || p.state === 'transcribing'
-  const canRescue = p.state === 'error' && Boolean(p.error?.text) && (p.error?.code === 'no-field' || p.error?.code === 'insert-failed' || p.error?.code === 'rewrite-unsure')
+  const canRescue = p.state === 'error' && Boolean(p.error?.text) && rescuableVoiceError(p.error?.code)
   const ringKey = `${p.turn}:${p.state}:${p.countdownMs ?? 'none'}`
 
   return (

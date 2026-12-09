@@ -58,6 +58,8 @@ export const voice = {
   'voice.error.another-recording': 'Er wordt een vergadering opgenomen, dus de microfoon is bezet.',
   'voice.error.failed': 'Er ging iets mis met die opdracht.',
   'voice.error.rewrite-unsure': 'De herschreven tekst klopte niet, dus het veld is niet veranderd.',
+  'voice.error.rewrite-slow': 'Het herschrijven duurde te lang, dus het veld is niet veranderd.',
+  'voice.error.rewrite-too-long': 'Dit veld is te lang om te herschrijven, dus het is niet veranderd.',
   'voice.hint.mic-silent': 'De microfoon gaf alleen stilte. Kijk in Instellingen › Transcriptie of het de goede is en of hij niet gedempt is.',
   'voice.hint.too-loud': 'De microfoon stond zo hard dat het vervormde. Zet de gevoeligheid lager in Instellingen › Transcriptie.',
   'voice.hint.noisy': 'Het was te rumoerig om je stem eruit te halen. Probeer een stillere plek of een headset.',

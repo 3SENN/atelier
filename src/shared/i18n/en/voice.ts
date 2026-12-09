@@ -61,6 +61,8 @@ export const voice = {
   'voice.error.another-recording': 'A meeting is being recorded, so the microphone is taken.',
   'voice.error.failed': 'Something went wrong with that command.',
   'voice.error.rewrite-unsure': 'The rewrite didn’t look right, so the field is unchanged.',
+  'voice.error.rewrite-slow': 'The rewrite took too long, so the field is unchanged.',
+  'voice.error.rewrite-too-long': 'This field is too long to rewrite, so it is unchanged.',
   'voice.hint.mic-silent': 'The microphone sent only silence. Check it’s the right one and not muted in Settings › Transcription.',
   'voice.hint.too-loud': 'The microphone was so loud it distorted. Turn its sensitivity down in Settings › Transcription.',
   'voice.hint.noisy': 'It was too noisy to pick out your voice. Try somewhere quieter, or a headset.',
