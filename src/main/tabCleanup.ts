@@ -100,3 +100,16 @@ function inOrder(tabs: readonly TidyTab[], ids: readonly string[]): string[] {
   const pick = new Set(ids)
   return tabs.filter((t) => pick.has(t.id)).map((t) => t.id)
 }
+
+/**
+ * One run per key at a time (Tidy tabs, one per window): a second call while
+ * one runs joins it, and gets its result through `joined`, so only the first
+ * caller reports it (one toast, one Undo).
+ */
+export function oneRunAtATime<K, T>(runs: Map<K, Promise<T>>, key: K, start: () => Promise<T>, joined: (result: T) => T): Promise<T> {
+  const running = runs.get(key)
+  if (running) return running.then(joined)
+  const run = start().finally(() => runs.delete(key))
+  runs.set(key, run)
+  return run
+}

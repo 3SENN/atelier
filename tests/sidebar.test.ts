@@ -12,6 +12,7 @@ import { fullAddress, middleEllipsis, pillParts } from '../src/renderer/src/comp
 import { addressMenu, backgroundMenu, chatCounts, chatMenu, mainMenu, newTabMenu, sweepable, tabMenu } from '../src/renderer/src/components/sidebar/logic/menus'
 import { chatLeavesAt, closeChat, closeQuietChats, initialOpenChats, openChat, parseOpenChats, quietChatIds, reopenChats, reorderChat, SEED_RECENT, syncOpenChats } from '../src/renderer/src/components/sidebar/logic/openChats'
 import { closingSoonMap } from '../src/renderer/src/components/sidebar/logic/cues'
+import { tidyUpReport } from '../src/renderer/src/components/sidebar/logic/tidy'
 import {
   chatIdOfUrl,
   dropIndex,
@@ -481,5 +482,26 @@ describe('address pill', () => {
     expect(fullAddress('https://example.com/a%20b')).toBe('https://example.com/a%20b')
     expect(fullAddress('https://example.com/%E2%80%AEevil')).toBe('https://example.com/%E2%80%AEevil')
     expect(fullAddress('about:blank')).toBe('')
+  })
+})
+
+describe('Tidy up’s toast (SH-69a)', () => {
+  const ran = { closed: 2, grouped: 3, groups: 1, folded: 1, undo: 'u1' }
+
+  it('reports what it tidied, with one Undo for tabs and chats', () => {
+    expect(tidyUpReport(ran, 2, true)).toEqual({ message: expect.stringMatching(/2 duplicate.*3 .*1 .*2 quiet chats/i), tone: 'success', undoTabs: 'u1' })
+    expect(tidyUpReport({ ...ran, closed: 0, grouped: 0, folded: 0, undo: null }, 0, true)).toMatchObject({ tone: 'info', undoTabs: null })
+    expect(tidyUpReport({ ...ran, closed: 0, grouped: 0, folded: 0, undo: null }, 0, false)?.message).not.toMatch(/chats/i)
+  })
+
+  it('leaves a run it joined to that run’s own toast and Undo', () => {
+    // Pressed while Tidy tabs was already running (from a menu, the strip, the companion or a second press).
+    const joined = { ...ran, undo: null, joined: true }
+    expect(tidyUpReport(joined, 0, true)).toBeNull()
+    const chatsOnly = tidyUpReport(joined, 1, true)
+    expect(chatsOnly).toMatchObject({ tone: 'success', undoTabs: null })
+    expect(chatsOnly?.message).not.toMatch(/duplicate|grouped|folded/i)
+    // A failed run says nothing here (its error toast does) unless chats left.
+    expect(tidyUpReport(null, 0, true)).toBeNull()
   })
 })

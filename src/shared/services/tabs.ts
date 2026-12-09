@@ -62,6 +62,8 @@ export interface TidyResult {
   groups: number
   folded: number
   undo: string | null
+  /** This call joined a run already in progress: that run's caller reports it (one toast, one Undo), so this one doesn't. */
+  joined?: boolean
 }
 
 export interface TabServices {

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { setLanguage } from '@shared/i18n/core'
 import { CLOSE_AFTER, CLOSING_SOON_SHARE, closeAfterMs, closesInWords, closingSoonIn, closingSoonMs } from '@shared/tabs'
 import { pageKey, samePage } from '@shared/url'
-import { closesAt, duplicateTabs, idleGroups, staleTabs, type TidyTab } from '../src/main/tabCleanup'
+import { closesAt, duplicateTabs, idleGroups, oneRunAtATime, staleTabs, type TidyTab } from '../src/main/tabCleanup'
 
 // Tidy tabs (SH-69) and tabs that close by themselves (SH-70): which tabs a
 // tidy-up closes, which it must never touch, and which groups it folds away;
@@ -200,5 +200,32 @@ describe('quiet groups (SH-69)', () => {
       tab('f1', 'https://f.test/1', { groupId: 'folded', lastActiveAt: now - 5 * HOUR }),
     ]
     expect(idleGroups(groups, tabs, now)).toEqual(['quiet'])
+  })
+})
+
+describe('one Tidy tabs run per window', () => {
+  it('lets a second caller join the run in progress, marked as joined, and starts afresh after it', async () => {
+    const runs = new Map<number, Promise<{ undo: string | null; joined?: boolean }>>()
+    const finish: Array<() => void> = []
+    const start = (): Promise<{ undo: string | null }> => {
+      const n = finish.length + 1
+      return new Promise((resolve) => finish.push(() => resolve({ undo: `u${n}` })))
+    }
+    const joined = (r: { undo: string | null }) => ({ ...r, undo: null, joined: true })
+    const first = oneRunAtATime(runs, 1, start, joined)
+    const second = oneRunAtATime(runs, 1, start, joined)
+    // Another window runs on its own.
+    const other = oneRunAtATime(runs, 2, start, joined)
+    expect(finish).toHaveLength(2)
+    for (const f of finish) f()
+    // The first caller reports the run and has its Undo; the one that joined gets no Undo of its own.
+    expect(await first).toEqual({ undo: 'u1' })
+    expect(await second).toEqual({ undo: null, joined: true })
+    expect(await other).toEqual({ undo: 'u2' })
+    expect(runs.size).toBe(0)
+    const third = oneRunAtATime(runs, 1, start, joined)
+    expect(finish).toHaveLength(3)
+    finish[2]!()
+    expect(await third).toEqual({ undo: 'u3' })
   })
 })

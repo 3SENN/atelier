@@ -9,6 +9,7 @@ import type { ChatSummary } from '@shared/chats'
 import { chatListRows } from './logic/chatRows' // DS-72b
 import { SIDEBAR_WIDTH, type OrderEntry, type SettingsView, type TabInfo, type TabsSnapshot } from '@shared/ipc'
 import { TIDY_IDLE_MS } from '@shared/tabs'
+import { tidyUpReport } from './logic/tidy'
 import type { Bookmark, DownloadInfo, Routine } from '@shared/services'
 import { DESTINATIONS, parseInternalUrl, type Destination } from '@shared/url'
 import { ArrowDown, ArrowUp, LayoutList, Search } from 'lucide-react'
@@ -264,19 +265,16 @@ export function Sidebar(props: SidebarProps): ReactElement {
       toast.show({ message: t('tabs.error.action', { what: t('tabs.error.tidy'), reason: errorText(err) }), tone: 'error' })
       return null
     })
-    const parts = [
-      ...(tabs && tabs.closed > 0 ? [t('tabs.tidy.closed', { count: tabs.closed })] : []),
-      ...(tabs && tabs.grouped > 0 ? [t('tabs.tidy.grouped', { count: tabs.grouped })] : []),
-      ...(tabs && tabs.folded > 0 ? [t('tabs.tidy.folded', { count: tabs.folded })] : []),
-      ...(quiet.length > 0 ? [t('tabs.tidy.chats', { count: quiet.length })] : []),
-    ]
-    if (parts.length === 0) {
-      if (tabs) toast.show({ message: chatsShown ? t('tabs.tidy.nothingAll') : t('tabs.tidy.nothing'), tone: 'info' })
+    // A press that joined a Tidy tabs run already going leaves the tabs to that run's toast and Undo.
+    const report = tidyUpReport(tabs, quiet.length, chatsShown)
+    if (!report) return
+    const { undoTabs } = report
+    if (report.tone === 'info') {
+      toast.show({ message: report.message, tone: 'info' })
       return
     }
-    const undoTabs = tabs?.undo ?? null
     toast.show({
-      message: t('tabs.tidy.done', { parts: parts.join(', ') }),
+      message: report.message,
       tone: 'success',
       undo: () => {
         if (undoTabs) void call('tabGroups', 'undoTidy', undoTabs)

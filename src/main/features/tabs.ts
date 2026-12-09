@@ -21,7 +21,7 @@ import { mainT } from '../i18n/mainT'
 import { log } from '../log'
 import { omnibox } from '../omnibox'
 import { groupTabs } from '../tabAutoGroup'
-import { closeAfterMs, closesAt, duplicateTabs, idleGroups, staleTabs, type TidyTab } from '../tabCleanup'
+import { closeAfterMs, closesAt, duplicateTabs, idleGroups, oneRunAtATime, staleTabs, type TidyTab } from '../tabCleanup'
 import type { Tab } from '../tabs'
 import { organizeTarget, registerOrganizeTabs } from '../agent/tools/organizeTabs'
 import { captureTracker } from '../capture'
@@ -254,48 +254,48 @@ async function withoutEditedForms(win: WindowContext, ids: readonly string[]): P
  * `toast` is false: the sidebar's Tidy up (SH-69a) shows its own, with chats.
  */
 export function tidyTabs(win: WindowContext, { toast = true }: { toast?: boolean } = {}): Promise<TidyResult> {
-  const running = tidyRuns.get(win.id)
-  if (running) return running
-  const run = (async (): Promise<TidyResult> => {
-    const { tabs } = win
-    const dupes = await withoutEditedForms(win, duplicateTabs(tidyTabsOf(win)))
-    const closed = dupes.length > 0 ? tabs.closeWithUndo(dupes) : null
-    const grouped = await groupTabs(tabs, tabs.all().map((t) => tabs.info(t)), {
-      isPrivate: win.kind === 'private',
-      topicName: (topic) => mainT(`tabs.topic.${topic}`),
-      asking: () => void toasts.show(win, { kind: 'info', text: mainT('tabs.autoGroup.working') }).catch(() => undefined),
+  // A caller that joins a run in progress gets its counts marked `joined` and no Undo of its own: the run's own
+  // caller reports it, in one toast with one Undo.
+  return oneRunAtATime(tidyRuns, win.id, () => tidyRun(win, toast), (result) => ({ ...result, undo: null, joined: true }))
+}
+
+async function tidyRun(win: WindowContext, toast: boolean): Promise<TidyResult> {
+  const { tabs } = win
+  const dupes = await withoutEditedForms(win, duplicateTabs(tidyTabsOf(win)))
+  const closed = dupes.length > 0 ? tabs.closeWithUndo(dupes) : null
+  const grouped = await groupTabs(tabs, tabs.all().map((t) => tabs.info(t)), {
+    isPrivate: win.kind === 'private',
+    topicName: (topic) => mainT(`tabs.topic.${topic}`),
+    asking: () => void toasts.show(win, { kind: 'info', text: mainT('tabs.autoGroup.working') }).catch(() => undefined),
+  })
+  // Groups this run just made or added to stay open, so the tabs it moved are in view.
+  const fresh = new Set(grouped.touched)
+  const folded = idleGroups(tabs.groups(), tidyTabsOf(win), Date.now()).filter((id) => !fresh.has(id))
+  for (const id of folded) tabs.updateGroup(id, { collapsed: true })
+  const result: TidyResult = { closed: closed?.closed ?? 0, grouped: grouped.tabs, groups: grouped.groups, folded: folded.length, undo: null }
+  if (result.closed + result.grouped + result.folded > 0) {
+    const id = randomUUID()
+    result.undo = id
+    tidyUndo.set(id, () => {
+      if (win.window.isDestroyed()) return
+      const live = new Set(tabs.groups().map((g) => g.id))
+      for (const g of folded) if (live.has(g)) tabs.updateGroup(g, { collapsed: false })
+      grouped.undo()
+      if (closed) tabs.undoClear(closed.id)
     })
-    // Groups this run just made or added to stay open, so the tabs it moved are in view.
-    const fresh = new Set(grouped.touched)
-    const folded = idleGroups(tabs.groups(), tidyTabsOf(win), Date.now()).filter((id) => !fresh.has(id))
-    for (const id of folded) tabs.updateGroup(id, { collapsed: true })
-    const result: TidyResult = { closed: closed?.closed ?? 0, grouped: grouped.tabs, groups: grouped.groups, folded: folded.length, undo: null }
-    if (result.closed + result.grouped + result.folded > 0) {
-      const id = randomUUID()
-      result.undo = id
-      tidyUndo.set(id, () => {
-        if (win.window.isDestroyed()) return
-        const live = new Set(tabs.groups().map((g) => g.id))
-        for (const g of folded) if (live.has(g)) tabs.updateGroup(g, { collapsed: false })
-        grouped.undo()
-        if (closed) tabs.undoClear(closed.id)
-      })
-      for (const old of [...tidyUndo.keys()].slice(0, -AUTO_UNDO_KEEP)) tidyUndo.delete(old)
-    }
-    if (toast && !win.window.isDestroyed()) {
-      const parts = [
-        ...(result.closed > 0 ? [mainT('tabs.tidy.closed', { count: result.closed })] : []),
-        ...(result.grouped > 0 ? [mainT('tabs.tidy.grouped', { count: result.grouped })] : []),
-        ...(result.folded > 0 ? [mainT('tabs.tidy.folded', { count: result.folded })] : []),
-      ]
-      const undo = result.undo
-      const text = parts.length > 0 ? mainT('tabs.tidy.done', { parts: parts.join(', ') }) : mainT('tabs.tidy.nothing')
-      void toasts.show(win, { kind: parts.length > 0 ? 'success' : 'info', text, ...(undo ? { undo: () => undoTidy(undo) } : {}) }).catch(() => undefined)
-    }
-    return result
-  })().finally(() => tidyRuns.delete(win.id))
-  tidyRuns.set(win.id, run)
-  return run
+    for (const old of [...tidyUndo.keys()].slice(0, -AUTO_UNDO_KEEP)) tidyUndo.delete(old)
+  }
+  if (toast && !win.window.isDestroyed()) {
+    const parts = [
+      ...(result.closed > 0 ? [mainT('tabs.tidy.closed', { count: result.closed })] : []),
+      ...(result.grouped > 0 ? [mainT('tabs.tidy.grouped', { count: result.grouped })] : []),
+      ...(result.folded > 0 ? [mainT('tabs.tidy.folded', { count: result.folded })] : []),
+    ]
+    const undo = result.undo
+    const text = parts.length > 0 ? mainT('tabs.tidy.done', { parts: parts.join(', ') }) : mainT('tabs.tidy.nothing')
+    void toasts.show(win, { kind: parts.length > 0 ? 'success' : 'info', text, ...(undo ? { undo: () => undoTidy(undo) } : {}) }).catch(() => undefined)
+  }
+  return result
 }
 
 export function undoTidy(id: string): void {
