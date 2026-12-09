@@ -6,7 +6,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { ChatSummary } from '@shared/chats'
 import { closingSoonMap, edgeCues, type EdgeCue } from './logic/cues'
-import { chatLeavesAt, closeChat, closeQuietChats, initialOpenChats, openChat, parseOpenChats, reopenChats, reorderChat, syncOpenChats, type OpenChatsState } from './logic/openChats'
+import { chatLeavesAt, closeChat, closeQuietChats, initialOpenChats, openChat, parseOpenChats, quietChatIds, reopenChats, reorderChat, syncOpenChats, type OpenChatsState } from './logic/openChats'
 import { closeAfterMs, type CloseAfter } from '@shared/tabs'
 import { stableOrder } from './logic/order'
 import { atelier, call } from '../../api'
@@ -80,6 +80,8 @@ export interface OpenChats {
   reorder(id: string, index: number): void
   /** SH-73: when an open chat leaves the section by itself (chatLeavesAt), or null when it won't. */
   leavesAt(chat: ChatSummary): number | null
+  /** SH-69a: the open chats nobody touched for `maxAgeMs`, by the same rule (Tidy up puts them away). */
+  quiet(maxAgeMs: number, now?: number): string[]
 }
 
 /**
@@ -120,9 +122,10 @@ export function useOpenChats(chats: readonly ChatSummary[] | null, chatTabIds: r
       restore: (ids: readonly string[]) => setState((s) => reopenChats(s, ids)),
       reorder: (id: string, index: number) => setState((s) => reorderChat(s, id, index)),
       leavesAt: (chat: ChatSummary) => chatLeavesAt(state, chat, maxAgeMs, keep),
+      quiet: (ms: number, now: number = Date.now()) => quietChatIds(state, chats ?? [], now, ms, keep),
     }
     // chatTabIds is read through tabKey.
-  }, [state.order, state.opened, closeAfter, tabKey])
+  }, [state.order, state.opened, closeAfter, tabKey, chats])
 }
 
 /** How often the closing-soon marks look at the clock again (SH-73). */

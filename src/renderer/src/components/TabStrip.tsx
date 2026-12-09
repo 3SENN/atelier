@@ -8,7 +8,7 @@ import type { ChatSummary } from '@shared/chats'
 import type { OrderEntry, SettingsView, TabInfo, TabsSnapshot } from '@shared/ipc'
 import type { Bookmark } from '@shared/services'
 import type { TabGroup } from '@shared/tabs'
-import { Camera, Mic, MonitorUp, Plus, Volume2, VolumeX, X } from 'lucide-react'
+import { BrushCleaning, Camera, Mic, MonitorUp, Plus, Volume2, VolumeX, X } from 'lucide-react'
 import { atelier, call } from '../api'
 import { t } from '../i18n/useT'
 import { Skeleton, StatusDot, cx, showContextMenu, useReducedMotion } from '../ui'
@@ -336,6 +336,12 @@ export function TabStrip(props: TabStripProps): ReactElement {
           <Plus size={16} aria-hidden />
         </button>
       </div>
+      {/* SH-69a: Tidy tabs at the strip's end, as Tidy up sits beside Your tabs in the sidebar. */}
+      {snapshot.tabs.some((tab) => !tab.pinned) && (
+        <button type="button" className="tabstrip__tidy" data-tidy-up aria-label={t('tabs.tidy.command')} title={t('tabs.tidy.subtitle')} onClick={() => void runShellMenu('tidy', { snapshot, settings, bookmarks, sidebarOpen: false, shell })}>
+          <BrushCleaning size={16} aria-hidden />
+        </button>
+      )}
       <NumberHints shown={hintsShown} entries={entries} root={strip} />
     </div>
   )

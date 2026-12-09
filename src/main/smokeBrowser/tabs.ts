@@ -160,6 +160,64 @@ const tidy: SmokeCheck = {
   },
 }
 
+const tidyUp: SmokeCheck = {
+  name: 'Tidy up beside Your tabs and at the strip’s end closes a duplicate, and Undo brings it back (SH-69a)',
+  async run(ctx) {
+    ctx.server.route('/tidy-up', (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+      res.end('<!doctype html><title>Tidy up fixture</title><p>A page to tidy.</p>')
+    })
+    const url = `${ctx.server.http}/tidy-up`
+    const win = firstWindow(ctx)
+    const layout = ctx.settings.get().layout
+    const copies = (): string[] => ctx.tabs.all().filter((t) => ctx.tabs.info(t).url.includes('tidy-up?dup')).map((t) => t.id)
+    const loaded = async (id: string): Promise<void> => {
+      await waitFor(async () => {
+        const wc = ctx.tabs.find(id)?.view.webContents
+        return Boolean(wc && !wc.isDestroyed() && !wc.isLoading() && wc.getURL().includes('tidy-up'))
+      }, 8000, `the fixture page in ${id}`)
+    }
+    // An earlier check's toast may still show, saying much the same ("Tidied up: …"): close it first, so Undo is this one's.
+    const noToasts = async (): Promise<void> => {
+      await waitFor(
+        async () => {
+          const docs = [win.overlay.tierWebContents('interactive'), win.overlay.tierWebContents('passive'), win.chrome].filter((wc) => wc && !wc.isDestroyed()).map((wc) => new Chrome(wc!))
+          let left = 0
+          for (const doc of docs) left += await doc.js<number>(`const open = [...document.querySelectorAll('.tst, .ui-toast')]; for (const t of open) t.querySelector('.tst__close, .ui-toast__close')?.click(); return open.length`).catch(() => 0)
+          return left === 0
+        },
+        8000,
+        'earlier toasts to close',
+      )
+    }
+    const press = async (where: string): Promise<void> => {
+      await noToasts()
+      const selector = JSON.stringify(`${where} [data-tidy-up]`)
+      await ctx.chrome.until(`return document.querySelector(${selector}) ? true : null`, 6000, `Tidy up in ${where}`)
+      await ctx.chrome.js(`document.querySelector(${selector}).click()`)
+      await waitFor(() => copies().length === 1, 8000, `Tidy up in ${where} to close a copy`)
+      // The copy closes before grouping is done and the toast shows: wait for this run's own toast.
+      await pressUndo(win, mainT('tabs.tidy.done', { parts: '' }).trim())
+      await waitFor(() => copies().length === 2, 5000, `the copy back after Undo (${where})`)
+    }
+    try {
+      const first = ctx.tabs.create(`${url}?dup`, { activate: false })
+      const second = ctx.tabs.create(`${url}?dup#again`, { activate: false })
+      await loaded(first.id)
+      await loaded(second.id)
+      await useLayout(ctx, 'sidebar')
+      // The sidebar's own toast covers tabs and chats, so main shows none of its own: one Undo brings the tab back.
+      await press('.sidebar .tabs-section')
+      await useLayout(ctx, 'horizontal')
+      await press('.tabstrip')
+    } finally {
+      await useLayout(ctx, layout)
+      const leftover = ctx.tabs.all().filter((t) => ctx.tabs.info(t).url.includes('tidy-up')).map((t) => t.id)
+      for (const id of leftover) if (ctx.tabs.find(id) && ctx.tabs.all().length > 1) ctx.tabs.close(id)
+    }
+  },
+}
+
 /** A local page at `path` (its title and text), with `body` after it (links). */
 function fixture(ctx: SmokeContext, path: string, body = ''): string {
   ctx.server.route(path, (_req, res) => {
@@ -392,7 +450,7 @@ const closingSoon: SmokeCheck = {
   },
 }
 
-export const checks: SmokeCheck[] = [groups, selection, split, tidy, groupLinks, closeByAge, keepOpen, closingSoon]
+export const checks: SmokeCheck[] = [groups, selection, split, tidy, tidyUp, groupLinks, closeByAge, keepOpen, closingSoon]
 
 const groupColours: ShotSpec = {
   name: 'tabs-group-colours',

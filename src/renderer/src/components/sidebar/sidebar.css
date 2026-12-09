@@ -875,8 +875,26 @@
   pointer-events: auto;
 }
 
-/* Clear, in the Chats and Your tabs headers: a small text button beside the actions. */
-.side-clear {
+/* SH-69a: the Your tabs header's Tidy up shows at rest; Clear, to its left, still only on hover. */
+.side-section__actions--tidy {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.side-section__actions--tidy .side-clear--hover {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-standard);
+}
+
+.tabs-section:is(:hover, :focus-within) .side-section__actions--tidy .side-clear--hover {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Clear, in the Chats and Your tabs headers, and Tidy up (SH-69a): a small text button beside the actions. */
+.side-clear,
+.side-tidy {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -890,12 +908,14 @@
   white-space: nowrap;
 }
 
-.side-clear:hover {
+.side-clear:hover,
+.side-tidy:hover {
   background: var(--bg-hover);
   color: var(--chrome-strong);
 }
 
-.side-clear:focus-visible {
+.side-clear:focus-visible,
+.side-tidy:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }

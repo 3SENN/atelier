@@ -23,7 +23,7 @@ export const TAB_SCHEMAS: SchemaMap<TabServices> = {
     newTab: z.tuple([idSchema]),
     auto: z.tuple([tabIdsSchema.optional()]),
     undoAuto: z.tuple([idSchema]),
-    tidy: z.tuple([]),
+    tidy: z.tuple([z.object({ toast: z.boolean().optional() }).strict().optional()]),
     undoTidy: z.tuple([idSchema]),
   },
   tabMedia: {

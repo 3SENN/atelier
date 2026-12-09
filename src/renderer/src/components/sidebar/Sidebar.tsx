@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import type { ChatSummary } from '@shared/chats'
 import { chatListRows } from './logic/chatRows' // DS-72b
 import { SIDEBAR_WIDTH, type OrderEntry, type SettingsView, type TabInfo, type TabsSnapshot } from '@shared/ipc'
+import { TIDY_IDLE_MS } from '@shared/tabs'
 import type { Bookmark, DownloadInfo, Routine } from '@shared/services'
 import { DESTINATIONS, parseInternalUrl, type Destination } from '@shared/url'
 import { ArrowDown, ArrowUp, LayoutList, Search } from 'lucide-react'
@@ -253,6 +254,37 @@ export function Sidebar(props: SidebarProps): ReactElement {
     [closeChats, openChats],
   )
 
+  // SH-69a: Tidy up, beside Your tabs: Tidy tabs, and the open chats nobody touched for an hour leave
+  // the sidebar (as by age, SH-11a), in one toast with one Undo for both.
+  const tidyUp = useCallback(async () => {
+    const quiet = chatsShown ? openChats.quiet(TIDY_IDLE_MS) : []
+    const before = openChats.order.filter((id) => quiet.includes(id))
+    closeChats(quiet)
+    const tabs = await call('tabGroups', 'tidy', { toast: false }).catch((err: unknown) => {
+      toast.show({ message: t('tabs.error.action', { what: t('tabs.error.tidy'), reason: errorText(err) }), tone: 'error' })
+      return null
+    })
+    const parts = [
+      ...(tabs && tabs.closed > 0 ? [t('tabs.tidy.closed', { count: tabs.closed })] : []),
+      ...(tabs && tabs.grouped > 0 ? [t('tabs.tidy.grouped', { count: tabs.grouped })] : []),
+      ...(tabs && tabs.folded > 0 ? [t('tabs.tidy.folded', { count: tabs.folded })] : []),
+      ...(quiet.length > 0 ? [t('tabs.tidy.chats', { count: quiet.length })] : []),
+    ]
+    if (parts.length === 0) {
+      if (tabs) toast.show({ message: chatsShown ? t('tabs.tidy.nothingAll') : t('tabs.tidy.nothing'), tone: 'info' })
+      return
+    }
+    const undoTabs = tabs?.undo ?? null
+    toast.show({
+      message: t('tabs.tidy.done', { parts: parts.join(', ') }),
+      tone: 'success',
+      undo: () => {
+        if (undoTabs) void call('tabGroups', 'undoTidy', undoTabs)
+        if (before.length > 0) openChats.restore(before)
+      },
+    })
+  }, [chatsShown, openChats, closeChats, t])
+
   const order = snapshot.tabs.map((t) => t.id)
   const dropPinned = (entry: DragEntry, index: number): void => {
     const tab = tabById.get(entry.id)
@@ -449,6 +481,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
                 focusId={focusId}
                 onDrop={dropList}
                 closeAfter={settings.autoCloseTabs}
+                onTidy={snapshot.tabs.some((tab) => !tab.pinned) || (chatsShown && chatRows.length > 0) ? () => void tidyUp() : null}
               />
               {/* Empty space under the list moves the window, like the header. */}
               <div className="side-scroll__drag" aria-hidden />

@@ -21,6 +21,9 @@ export interface TabGroup {
 
 export const GROUP_NAME_MAX = 80
 
+/** What a tidy-up counts as quiet: groups nobody used for this long fold away (SH-69), chats nobody touched for this long leave the sidebar (SH-69a). */
+export const TIDY_IDLE_MS = 60 * 60_000
+
 /** How long an unused tab (SH-70) or a quiet chat in the sidebar (SH-11a) stays before it closes by itself. */
 export const CLOSE_AFTER = ['never', 'day', 'week', 'month'] as const
 export type CloseAfter = (typeof CLOSE_AFTER)[number]

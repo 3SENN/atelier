@@ -4,13 +4,13 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { CHAT_SUMMARY_FLAG_DEFAULTS, CHAT_SUMMARY_LINK_DEFAULTS } from '@shared/chats'
-import { TAB_INFO_DEFAULTS } from '@shared/tabs'
+import { TAB_INFO_DEFAULTS, TIDY_IDLE_MS } from '@shared/tabs'
 import { describe, expect, it } from 'vitest'
 import type { ChatSummary } from '../src/shared/chats'
 import type { TabInfo } from '../src/shared/ipc'
 import { fullAddress, middleEllipsis, pillParts } from '../src/renderer/src/components/address'
 import { addressMenu, backgroundMenu, chatCounts, chatMenu, mainMenu, newTabMenu, sweepable, tabMenu } from '../src/renderer/src/components/sidebar/logic/menus'
-import { chatLeavesAt, closeChat, closeQuietChats, initialOpenChats, openChat, parseOpenChats, reopenChats, reorderChat, SEED_RECENT, syncOpenChats } from '../src/renderer/src/components/sidebar/logic/openChats'
+import { chatLeavesAt, closeChat, closeQuietChats, initialOpenChats, openChat, parseOpenChats, quietChatIds, reopenChats, reorderChat, SEED_RECENT, syncOpenChats } from '../src/renderer/src/components/sidebar/logic/openChats'
 import { closingSoonMap } from '../src/renderer/src/components/sidebar/logic/cues'
 import {
   chatIdOfUrl,
@@ -302,6 +302,27 @@ describe('open chats', () => {
     // closeQuietChats closes exactly when that time has come.
     expect(closeQuietChats(state, list, now + 4 * week - 1, week, ['as-tab']).order).toContain('quiet')
     expect(closeQuietChats(state, list, now + 4 * week, week, ['as-tab']).order).not.toContain('quiet')
+  })
+
+  it('finds the chats Tidy up clears: an hour quiet, by the same rule as closing by age (SH-69a)', () => {
+    const at = now + 3 * TIDY_IDLE_MS
+    const list = [
+      chat('hour-old', { lastActiveAt: at - TIDY_IDLE_MS }),
+      chat('just-used', { lastActiveAt: at - TIDY_IDLE_MS + 1 }),
+      chat('pin', { pinned: true }),
+      chat('unread', { unread: true }),
+      chat('waiting', { needsInput: true }),
+      chat('working', { status: 'running' }),
+      chat('as-tab'),
+      chat('reopened'),
+    ]
+    let state = { ...initialOpenChats(now), seeded: true, order: list.map((c) => c.id) }
+    // Opening a chat by hand counts as using it, as for closing by age.
+    state = openChat(state, 'reopened', at - 60_000)
+    expect(quietChatIds(state, list, at, TIDY_IDLE_MS, new Set(['as-tab']))).toEqual(['hour-old'])
+    expect(quietChatIds(state, list, at, null)).toEqual([])
+    // A chat that is not open is never in it.
+    expect(quietChatIds(closeChat(state, 'hour-old', 0, at), list, at, TIDY_IDLE_MS, new Set(['as-tab']))).toEqual([])
   })
 
   it('marks what is in its last stretch, with the words for when (SH-73)', () => {

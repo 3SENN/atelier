@@ -99,16 +99,25 @@ export function syncOpenChats(state: OpenChatsState, chats: readonly ChatSummary
  * new activity (syncOpenChats).
  */
 export function closeQuietChats(state: OpenChatsState, chats: readonly ChatSummary[], now: number, maxAgeMs: number | null, keep: readonly string[] = []): OpenChatsState {
-  if (maxAgeMs === null) return state
+  const quiet = quietChatIds(state, chats, now, maxAgeMs, new Set(keep))
+  if (quiet.length === 0) return state
   const byId = new Map(chats.map((c) => [c.id, c]))
-  const kept = new Set(keep)
-  const quiet = state.order.filter((id) => {
+  return quiet.reduce((s, id) => closeChat(s, id, byId.get(id)?.lastActiveAt ?? 0, now), state)
+}
+
+/**
+ * The open chats, in their order, whose leave time for `maxAgeMs` has passed
+ * by `now` (chatLeavesAt). Closing by age (SH-11a) and Tidy up, with an
+ * hour (SH-69a), share it.
+ */
+export function quietChatIds(state: OpenChatsState, chats: readonly Pick<ChatSummary, 'id' | 'pinned' | 'unread' | 'needsInput' | 'status' | 'lastActiveAt'>[], now: number, maxAgeMs: number | null, keep: ReadonlySet<string> = new Set()): string[] {
+  if (maxAgeMs === null) return []
+  const byId = new Map(chats.map((c) => [c.id, c]))
+  return state.order.filter((id) => {
     const chat = byId.get(id)
-    const at = chat ? chatLeavesAt(state, chat, maxAgeMs, kept) : null
+    const at = chat ? chatLeavesAt(state, chat, maxAgeMs, keep) : null
     return at !== null && now >= at
   })
-  if (quiet.length === 0) return state
-  return quiet.reduce((s, id) => closeChat(s, id, byId.get(id)?.lastActiveAt ?? 0, now), state)
 }
 
 /**

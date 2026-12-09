@@ -7,7 +7,7 @@ import type { KeyboardEvent, MouseEvent, PointerEvent, ReactElement } from 'reac
 import type { TabInfo, TabsSnapshot } from '@shared/ipc'
 import type { Bookmark } from '@shared/services'
 import type { CloseAfter, TabGroup } from '@shared/tabs'
-import { ArrowDownToLine, Plus, Unlink2, Volume2, VolumeX, X } from 'lucide-react'
+import { ArrowDownToLine, BrushCleaning, Plus, Unlink2, Volume2, VolumeX, X } from 'lucide-react'
 import { atelier, call } from '../../api'
 import { t } from '../../i18n/useT'
 import { tabFace } from './logic/tabFace' // DS-67
@@ -441,6 +441,8 @@ export interface TabsSectionProps {
   onText(drop: TextDrop): void
   /** SH-73: the close-unused-tabs setting; its period sets when a row starts showing it closes soon. */
   closeAfter: CloseAfter
+  /** SH-69a: the header's Tidy up, or null while there is nothing it could tidy. */
+  onTidy: (() => void) | null
 }
 
 export function listItemKey(item: ListItem): string {
@@ -480,17 +482,26 @@ export function TabsSection(props: TabsSectionProps): ReactElement {
   let visual = 0
   return (
     <section className={cx('side-section tabs-section', drop.gap !== null && 'side-section--drop')} aria-label={t('tabs.sidebarTabs.tabs')}>
-      {(props.labelShown || clearable) && (
+      {(props.labelShown || clearable || props.onTidy) && (
         <div className="side-section__header">
           <span className="side-label" id="side-tabs-label">
             {t('tabs.sidebarTabs.yourTabs')}
           </span>
-          {clearable && !filtering && (
-            <span className="side-section__actions">
-              <button type="button" className="side-clear" title={t('tabs.clear.tabsTitle')} onClick={() => void clearTabs()}>
-                <ArrowDownToLine size={12} aria-hidden />
-                {t('tabs.clear.label')}
-              </button>
+          {/* SH-69a: Tidy up always shows; Clear joins it on hover. */}
+          {(clearable || props.onTidy) && !filtering && (
+            <span className="side-section__actions side-section__actions--tidy">
+              {clearable && (
+                <button type="button" className="side-clear side-clear--hover" title={t('tabs.clear.tabsTitle')} onClick={() => void clearTabs()}>
+                  <ArrowDownToLine size={12} aria-hidden />
+                  {t('tabs.clear.label')}
+                </button>
+              )}
+              {props.onTidy && (
+                <button type="button" className="side-tidy" data-tidy-up title={props.labelShown ? t('tabs.tidy.buttonTitle') : t('tabs.tidy.subtitle')} onClick={props.onTidy}>
+                  <BrushCleaning size={12} aria-hidden />
+                  {t('tabs.tidy.button')}
+                </button>
+              )}
             </span>
           )}
         </div>

@@ -250,9 +250,10 @@ async function withoutEditedForms(win: WindowContext, ids: readonly string[]): P
  * "Tidy tabs" in a window (SH-69), for the menus, the command bar and the
  * companion (organize_tabs): closes duplicates, groups loose tabs as Group
  * tabs does (DC-18) and folds away groups nobody used for an hour. One run per
- * window at a time; the outcome in a toast with one Undo for all of it.
+ * window at a time; the outcome in a toast with one Undo for all of it, unless
+ * `toast` is false: the sidebar's Tidy up (SH-69a) shows its own, with chats.
  */
-export function tidyTabs(win: WindowContext): Promise<TidyResult> {
+export function tidyTabs(win: WindowContext, { toast = true }: { toast?: boolean } = {}): Promise<TidyResult> {
   const running = tidyRuns.get(win.id)
   if (running) return running
   const run = (async (): Promise<TidyResult> => {
@@ -281,7 +282,7 @@ export function tidyTabs(win: WindowContext): Promise<TidyResult> {
       })
       for (const old of [...tidyUndo.keys()].slice(0, -AUTO_UNDO_KEEP)) tidyUndo.delete(old)
     }
-    if (!win.window.isDestroyed()) {
+    if (toast && !win.window.isDestroyed()) {
       const parts = [
         ...(result.closed > 0 ? [mainT('tabs.tidy.closed', { count: result.closed })] : []),
         ...(result.grouped > 0 ? [mainT('tabs.tidy.grouped', { count: result.grouped })] : []),
@@ -481,7 +482,7 @@ function windowServices(ctx: AppContext, current: () => WindowContext): ServiceP
     newTab: (id) => void tabsOf().newTabInGroup(id),
     auto: (tabIds) => autoGroup(current(), tabIds),
     undoAuto: (id) => undoAutoGroup(id),
-    tidy: () => tidyTabs(current()),
+    tidy: (options) => tidyTabs(current(), options),
     undoTidy: (id) => undoTidy(id),
   }
   return {

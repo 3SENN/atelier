@@ -795,6 +795,24 @@ select {
   background: var(--bg-window-2);
 }
 
+/* SH-69a: Tidy tabs at the strip's end, outside the scrolling tabs; centred on them like +. */
+.tabstrip__tidy {
+  -webkit-app-region: no-drag;
+  display: flex;
+  flex: none;
+  align-self: flex-end;
+  padding: 7px;
+  margin: 0 0 2px 4px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--text-secondary);
+}
+
+.tabstrip__tidy:hover {
+  background: var(--bg-window-2);
+}
+
 /* ---- toolbar ----
    40 px, on the sheet. 32 px boxes: the toggle at sheet + 8, then back,
    forward and reload at + 48, + 82 and + 116 (2 px apart); the right

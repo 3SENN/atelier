@@ -87,9 +87,10 @@ export interface TabServices {
     /**
      * "Tidy tabs" (SH-69): closes duplicate tabs, groups the loose ones as
      * Group tabs does, and folds away groups nobody used for an hour. Main
-     * shows the outcome in a toast with one Undo for all of it.
+     * shows the outcome in a toast with one Undo for all of it, unless
+     * `toast` is false (the sidebar's Tidy up, SH-69a, shows its own).
      */
-    tidy(): Promise<TidyResult>
+    tidy(options?: { toast?: boolean }): Promise<TidyResult>
     /** Undoes a "Tidy tabs" run by its result's `undo` id. */
     undoTidy(id: string): void
   }

@@ -4,7 +4,7 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { pageKey } from '@shared/url'
-import type { TabGroup } from '@shared/tabs'
+import { TIDY_IDLE_MS, type TabGroup } from '@shared/tabs'
 
 export { CLOSE_AFTER, closeAfterMs, type CloseAfter } from '@shared/tabs'
 
@@ -19,7 +19,7 @@ export { CLOSE_AFTER, closeAfterMs, type CloseAfter } from '@shared/tabs'
 // another group stays too.
 
 /** A group whose tabs nobody used for this long folds away in a tidy-up. */
-export const IDLE_GROUP_MS = 60 * 60_000
+export const IDLE_GROUP_MS = TIDY_IDLE_MS
 
 export interface TidyTab {
   id: string

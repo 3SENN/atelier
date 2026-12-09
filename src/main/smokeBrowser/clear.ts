@@ -36,14 +36,16 @@ async function pressClear(doc: Chrome, section: string): Promise<void> {
 }
 
 /** Presses Undo on the toast, wherever it draws (the overlay's toast, or the chrome's own). */
-export async function pressUndo(win: WindowContext): Promise<void> {
+export async function pressUndo(win: WindowContext, withText?: string): Promise<void> {
   const label = mainT('menus.toast.undo')
+  // With `withText`, only the Undo of a toast saying it: an earlier toast still showing is never taken for it.
+  const ofToast = withText === undefined ? 'true' : `(x.closest('.tst, .ui-toast')?.textContent || '').includes(${JSON.stringify(withText)})`
   await waitFor(
     async () => {
       const docs = [win.overlay.tierWebContents('interactive'), win.overlay.tierWebContents('passive'), win.chrome].filter((wc) => wc && !wc.isDestroyed()).map((wc) => new Chrome(wc!))
       for (const doc of docs) {
         const pressed = await doc
-          .js<boolean>(`const b = [...document.querySelectorAll('button')].find((x) => (x.textContent || '').trim() === ${JSON.stringify(label)}); if (b) b.click(); return Boolean(b)`)
+          .js<boolean>(`const b = [...document.querySelectorAll('button')].find((x) => (x.textContent || '').trim() === ${JSON.stringify(label)} && ${ofToast}); if (b) b.click(); return Boolean(b)`)
           .catch(() => false)
         if (pressed) return true
       }

@@ -74,6 +74,11 @@ export const tabs = {
   'tabs.tidy.folded': '{count, plural, one {folded away # quiet group} other {folded away # quiet groups}}',
   'tabs.tidy.done': 'Tidied up: {parts}',
   'tabs.tidy.nothing': 'Your tabs are already tidy',
+  // Tidy up, beside Your tabs (SH-69a): Tidy tabs plus the chats nobody touched for an hour.
+  'tabs.tidy.button': 'Tidy up',
+  'tabs.tidy.buttonTitle': 'Close duplicate tabs, group loose tabs, fold away quiet groups and clear chats you haven’t used for an hour from the sidebar (you can undo it)',
+  'tabs.tidy.chats': '{count, plural, one {cleared # quiet chat} other {cleared # quiet chats}}',
+  'tabs.tidy.nothingAll': 'Your tabs and chats are already tidy',
   'tabs.autoClose.done': '{count, plural, one {Closed # tab you hadn’t used for {age}} other {Closed # tabs you hadn’t used for {age}}}',
   'tabs.autoClose.age.day': 'a day',
   'tabs.autoClose.age.week': 'a week',
