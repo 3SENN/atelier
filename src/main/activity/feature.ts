@@ -96,7 +96,14 @@ function createRuntime(ctx: AppContext): Runtime {
         }
       : null,
     broadcast: (status) => ctx.broadcast({ type: 'activity-status', status }),
+    // ST-71: with AI off activity memory captures nothing and writes no notes.
+    aiOff: () => ctx.settings.get().aiEnabled === false,
   })
+  const onAiSwitch = (next: { aiEnabled: boolean }, previous: { aiEnabled: boolean }): void => {
+    if (next.aiEnabled !== previous.aiEnabled) activity.aiChanged()
+  }
+  ctx.settings.on('changed', onAiSwitch)
+  cleanups.push(() => void ctx.settings.off('changed', onAiSwitch))
 
   let jobs: MemoryJobs | null = null
   let tidy: TidyMemory | null = null

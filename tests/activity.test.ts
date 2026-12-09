@@ -245,6 +245,8 @@ describe('ActivityManager capture', () => {
   const broadcasts: ActivityStatus[] = []
   const notes: Array<{ path: string; text: string; owner: string }> = []
   let completions = 0
+  let prompts: string[] = []
+  let aiOff = false
 
   const page = (url: string, over: Partial<PageAccess> = {}): PageAccess => ({
     url: () => url,
@@ -265,13 +267,16 @@ describe('ActivityManager capture', () => {
     broadcasts.length = 0
     notes.length = 0
     completions = 0
+    prompts = []
+    aiOff = false
     flags = {}
     manager = new ActivityManager({
       dataDirFor: (id) => (id === 'default' ? base : join(base, 'profiles', id)),
       currentProfile: () => 'default',
       flags: () => flags,
-      complete: async () => {
+      complete: async (input) => {
         completions++
+        prompts.push(input.prompt)
         return '- You read about Kyoto.'
       },
       activeCompanion: () => 'pip',
@@ -284,6 +289,7 @@ describe('ActivityManager capture', () => {
         },
       },
       broadcast: (s) => broadcasts.push(s),
+      aiOff: () => aiOff,
       now: () => Date.now(),
     })
   })
@@ -411,6 +417,67 @@ describe('ActivityManager capture', () => {
     vi.setSystemTime(Date.now() + 61 * 60_000)
     expect(await manager.writeHourlyNotes()).toBe(0)
     expect(completions).toBe(1)
+  })
+
+  it('with AI off captures nothing and reads as off; the timeline keeps the visit (ST-71)', async () => {
+    enable()
+    aiOff = true
+    manager.aiChanged()
+    expect(manager.status().state).toBe('off')
+    expect(broadcasts.at(-1)?.state).toBe('off')
+    manager.onVisit(visit('https://example.com/a'), page('https://example.com/a'))
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(manager.service().items({}).total).toBe(0)
+    expect(manager.timeline().sites({ from: 0, to: now + 1e6 }).map((s) => s.origin)).toEqual(['https://example.com'])
+    expect(await manager.timeline().insights({ from: 0, to: now + 1e6 })).toEqual([])
+    expect(completions).toBe(0)
+  })
+
+  it('AI going off while a page is read keeps its text out (ST-71)', async () => {
+    enable()
+    manager.onVisit(visit('https://example.com/a'), page('https://example.com/a'))
+    expect(manager.service().items({}).total).toBe(1)
+    aiOff = true
+    await vi.advanceTimersByTimeAsync(21_000)
+    expect(manager.service().items({ kind: 'capture' }).total).toBe(0)
+  })
+
+  it('writes no note while AI is off, and starts again from when it is back: nothing from before goes out later (ST-71)', async () => {
+    enable()
+    manager.onVisit(visit('https://example.com/kyoto'), page('https://example.com/kyoto'))
+    await vi.advanceTimersByTimeAsync(21_000)
+    // AI goes off before the hour's note.
+    aiOff = true
+    manager.aiChanged()
+    vi.setSystemTime(Date.now() + 3 * 61 * 60_000)
+    expect(await manager.writeHourlyNotes()).toBe(0)
+    aiOff = false
+    manager.aiChanged()
+    expect(manager.status().state).toBe('capturing')
+    vi.setSystemTime(Date.now() + 61 * 60_000)
+    expect(await manager.writeHourlyNotes()).toBe(0)
+    expect(completions).toBe(0)
+    // What is captured once it's back is noted as usual.
+    manager.onVisit(visit('https://example.com/nara', { tabId: 't2', at: Date.now() }), page('https://example.com/nara'))
+    await vi.advanceTimersByTimeAsync(21_000)
+    vi.setSystemTime(Date.now() + 61 * 60_000)
+    expect(await manager.writeHourlyNotes()).toBe(1)
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]).toContain('example.com/nara')
+    expect(prompts[0]).not.toContain('example.com/kyoto')
+  })
+
+  it('a launch with AI off moves the notes mark on its own, without a switch event (ST-71)', async () => {
+    enable()
+    manager.onVisit(visit('https://example.com/kyoto'), page('https://example.com/kyoto'))
+    await vi.advanceTimersByTimeAsync(21_000)
+    aiOff = true
+    vi.setSystemTime(Date.now() + 61 * 60_000)
+    expect(await manager.writeHourlyNotes()).toBe(0)
+    aiOff = false
+    vi.setSystemTime(Date.now() + 61 * 60_000)
+    expect(await manager.writeHourlyNotes()).toBe(0)
+    expect(completions).toBe(0)
   })
 
   it('past the monthly budget, lets the hour go unnoted, quietly, and the next note covers only its own hour (ST-62)', async () => {

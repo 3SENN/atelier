@@ -64,6 +64,11 @@ export interface ActivityManagerDeps {
   activeCompanion(): string | null
   memory: { read(path: string, owner: Owner): string; write(path: string, text: string, owner: Owner, author: 'agent' | 'you'): void } | null
   broadcast(status: ActivityStatus): void
+  /**
+   * ST-71: AI is off in Settings › Features. Nothing is captured, no note or
+   * insight is written, and the notes start again from when it's back on.
+   */
+  aiOff?(): boolean
   now?(): number
 }
 
@@ -112,7 +117,34 @@ export class ActivityManager {
   }
 
   status(profileId = this.#deps.currentProfile()): ActivityStatus {
+    // ST-71: with AI off activity memory captures nothing, so it reads as off (the toolbar glyph goes).
+    if (this.#aiOff()) return { state: 'off', pausedUntil: null, overrideUntil: null, nextChange: null }
     return activityStatusAt(this.profile(profileId).store.settings(), this.#now())
+  }
+
+  #aiOff(): boolean {
+    return this.#deps.aiOff?.() === true
+  }
+
+  /**
+   * ST-71: AI was turned off or on. Either way the hourly notes start again
+   * from now: what was captured before AI went off is never written up in a
+   * burst once it's back (it stays in activity memory, as captured).
+   */
+  aiChanged(): void {
+    this.#restartNotes()
+    this.#announce()
+  }
+
+  #restartNotes(): void {
+    const now = this.#now()
+    for (const [id, p] of this.#profiles) {
+      try {
+        if (p.store.settings().enabled) p.store.saveState({ notesThrough: now })
+      } catch (err) {
+        log.warn('activity', 'Could not move the notes mark', { profile: id, error: errorText(err) })
+      }
+    }
   }
 
   // ── timers ──
@@ -177,7 +209,8 @@ export class ActivityManager {
       const visitId = visit.agentControlled ? null : p.visits.record(visit)
       const settings = p.store.settings()
       const gate = captureGate({ status: activityStatusAt(settings, this.#now()), url: visit.url, privateWindow: visit.privateWindow, agentControlled: visit.agentControlled, excluded: settings.excluded })
-      const itemId = gate.ok ? p.store.addVisit(visit) : null
+      // ST-71: with AI off the visit stays in the timeline (like history), but activity memory keeps nothing.
+      const itemId = gate.ok && !this.#aiOff() ? p.store.addVisit(visit) : null
       const pending: Pending = { profileId: visit.profileId, url: visit.url, visitId, itemId, timer: null }
       if (itemId) {
         pending.timer = setTimeout(() => void this.#capturePage(visit.tabId, pending, page), CAPTURE_DWELL_MS)
@@ -224,7 +257,7 @@ export class ActivityManager {
   /** After 20 s on the page: its text and, with the flag on, a thumbnail. Every gate is checked again first. */
   async #capturePage(tabId: string, pending: Pending, page: PageAccess): Promise<void> {
     pending.timer = null
-    if (this.#pending.get(tabId) !== pending || page.url() !== pending.url) return
+    if (this.#pending.get(tabId) !== pending || page.url() !== pending.url || this.#aiOff()) return
     try {
       const p = this.profile(pending.profileId)
       const settings = p.store.settings()
@@ -237,10 +270,12 @@ export class ActivityManager {
       if (pending.visitId !== null) p.visits.setTitle(pending.visitId, title)
       const text = (await page.text()).replace(/\s+\n/g, '\n').trim().slice(0, CAPTURE_TEXT_MAX)
       const at = this.#now()
+      // AI may have gone off while the page was read.
+      if (this.#aiOff()) return
       if (text && page.url() === pending.url) p.store.addCapture({ url: pending.url, title, at, text })
       if (isFlagOn(this.#deps.flags(), 'activity-screenshots')) {
         const jpeg = await page.thumbnail()
-        if (jpeg && page.url() === pending.url) p.store.addScreenshot({ url: pending.url, title, at, jpeg })
+        if (jpeg && page.url() === pending.url && !this.#aiOff()) p.store.addScreenshot({ url: pending.url, title, at, jpeg })
       }
     } catch (err) {
       // A page that navigated, closed or didn't answer in time is simply not captured.
@@ -262,6 +297,11 @@ export class ActivityManager {
   /** Once an hour per profile: a dated note of what was captured, in the active companion's memory. */
   async writeHourlyNotes(): Promise<number> {
     if (this.#noting || !this.#deps.memory) return 0
+    // ST-71: no note while AI is off; the mark keeps up, so nothing from before waits to go out later.
+    if (this.#aiOff()) {
+      this.#restartNotes()
+      return 0
+    }
     this.#noting = true
     let written = 0
     try {
@@ -448,7 +488,7 @@ export class ActivityManager {
       insights: async (range) => {
         const p = this.#current()
         const settings = p.store.settings()
-        if (!settings.proactive.insights) return []
+        if (!settings.proactive.insights || this.#aiOff()) return []
         const notes = p.store.items({ from: range.from, to: range.to, kind: 'note', limit: 200 }).items
         return p.insights.insights({ enabled: true, range, notes, sites: siteInsights(visible(p, range.from, range.to)), companionId: this.#deps.activeCompanion() ?? undefined })
       },
