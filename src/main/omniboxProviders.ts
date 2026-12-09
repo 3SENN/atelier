@@ -311,7 +311,7 @@ export function createAddressProviders(sources: AddressSources): OmniboxProvider
         rows.push({ score, row: { id: `settings:${entry.id}`, group: OMNIBOX_GROUPS.settings, title, subtitle: t('address.row.inSettings', { page }), icon: ICON.settings, match: matchRanges(title, q), action: { kind: 'open-internal', url: settingsRowUrl(entry) }, url: settingsRowUrl(entry) } })
       }
       for (const page of SETTINGS_PAGES) {
-        if (!ai && AI_SETTINGS_PAGES.has(page.id)) continue
+        if (!now.aiEnabled && AI_SETTINGS_PAGES.has(page.id)) continue
         const title = settingsPageTitle(page.id)
         const score = textScore(title, '', q)
         if (score === 0) continue
