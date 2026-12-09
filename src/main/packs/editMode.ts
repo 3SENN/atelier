@@ -21,6 +21,7 @@ import type { EditBarProps } from '@shared/overlay/packs'
 import type { AppContext, WindowContext } from '../features/types'
 import { mainT } from '../i18n/mainT'
 import { log } from '../log'
+import { pageStill } from '../pageStill'
 import { paneAnchor, windowOfTab } from '../siteOverlay'
 import type { Tab } from '../tabs'
 import type { PackContext } from './bridge'
@@ -470,8 +471,10 @@ export class PackEditor {
   /** Pictures of a page: all of it, and close-ups around spots (in the page's CSS pixels of the view). */
   async #pictures(wc: WebContents, spots: Array<{ x: number; y: number; width: number; height: number; label: string }>, overview: string | null): Promise<MessageAttachment[]> {
     const out: MessageAttachment[] = []
+    // A picture that can't be taken (the compositor's UnknownVizError, a view off screen) is left out: the message still goes.
     if (overview) {
-      const whole = attachment(await wc.capturePage(), overview)
+      const image = await pageStill(wc, 'edit mode: the app')
+      const whole = image ? attachment(image, overview) : null
       if (whole) out.push(whole)
     }
     const view = await wc.executeJavaScript('[innerWidth, innerHeight]', true).catch(() => [0, 0]) as [number, number]
@@ -483,7 +486,8 @@ export class PackEditor {
       const width = Math.min(w, view[0])
       const height = Math.min(h, view[1])
       if (width < 8 || height < 8) continue
-      const crop = attachment(await wc.capturePage({ x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }), spot.label)
+      const image = await pageStill(wc, 'edit mode: a spot', { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) })
+      const crop = image ? attachment(image, spot.label) : null
       if (crop) out.push(crop)
     }
     return out.slice(0, 4)

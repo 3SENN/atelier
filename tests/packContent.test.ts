@@ -342,6 +342,18 @@ describe('the editor', () => {
     expect(editor.clearNotes('menu')).toEqual([])
   })
 
+  it('sends notes and questions without the pictures the compositor won’t take', async () => {
+    const { editor, wc, ctx, sent } = editorSetup('draft')
+    wc.capturePage.mockRejectedValue(new Error('UnknownVizError'))
+    editor.setMode('tab-1', 'note')
+    await editor.onEdit(wc as never, ctx, { kind: 'note', note: { n: 0, text: 'Bigger title', x: 10, y: 20, element: 'the heading', path: 'h1' } })
+    expect(await editor.sendNotes('menu')).toBe(1)
+    expect(sent[0]).toMatchObject({ chatId: 'chat-1', text: expect.stringMatching(/Bigger title/), pictures: [] })
+    editor.setMode('tab-1', 'edit')
+    expect(await editor.onEdit(wc as never, ctx, { kind: 'ask', text: 'Make this a carousel', rect: { x: 10, y: 10, width: 200, height: 100 }, element: 'the picture', path: 'img.hero' })).toEqual({ ok: true })
+    expect(sent[1]).toMatchObject({ chatId: 'chat-1', text: expect.stringMatching(/carousel/), pictures: [] })
+  }, 15_000)
+
   it('asks about a spot: a draft’s chat, or a new Creator chat for an installed pack', async () => {
     const draft = editorSetup('draft')
     draft.editor.setMode('tab-1', 'edit')

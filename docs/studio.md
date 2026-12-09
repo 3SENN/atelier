@@ -374,7 +374,8 @@ An app lists what a person may change without code:
 - **Anything that isn't content** says *This part is the app's code* and offers **Ask
   &lt;companion&gt;**. For a draft, the question goes to its Creator chat; for an installed pack, to a new
   Creator chat that starts its draft from the installed files. Either way, two pictures go with it:
-  the whole app and the spot, and the element is described.
+  the whole app and the spot, and the element is described. A picture the page can't give (tried a
+  few times) is left out, and the question still goes.
 - **The Content sheet** lists every field with an editor for its type. Text saves when it is left;
   the rest saves at once. Changed fields are marked, and **Reset** (or **Reset all**) brings back the
   author's value.
@@ -386,7 +387,7 @@ An app lists what a person may change without code:
   2. Type what should change, and press Enter.
   3. **Send to &lt;companion&gt;** sends one message to the draft's Creator chat. It lists the notes in
      order, each with the element it points at, plus a picture of the app with its pins and
-     close-ups of the first three.
+     close-ups of the first three (any picture the page can't give is left out).
 - A sent note shows *Sent*. When the companion's reply has changed the draft, it shows *Done*.
   **Clear sent** takes them away. Up to 30 open notes at a time.
 - The Studio's **Content** section lists the notes with their state, and the draft's fields.
