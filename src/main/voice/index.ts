@@ -7,7 +7,7 @@ import { app, BrowserWindow, globalShortcut } from 'electron'
 import type { MeetingRecorder } from '@shared/meetingCapture'
 import type { SpeechBroker } from '@shared/speech'
 import { menus, registerMenuContribution } from '@shared/menuModel'
-import { chordAccelerator, type HudPayload, type LauncherPayload, type VoiceServices, type VoiceStatus } from '@shared/voice'
+import { chordAccelerator, holdToTalkOn, launcherOn, type HudPayload, type LauncherPayload, type VoiceServices, type VoiceStatus } from '@shared/voice'
 import type { AppContext } from '../features/types'
 import type { CaptureMasker } from '../features/personalRuntime'
 import type { FloatManager } from '../float/manager'
@@ -94,7 +94,7 @@ export function setupVoice(ctx: AppContext, deps: VoiceDeps): VoiceSetup {
     id: 'voice:edit',
     target: 'edit',
     after: 'paste-match-style',
-    build: () => (ctx.settings.get().voice.holdToTalk ? [{ id: 'voice:paste-last', label: mainT('voice.menu.pasteLast'), enabled: turns.hasLast }] : []),
+    build: () => (holdToTalkOn(ctx.settings.get()) ? [{ id: 'voice:paste-last', label: mainT('voice.menu.pasteLast'), enabled: turns.hasLast }] : []),
     run: (itemId) => {
       if (itemId === 'voice:paste-last') turns.pasteLast()
     },
@@ -111,7 +111,7 @@ export function setupVoice(ctx: AppContext, deps: VoiceDeps): VoiceSetup {
   function status(): VoiceStatus {
     const hud = turns.hud()
     return {
-      enabled: ctx.settings.get().voice.holdToTalk,
+      enabled: holdToTalkOn(ctx.settings.get()),
       state: hud.state,
       target: hud.state === 'idle' ? null : hud.target,
       chatId: hud.chatId,
@@ -139,8 +139,10 @@ export function setupVoice(ctx: AppContext, deps: VoiceDeps): VoiceSetup {
       if (input.type === 'keyDown' && input.key === 'Escape' && turns.stopSpeech()) return 'handled'
       // The launcher handles its own key (QuickAsk); a hold there would fight it.
       if (isLauncherWindow(wc.id)) return 'pass'
-      const v = ctx.settings.get().voice
-      if (!v.holdToTalk && tracker.phase === 'idle') return 'pass'
+      const all = ctx.settings.get()
+      const v = all.voice
+      // ST-71: with AI off the chord types as usual.
+      if (!holdToTalkOn(all) && tracker.phase === 'idle') return 'pass'
       return tracker.input(input, v.chord, v.readAloudModifier, { wc, win })
     },
     { priority: INTERCEPT_PRIORITY },
@@ -153,8 +155,8 @@ export function setupVoice(ctx: AppContext, deps: VoiceDeps): VoiceSetup {
       unregister: (accelerator) => globalShortcut.unregister(accelerator),
     },
     wanted: () => {
-      const v = ctx.settings.get().voice
-      return { on: v.launcher, accelerator: chordAccelerator(v.chord) }
+      const all = ctx.settings.get()
+      return { on: launcherOn(all), accelerator: chordAccelerator(all.voice.chord) }
     },
     atelierFocused: () => BrowserWindow.getFocusedWindow() !== null,
     onPress: () => launcher.toggle(),
@@ -179,13 +181,18 @@ export function setupVoice(ctx: AppContext, deps: VoiceDeps): VoiceSetup {
   const onSettings = (next: ReturnType<typeof ctx.settings.get>, previous: ReturnType<typeof ctx.settings.get>): void => {
     const a = next.voice
     const b = previous.voice
-    if (a.launcher !== b.launcher || a.chord !== b.chord) {
+    // ST-71: turning AI off ends a voice turn or the launcher under way; nothing of it reaches a field or a chat.
+    if (previous.aiEnabled && !next.aiEnabled) {
+      if (turns.hud().state !== 'idle') turns.action('dismiss')
+      launcher.hide(false)
+    }
+    if (launcherOn(next) !== launcherOn(previous) || a.chord !== b.chord) {
       // Turning the switch on while in Atelier tries the keys once, so Settings can show a conflict straight away.
-      if (a.launcher) shortcut.probe()
+      if (launcherOn(next)) shortcut.probe()
       else shortcut.reconcile()
     }
-    if (!a.holdToTalk && b.holdToTalk) tracker.blur()
-    if (a.holdToTalk !== b.holdToTalk) {
+    if (!holdToTalkOn(next) && holdToTalkOn(previous)) tracker.blur()
+    if (holdToTalkOn(next) !== holdToTalkOn(previous)) {
       rt.changed()
       menus.invalidate()
     }
@@ -200,7 +207,8 @@ export function setupVoice(ctx: AppContext, deps: VoiceDeps): VoiceSetup {
     services: {
       voice: {
         status,
-        launcherToggle: () => launcher.toggle(),
+        // ST-71: with AI off the launcher only closes.
+        launcherToggle: () => (ctx.settings.get().aiEnabled || launcher.isOpen ? launcher.toggle() : undefined),
         hudAction: (action) => turns.action(action),
         shortcutStatus: () => shortcut.status(),
         learned: () => turns.learned().view(),

@@ -49,6 +49,24 @@ export function effectiveReadAloudModifier(chord: VoiceChord, modifier: ReadAlou
   return (['ctrl', 'shift', 'cmd'] as const).find((m) => !held.includes(m)) ?? 'cmd'
 }
 
+/**
+ * ST-71: talking to Atelier is an AI feature. Hold-to-talk (to the companion or into a field, and so learning from
+ * corrections) and the launcher work only while AI is on; with AI off Settings › Voice keeps only the Atelier voice.
+ */
+export function holdToTalkOn(s: { aiEnabled: boolean; voice: Pick<VoiceSettings, 'holdToTalk'> }): boolean {
+  return s.aiEnabled && s.voice.holdToTalk
+}
+
+/** The launcher's global shortcut, under the same rule as hold-to-talk. */
+export function launcherOn(s: { aiEnabled: boolean; voice: Pick<VoiceSettings, 'launcher'> }): boolean {
+  return s.aiEnabled && s.voice.launcher
+}
+
+/** MV-17: whether a dictation may teach Atelier: learning is on, AI is on, and the window isn't private. */
+export function learningOn(s: { aiEnabled: boolean; voice: Pick<VoiceSettings, 'learn'> }, privateWindow: boolean): boolean {
+  return s.aiEnabled && s.voice.learn && !privateWindow
+}
+
 export type VoiceState = 'idle' | 'listening' | 'transcribing' | 'thinking' | 'answered' | 'speaking' | 'error'
 
 export type VoiceErrorCode =

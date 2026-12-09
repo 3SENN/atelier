@@ -8,7 +8,7 @@ import { z } from 'zod'
 import type { ChatAgentEvent, MessageAttachment, QueuedMessage } from '@shared/chats'
 import { parseInternalUrl } from '@shared/url'
 import { SpeechError, type SpeechSession, type SpeechSessionEvent } from '@shared/speech'
-import { HUD_SPEECH, type HudAction, type HudPayload, type MicHint, type VoiceErrorCode, type VoiceSettings } from '@shared/voice'
+import { HUD_SPEECH, learningOn, type HudAction, type HudPayload, type MicHint, type VoiceErrorCode, type VoiceSettings } from '@shared/voice'
 import type { AppContext, WindowContext } from '../features/types'
 import { mainT } from '../i18n/mainT'
 import { errorMessage, log } from '../log'
@@ -142,7 +142,7 @@ export class VoiceTurns {
     this.#apply({ type: 'start', target: provisional, readAloud, sounds: v.sounds, chord: v.chord, voiceName: v.voiceName })
     this.#ctx.float.open('voice-hud', this.#hud)
     const win = context.win ?? this.#ctx.windows.fromWebContents(context.wc.id) ?? targetWindow(this.#ctx)
-    const learning = v.learn && win?.kind !== 'private'
+    const learning = learningOn(this.#ctx.settings.get(), win?.kind === 'private')
     const turn: Turn = {
       id,
       context: { wc: context.wc, win },
@@ -476,17 +476,17 @@ export class VoiceTurns {
     return this.#hud.turn === id && this.#dismissed !== id
   }
 
-  /** The learning store when learning is on and the window isn't private; null otherwise. */
+  /** The learning store when learning (and AI) is on and the window isn't private; null otherwise. */
   #learning(win: WindowContext | null): LearnStore | null {
-    return this.#ctx.settings.get().voice.learn && win?.kind !== 'private' ? this.#learnStore() : null
+    return learningOn(this.#ctx.settings.get(), win?.kind === 'private') ? this.#learnStore() : null
   }
 
   /** MV-17: after a dictation, what the person changes in the field (only while learning is on). */
   #watchCorrections(wc: WebContents, store: LearnStore, typed: string, fieldBefore: string, host: string | null): void {
     const seq = ++this.#watchSeq
     void watchField(wc, typed).then((after) => {
-      // A newer dictation's watch has the field now; learning may have been turned off meanwhile.
-      if (seq !== this.#watchSeq || after === null || !this.#ctx.settings.get().voice.learn) return
+      // A newer dictation's watch has the field now; learning (or AI) may have been turned off meanwhile.
+      if (seq !== this.#watchSeq || after === null || !learningOn(this.#ctx.settings.get(), false)) return
       const o = observe(typed, fieldBefore, after)
       if (o) store.add(o, host)
     })

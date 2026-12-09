@@ -4,7 +4,7 @@ All notable changes to Atelier. Versions follow [semantic versioning](https://se
 
 ## Unreleased
 
-- **Turn AI off.** Settings › Features has one switch for AI. Off, Atelier is just the browser: no side panel, no chats, no Ask in the address bar or on pages, and nothing is sent to a model, by anything. Your chats, routines and settings stay, and turning it back on brings them back. Setup's last step offers the same choice as Just the browser.
+- **Turn AI off.** Settings › Features has one switch for AI. Off, Atelier is just the browser: no side panel, no chats, no talking to Atelier, no Ask in the address bar or on pages, and nothing is sent to a model, by anything. Your chats, routines and settings stay, and turning it back on brings them back. Setup's last step offers the same choice as Just the browser.
 - **Choose what runs.** Settings › Features also turns Meetings on or off, with the reader button, the translate offer, picture-in-picture and the now-playing button beside it. A feature you turn off leaves the sidebar, the command bar and the menus. Meetings is now off for new installs; if you used Atelier before, it stays on.
 - **Offered when it helps.** A feature that's off is never just a switch in Settings. With Meetings off, the first call you open asks once whether you'd like notes of your calls, and saying you have calls in setup turns Meetings on.
 - **Workspace in the sidebar.** Workspace is now a sidebar row for everyone, not tucked into More.

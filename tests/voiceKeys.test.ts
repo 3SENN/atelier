@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { ChordTracker, matchesChord, readAloudHeld, tapText, type ChordTimers, type KeyInput } from '../src/main/voice/keys'
-import { chordAccelerator, effectiveReadAloudModifier, freeReadAloudModifiers } from '../src/shared/voice'
+import { chordAccelerator, effectiveReadAloudModifier, freeReadAloudModifiers, holdToTalkOn, launcherOn, learningOn } from '../src/shared/voice'
 
 function key(type: 'keyDown' | 'keyUp', k: string, mods: Partial<Pick<KeyInput, 'alt' | 'control' | 'shift' | 'meta' | 'isAutoRepeat'>> = {}): KeyInput {
   return { type, key: k, code: k === ' ' ? 'Space' : k, alt: false, control: false, shift: false, meta: false, isAutoRepeat: false, ...mods }
@@ -148,5 +148,15 @@ describe('the hold state machine', () => {
     expect(b.log).toEqual([])
     expect(b.timers.pending()).toBe(0)
     expect(b.tracker.phase).toBe('idle')
+  })
+})
+
+describe('voice and the AI switch (ST-71)', () => {
+  it('turns hold-to-talk, the launcher and learning off while AI is off', () => {
+    const voice = { holdToTalk: true, launcher: true, learn: true }
+    expect([holdToTalkOn({ aiEnabled: true, voice }), launcherOn({ aiEnabled: true, voice }), learningOn({ aiEnabled: true, voice }, false)]).toEqual([true, true, true])
+    expect([holdToTalkOn({ aiEnabled: false, voice }), launcherOn({ aiEnabled: false, voice }), learningOn({ aiEnabled: false, voice }, false)]).toEqual([false, false, false])
+    expect(learningOn({ aiEnabled: true, voice }, true)).toBe(false)
+    expect(holdToTalkOn({ aiEnabled: true, voice: { holdToTalk: false } })).toBe(false)
   })
 })
