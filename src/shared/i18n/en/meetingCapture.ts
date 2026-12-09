@@ -9,6 +9,8 @@ export const capture = {
   // Card (MV-09)
   'capture.card.siteBody': 'Want {brand} to take notes? It transcribes both sides of the call and writes up what was decided.',
   'capture.card.siteAudioBody': 'Want {brand} to record it? It records both sides of the call, so you can listen back or transcribe it later.',
+  'capture.card.carryOnBody': 'You were on this call a moment ago. {brand} carries on with the notes of “{title}”, so what’s said now follows what was said before.',
+  'capture.card.carryOn': 'Carry on',
   'capture.card.record': 'Record',
   'capture.card.joinOnly': 'Just join',
   'capture.card.settings': 'Transcription settings',

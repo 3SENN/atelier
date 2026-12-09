@@ -131,7 +131,8 @@ export function MeetingCard(): ReactElement | null {
   let body: string
   switch (card.mode) {
     case 'site':
-      body = t(card.audioOnly ? 'capture.card.siteAudioBody' : 'capture.card.siteBody')
+      // MV-23: rejoined soon after its meeting ended, so recording carries on with that meeting.
+      body = card.continues ? t('capture.card.carryOnBody', { title: card.continues }) : t(card.audioOnly ? 'capture.card.siteAudioBody' : 'capture.card.siteBody')
       break
     case 'calendar':
       body = t('capture.card.calendarBody')
@@ -143,7 +144,7 @@ export function MeetingCard(): ReactElement | null {
       body = t(card.reason === 'silent' ? 'capture.card.continueSilent' : 'capture.card.continueLong')
       break
     case 'app':
-      body = t(card.audioOnly ? 'capture.card.appAudioBody' : 'capture.card.appBody')
+      body = card.continues ? t('capture.card.carryOnBody', { title: card.continues }) : t(card.audioOnly ? 'capture.card.appAudioBody' : 'capture.card.appBody')
       break
     case 'offer':
       body = t('capture.card.offerBody')
@@ -165,7 +166,7 @@ export function MeetingCard(): ReactElement | null {
   const actions: ReactElement[] = []
   switch (card.mode) {
     case 'site':
-      actions.push(button('record', t('capture.card.record'), 'primary'), button('join-only', t('capture.card.joinOnly')), button('settings', t('capture.card.settings'), 'ghost'))
+      actions.push(button('record', t(card.continues ? 'capture.card.carryOn' : 'capture.card.record'), 'primary'), button('join-only', t('capture.card.joinOnly')), button('settings', t('capture.card.settings'), 'ghost'))
       break
     case 'calendar':
       if (card.joinable) actions.push(button('record', t('capture.card.joinAndRecord'), 'primary'), button('join-only', t('capture.card.join')))
@@ -181,7 +182,7 @@ export function MeetingCard(): ReactElement | null {
       actions.push(button('continue', t('capture.card.keepRecording'), 'primary'), button('stop', t('capture.card.stopNow')))
       break
     case 'app':
-      actions.push(button('record', t(card.audioOnly ? 'capture.card.record' : 'capture.card.takeNotes'), 'primary'), button('dismiss', t('capture.card.notNow')), button('settings', t('capture.card.settings'), 'ghost'))
+      actions.push(button('record', t(card.continues ? 'capture.card.carryOn' : card.audioOnly ? 'capture.card.record' : 'capture.card.takeNotes'), 'primary'), button('dismiss', t('capture.card.notNow')), button('settings', t('capture.card.settings'), 'ghost'))
       break
     case 'offer':
       // ST-77: asked once; No thanks leaves Meetings off (Settings › Features still turns it on).

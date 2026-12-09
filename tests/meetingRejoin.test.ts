@@ -10,8 +10,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CONTINUE_WITHIN_MS, type ContinuationCandidate, type MeetingDetail } from '@shared/meetings'
 import type { TranscriptionSettings } from '@shared/speech'
 import { createFakeBroker } from '../src/main/speech/fake'
-import { continuationFor, type ContinuationStart } from '../src/main/meetings/capture/continuation'
+import { cardStart, type CardEntry } from '../src/main/meetings/capture/cards'
+import { Rejoins, continuationFor, type ContinuationStart } from '../src/main/meetings/capture/continuation'
 import { Recorder } from '../src/main/meetings/capture/recorder'
+import { SeenKeys } from '../src/main/meetings/capture/seen'
 import { exportMeeting, meetingMarkdown, stretchPath } from '../src/main/meetings/export'
 import { mediaTarget } from '../src/main/meetings/media'
 import { MeetingFileStore, partFile } from '../src/main/meetings/store'
@@ -303,6 +305,119 @@ describe('the recorder continues a rejoined call', () => {
       expect(requested).toEqual([id])
     } finally {
       recorder.dispose()
+    }
+  })
+})
+
+describe('rejoining from the app’s own starts', () => {
+  const settings: TranscriptionSettings = {
+    mic: 'built-in', locale: null, secondaryLocale: null, vocabulary: '', autoSummarize: false, alertCalendar: true, alertMeetingSites: true,
+    micSensitivity: 1, systemSensitivity: 1, recordAudio: true, recordOnly: false, setupDismissed: false, alertDesktopCalls: true, desktopCallsMuted: [], engine: 'system', speakers: false,
+  }
+  const GRANTED = { microphone: 'granted', speech: 'granted', screen: 'granted' } as const
+  const cardSettings = { meetingCards: { all: false, kinds: [], sites: [] }, transcription: settings }
+
+  // The capture feature's steps (capture/index.ts): a navigation asks Rejoins for the site card and
+  // marks its key seen; Take notes starts what cardStart says; Start in Meetings goes through startFor.
+  function app() {
+    let now = T0
+    const s = store(() => now)
+    const broker = createFakeBroker({ stopResult: { durationMs: 1000, audio: { path: 'x', bytes: 100 } } })
+    const recorder = new Recorder({
+      broker,
+      store: s,
+      summarizer: { request: async () => undefined, pending: () => [] },
+      transcription: () => settings,
+      systemLocale: () => 'en-GB',
+      appInView: () => true,
+      notify: () => undefined,
+      transcribed: () => undefined,
+      now: () => now,
+    })
+    const seen = new SeenKeys(null)
+    const rejoins = new Rejoins({ recent: (t) => s.recent(t), now: () => now })
+    const navigate = (url: string, tabId = 'tab-1'): CardEntry | null => {
+      const card = rejoins.siteCard({ url, agentControlled: false, recording: recorder.isLive(), available: true, permissions: GRANTED, seen: (k) => seen.has(k, now), settings: cardSettings })
+      if (!card) return null
+      seen.add(card.key, { now })
+      return { id: 'card', payload: card.payload, tabId, url, key: card.key }
+    }
+    const takeNotes = (entry: CardEntry): Promise<string> => recorder.start(cardStart(entry))
+    const talk = (text: string): void => broker.emit({ type: 'final', source: 'system', text, startMs: 0, endMs: 1000 })
+    return { s, recorder, rejoins, navigate, takeNotes, talk, wait: (ms: number) => void (now += ms) }
+  }
+
+  it('offers the card again on a rejoined call, and taking notes carries on with the meeting', async () => {
+    const a = app()
+    try {
+      const card = a.navigate(MEET)
+      expect(card?.payload).toMatchObject({ mode: 'site' })
+      expect(card?.payload.continues).toBeUndefined()
+      const id = await a.takeNotes(card!)
+      a.talk('Shall we start?')
+      a.wait(60_000)
+      await a.recorder.stop()
+
+      // Back in the call three minutes later: the card is offered again, to carry on.
+      a.wait(3 * 60_000)
+      const again = a.navigate(MEET)
+      expect(again?.payload).toMatchObject({ mode: 'site', continues: 'Google Meet' })
+      expect(await a.takeNotes(again!)).toBe(id)
+      a.talk('Sorry, I dropped.')
+      a.wait(30_000)
+      await a.recorder.stop()
+      expect(a.s.list()).toHaveLength(1)
+      expect(a.s.get(id)?.segments.map((x) => x.text)).toEqual(['Shall we start?', 'Sorry, I dropped.'])
+
+      // Moving around the call doesn't ask again for the same end, and a call long gone gets no card.
+      a.wait(60_000)
+      a.navigate(MEET)
+      expect(a.navigate(MEET)).toBeNull()
+      a.wait(11 * 60_000)
+      expect(a.navigate(MEET)).toBeNull()
+    } finally {
+      a.recorder.dispose()
+    }
+  })
+
+  it('offers to carry on with a desktop app’s call of the same title, once, under the name it has now', () => {
+    const s = store(() => T0 + 2 * 60_000)
+    const m = s.create({ kind: 'meeting', title: 'Zoom call', url: null, provider: 'zoom', locale: 'en-US', startedAt: T0 - 60_000, recordAudio: true })
+    s.appendSegment(m.id, { source: 'mic', text: 'Hello.', startMs: 0, endMs: 1000 })
+    s.finish(m.id, { endedAt: T0, durationMs: 60_000, audio: null, status: 'transcribed' })
+    s.setSummary(m.id, { title: 'Budget review', summary: 's', takeaways: [], decisions: [], actionItems: [], participants: [] })
+    const rejoins = new Rejoins({ recent: (t) => s.recent(t), now: () => T0 + 2 * 60_000 })
+    const card = (callId: string, title = 'Zoom call') =>
+      rejoins.appCard({ app: 'zoom', callId, title, recording: false, available: true, permissions: GRANTED, seen: () => false, settings: cardSettings })?.payload
+    expect(card('c1', 'Teams call')).toMatchObject({ mode: 'app' })
+    expect(card('c1', 'Teams call')?.continues).toBeUndefined()
+    expect(card('c2')).toMatchObject({ mode: 'app', continues: 'Budget review' })
+    expect(card('c3')?.continues).toBeUndefined()
+  })
+
+  it('Start in Meetings carries on with the call open in a tab, and starts anew without one', async () => {
+    const a = app()
+    try {
+      const id = await a.takeNotes(a.navigate(MEET)!)
+      a.talk('First part.')
+      a.wait(60_000)
+      await a.recorder.stop()
+
+      a.wait(2 * 60_000)
+      const tabs = [{ id: 'tab-0', url: 'https://example.com/' }, { id: 'tab-1', url: `${MEET}?authuser=0` }]
+      const options = a.rejoins.startFor({ kind: 'meeting' }, tabs)
+      expect(options).toMatchObject({ kind: 'meeting', tabId: 'tab-1', url: `${MEET}?authuser=0` })
+      expect(await a.recorder.start(options)).toBe(id)
+      await a.recorder.stop()
+
+      // A voice recording, or no call open, is a new one.
+      expect(a.rejoins.startFor({ kind: 'recording' }, tabs)).toEqual({ kind: 'recording' })
+      a.wait(60_000)
+      const fresh = await a.recorder.start(a.rejoins.startFor({ kind: 'meeting' }, [{ id: 'tab-0', url: 'https://example.com/' }]))
+      expect(fresh).not.toBe(id)
+      await a.recorder.stop()
+    } finally {
+      a.recorder.dispose()
     }
   })
 })

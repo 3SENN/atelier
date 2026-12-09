@@ -10,6 +10,7 @@ import {
   detectMeeting,
   missingPermissions,
   type CalendarEvent,
+  type CaptureStartOptions,
   type CardAction,
   type CardPayload,
   type MeetingCardKind,
@@ -109,22 +110,26 @@ export interface SiteCardInput {
   seen(key: string): boolean
   settings: CardSettings
   smoke?: boolean
+  /** MV-23: the title of a meeting on this call that ended moments ago; the card offers to carry on with it, even on a call that had its card. */
+  continues?: string | null
 }
 
 /** The card a navigation to `url` should queue, with the meeting key to mark seen, or null. */
 export function siteCardFor(input: SiteCardInput): { key: string; payload: CardPayload } | null {
   const meeting = detectMeeting(input.url, { smoke: input.smoke })
   if (!meeting || input.agentControlled || input.recording || !input.available) return null
-  if (!input.settings.transcription.alertMeetingSites || input.seen(meeting.key)) return null
+  const { missing, canRecord, audioOnly } = cardReadiness(input.permissions, input.settings.transcription)
+  // Recording audio only never continues a transcribed meeting, so it has nothing to carry on.
+  const continues = !audioOnly && input.continues ? input.continues : null
+  if (!input.settings.transcription.alertMeetingSites || (input.seen(meeting.key) && !continues)) return null
   const host = hostOf(input.url)
   const title = cleanTitle(input.title, meeting.title)
-  const { missing, canRecord, audioOnly } = cardReadiness(input.permissions, input.settings.transcription)
   if (missing.length > 0 && cardAllowed('permissions', host, input.settings)) {
     return { key: meeting.key, payload: { mode: 'permissions', provider: meeting.provider, title, host, missing, canRecord, ...(audioOnly ? { audioOnly } : {}) } }
   }
   // Muted permission reminders fall back to the ordinary card; recording then reports what is missing.
   if (!cardAllowed('site', host, input.settings)) return null
-  return { key: meeting.key, payload: { mode: 'site', provider: meeting.provider, title, host, ...(audioOnly ? { audioOnly } : {}) } }
+  return { key: meeting.key, payload: { mode: 'site', provider: meeting.provider, title, host, ...(audioOnly ? { audioOnly } : {}), ...(continues ? { continues } : {}) } }
 }
 
 /**
@@ -267,6 +272,11 @@ export class CardQueue {
   }
 }
 
+/** What taking notes from a call site's card starts: that call (its tab and address), so a rejoined one carries on (MV-23). */
+export function cardStart(entry: Pick<CardEntry, 'tabId' | 'url' | 'payload'>): CaptureStartOptions {
+  return { kind: 'meeting', tabId: entry.tabId ?? undefined, url: entry.url ?? undefined, title: entry.payload.title || undefined, ...(entry.payload.audioOnly ? { audioOnly: true } : {}) }
+}
+
 // ── desktop calls ──
 
 export interface AppCardInput {
@@ -282,6 +292,8 @@ export interface AppCardInput {
   permissions: SpeechPermissions | null
   seen(key: string): boolean
   settings: CardSettings
+  /** MV-23: the title of a meeting on the same app and call that ended moments ago; the card offers to carry on with it. */
+  continues?: string | null
 }
 
 /** The key a desktop call's card is queued and remembered under. */
@@ -299,7 +311,8 @@ export function appCardFor(input: AppCardInput): { key: string; payload: CardPay
   if (missing.length > 0 && cardAllowed('permissions', null, input.settings)) {
     return { key, payload: { mode: 'permissions', provider, title, host: null, missing, canRecord, app: input.app, ...(audioOnly ? { audioOnly } : {}) } }
   }
-  return { key, payload: { mode: 'app', provider, title, host: null, app: input.app, ...(input.eventStartsAt ? { startsAt: input.eventStartsAt } : {}), ...(audioOnly ? { audioOnly } : {}) } }
+  const continues = !audioOnly && input.continues ? input.continues : null
+  return { key, payload: { mode: 'app', provider, title, host: null, app: input.app, ...(input.eventStartsAt ? { startsAt: input.eventStartsAt } : {}), ...(audioOnly ? { audioOnly } : {}), ...(continues ? { continues } : {}) } }
 }
 
 /** The transcription patch for a mute action on a desktop call's card, or null when it isn't one. */

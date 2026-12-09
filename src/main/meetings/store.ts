@@ -591,7 +591,7 @@ export class MeetingFileStore extends EventEmitter<{ changed: [id: string]; live
     const out: ContinuationCandidate[] = []
     for (const { meta: m } of this.#entries.values()) {
       if (m.endedAt === null || now - m.endedAt > CONTINUE_WITHIN_MS || m.endedAt > now) continue
-      out.push({ id: m.id, kind: m.kind, title: m.startTitle, provider: m.provider, url: m.url, status: m.status, endedAt: m.endedAt, audioOnly: m.audioOnly })
+      out.push({ id: m.id, kind: m.kind, title: m.startTitle, name: m.title, provider: m.provider, url: m.url, status: m.status, endedAt: m.endedAt, audioOnly: m.audioOnly })
     }
     return out
   }

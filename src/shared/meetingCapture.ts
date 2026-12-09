@@ -218,6 +218,8 @@ export interface CardPayload {
   app?: DesktopCallAppId
   /** Recording would be audio only (Record audio only is chosen, or Speech Recognition is off): the card offers to record, not to take notes. */
   audioOnly?: boolean
+  /** site and app modes (MV-23): the call was rejoined soon after its meeting ended; recording carries on with that meeting, titled this. */
+  continues?: string
 }
 
 /** A permissions card that can still record: what recording without the missing ones gives you. */

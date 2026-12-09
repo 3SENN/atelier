@@ -148,6 +148,8 @@ export interface ContinuationCandidate {
   kind: MeetingKind
   /** The title the meeting started with (a summary may have renamed it since). */
   title: string
+  /** What it is called now, for a card offering to carry on with it. */
+  name?: string
   provider: MeetingProvider | null
   url: string | null
   status: MeetingStatus

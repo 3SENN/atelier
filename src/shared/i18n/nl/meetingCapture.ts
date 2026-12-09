@@ -10,6 +10,8 @@ import type { Dutch } from './types'
 export const capture = {
   'capture.card.siteBody': 'Wil je dat {brand} notities maakt? Het schrijft beide kanten van het gesprek uit en vat samen wat er besloten is.',
   'capture.card.siteAudioBody': 'Wil je dat {brand} het opneemt? Het neemt beide kanten van het gesprek op, zodat je het terug kunt luisteren of later kunt transcriberen.',
+  'capture.card.carryOnBody': 'Je zat net nog in dit gesprek. {brand} gaat verder met de notities van ‘{title}’, zodat wat nu gezegd wordt aansluit op wat eerder gezegd is.',
+  'capture.card.carryOn': 'Ga verder',
   'capture.card.record': 'Neem op',
   'capture.card.joinOnly': 'Alleen deelnemen',
   'capture.card.settings': 'Transcriptie-instellingen',

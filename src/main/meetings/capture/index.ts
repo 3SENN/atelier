@@ -32,10 +32,11 @@ import { log } from '../../log'
 import { notifications } from '../../notifications'
 import { onSessionEnd } from '../../system/sessionEnd'
 import type { Tab } from '../../tabs'
-import { CALENDAR_LEAD_MS, CardQueue, appCardFor, appMutePatch, calendarCardsFor, callKey, continueCard, mutePatch, offerCardFor, siteCardFor, type CardEntry } from './cards'
+import { CALENDAR_LEAD_MS, CardQueue, appMutePatch, calendarCardsFor, callKey, cardStart, continueCard, mutePatch, offerCardFor, type CardEntry } from './cards'
 import { CALL_EVENT_AHEAD_MS, CALL_TIMING, DesktopCallWatcher, SMOKE_CALL_TIMING, calendarEventForCall, callTitle, type DesktopCall } from './desktopCalls'
 import { quitSaver } from './quitSave'
 import { CONTINUE_COUNTDOWN_MS, Recorder } from './recorder'
+import { Rejoins } from './continuation'
 import { SeenKeys } from './seen'
 import { WidgetVisibility, originInView, widgetWanted, type OriginView } from './widget'
 import { fixScreenBlocked } from '../../voice/atelierNav'
@@ -195,6 +196,24 @@ export function setupMeetingCapture(ctx: AppContext, deps: { broker: SpeechBroke
     warn: (message, data) => log.warn('meeting-capture', message, data),
   })
 
+  // MV-23: a call rejoined soon after its meeting ended carries on with that meeting, from its card or Start in Meetings.
+  const rejoins = new Rejoins({ recent: (now) => deps.store.recent?.(now) ?? [], now: () => Date.now(), smoke: ctx.smoke })
+  /** The web pages open in tabs (not Atelier's own pages, nor tabs an agent drives), for Start in Meetings to find the call. */
+  const openWebTabs = (): Array<{ id: string; url: string }> =>
+    ctx.windows.all().flatMap((win) => {
+      if (win.window.isDestroyed()) return []
+      return win.tabs.all().flatMap((tab) => {
+        if (tab.internalUrl || tab.agentControlled) return []
+        let url = tab.requestedUrl
+        try {
+          url = tab.view.webContents.getURL() || url
+        } catch {
+          // A tab going away has only the address it asked for.
+        }
+        return url ? [{ id: tab.id, url }] : []
+      })
+    })
+
   // ── the meeting card (MV-09) ──
 
   let hidingCard = false
@@ -231,7 +250,7 @@ export function setupMeetingCapture(ctx: AppContext, deps: { broker: SpeechBroke
       url = null
     }
     try {
-      await recorder.start({ kind: 'meeting', tabId: tabId ?? undefined, url: url ?? undefined, title: entry.payload.title || undefined, ...(entry.payload.audioOnly ? { audioOnly: true } : {}) })
+      await recorder.start(cardStart({ ...entry, tabId, url }))
     } catch (err) {
       log.warn('meeting-capture', 'Starting from the meeting card failed', { error: err instanceof Error ? err.message : String(err) })
       ctx.notify({ category: 'meetings', title: mainT('capture.notify.startFailedTitle'), body: errorText(err), target: 'atelier://settings/transcription' })
@@ -516,7 +535,8 @@ export function setupMeetingCapture(ctx: AppContext, deps: { broker: SpeechBroke
     const permissions = await deps.broker.permissions().catch(() => null)
     // It may have ended while Atelier looked.
     if (!desktop.calls().some((c) => c.id === call.id)) return
-    const card = appCardFor({
+    // The same app and call title again soon after its meeting ended: the card carries on with it (MV-23).
+    const card = rejoins.appCard({
       app: call.app,
       callId: call.id,
       title: callTitle(call.app, event, (name) => mainT('capture.app.callTitle', { app: name })),
@@ -586,7 +606,9 @@ export function setupMeetingCapture(ctx: AppContext, deps: { broker: SpeechBroke
     const meeting = detectMeeting(url, { smoke: ctx.smoke })
     // A tab that left its meeting takes its card with it.
     queue.withdraw((e) => e.tabId === tab.id && e.key !== (meeting?.key ?? null) && (e.payload.mode === 'site' || e.payload.mode === 'permissions' || e.payload.mode === 'offer'))
-    if (!meeting || tab.agentControlled || recorder.isLive() || seen.has(meeting.key)) return
+    if (!meeting || tab.agentControlled || recorder.isLive()) return
+    // A call that had its card offers it again when it was rejoined soon after its meeting ended (MV-23).
+    if (seen.has(meeting.key) && !(ctx.settings.get().meetings && rejoins.find({ url }))) return
     let available = false
     try {
       available = deps.broker.status().available
@@ -602,7 +624,7 @@ export function setupMeetingCapture(ctx: AppContext, deps: { broker: SpeechBroke
       return
     }
     const permissions = available ? await deps.broker.permissions().catch(() => null) : null
-    const card = siteCardFor({
+    const card = rejoins.siteCard({
       url,
       agentControlled: tab.agentControlled,
       recording: recorder.isLive(),
@@ -667,7 +689,7 @@ export function setupMeetingCapture(ctx: AppContext, deps: { broker: SpeechBroke
     meetingCapture: {
       status: () => recorder.status(),
       // A speech failure crosses tagged with its code, so the meetings page can offer its fix.
-      start: (o) => recorder.start(o).catch((err: unknown) => Promise.reject(err instanceof SpeechError ? new Error(encodeSpeechError(err)) : err)),
+      start: (o) => recorder.start(rejoins.startFor(o, openWebTabs())).catch((err: unknown) => Promise.reject(err instanceof SpeechError ? new Error(encodeSpeechError(err)) : err)),
       stop: () => recorder.stop(),
       pause: () => recorder.pause('user'),
       resume: () => recorder.resume('user'),
