@@ -65,6 +65,8 @@ export interface BridgeDeps {
   targetFor(sender: WebContents, ctx: PackContext): WebContents | null
   /** Whether the sender is the pack's tool host (only it may serve tools). */
   isToolHost(sender: WebContents): boolean
+  /** Whether the sender is a tool host running a background job now: nobody is there to answer a question. */
+  inJob?(sender: WebContents): boolean
   storage: { read(ctx: PackContext): Record<string, unknown>; write(ctx: PackContext, data: Record<string, unknown>): void }
   log(ctx: PackContext, line: Omit<PackLogLine, 'at'>): void
   notify(ctx: PackContext, n: { title: string; body: string }): void
@@ -701,6 +703,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
       case 'assets.active':
         return deps.plugin.assets(sender, ctx, args[0] as string)
       case 'permissions.request':
+        if (deps.inJob?.(sender)) return refuse(ctx, op, 'A background job can’t ask for permissions: nobody is there to answer. Ask from the app’s page, and check with atelier.permissions.has here.')
         return deps.plugin.request(sender, ctx, args[0] as PackOptionalPermissions)
       case 'permissions.has':
         return deps.plugin.has?.(ctx, args[0] as PackOptionalPermissions) ?? { granted: false }
@@ -853,6 +856,35 @@ export interface PackFetchInit {
   maxBytes?: number
   /** Which account of a sign-in with accounts "many" the token is for (an id from atelier.auth.status); the first when left out. */
   account?: string
+}
+
+/**
+ * Questions about websites (anyHost) a pack may put to the person: one at a
+ * time, and after the person says no `max` times, none until they open the
+ * pack again. With any host to name, a refusal of one set can't stop a pack
+ * from asking about the next one, so this does.
+ */
+export class WebsiteAsks {
+  readonly #open = new Set<string>()
+  readonly #refused = new Map<string, number>()
+  constructor(readonly max = 3) {}
+
+  /** Whether the pack may ask now; when it may, the question counts as open until `end`. */
+  start(packId: string): boolean {
+    if (this.#open.has(packId) || (this.#refused.get(packId) ?? 0) >= this.max) return false
+    this.#open.add(packId)
+    return true
+  }
+
+  end(packId: string, granted: boolean): void {
+    this.#open.delete(packId)
+    if (!granted) this.#refused.set(packId, (this.#refused.get(packId) ?? 0) + 1)
+  }
+
+  /** The person opened the pack: it may ask again. */
+  reset(packId: string): void {
+    this.#refused.delete(packId)
+  }
 }
 
 /** Whether an address is on a website the person allowed under anyHost: that exact host, http or https, its usual port, no credentials. */

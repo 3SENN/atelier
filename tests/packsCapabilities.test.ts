@@ -18,7 +18,7 @@ vi.mock('electron', () => ({
 
 import { NO_PACK_PERMISSIONS, PACK_API, PACK_JOB_LIMITS, PACK_LIMITS, PACK_MANIFEST_FILE, describeOptional, describePackPermissions, permissionDiff, publicHostProblem, type PackManifest } from '@shared/packs'
 import { authorizeUrl } from '../src/main/connectors/oauth'
-import { createBridge, packFetch, siteAllowed, type BridgeDeps, type PackContext, type PackFetchInit } from '../src/main/packs/bridge'
+import { WebsiteAsks, createBridge, packFetch, siteAllowed, type BridgeDeps, type PackContext, type PackFetchInit } from '../src/main/packs/bridge'
 import { requestRefusal } from '../src/main/packs/connections'
 import type { WebContents } from 'electron'
 import { PackJobs, readAnswer } from '../src/main/packs/jobs'
@@ -142,6 +142,48 @@ describe('websites the person names (anyHost)', () => {
     expect(headersFor).not.toHaveBeenCalled()
     expect(siteFetch.mock.calls[0]?.[1]).toMatchObject({ headers: { 'X-A': '1' } })
     await expect(packFetch({ url: 'https://other.example.nl/', init: {}, network: ['api.example.com'], sites: ['shop.example.nl'], siteFetch, doFetch: doFetch as unknown as typeof fetch, refuse })).rejects.toThrow(/not in this pack/)
+  })
+
+  it('asks about websites one question at a time, and stops after a few refusals until the pack is opened again', () => {
+    const asks = new WebsiteAsks(3)
+    expect(asks.start('seo')).toBe(true)
+    expect(asks.start('seo')).toBe(false)
+    expect(asks.start('other')).toBe(true)
+    asks.end('other', true)
+    asks.end('seo', false)
+    for (let i = 0; i < 2; i++) {
+      expect(asks.start('seo')).toBe(true)
+      asks.end('seo', false)
+    }
+    // Three times no: a pack naming one new site after another gets no more questions.
+    expect(asks.start('seo')).toBe(false)
+    expect(asks.start('other')).toBe(true)
+    asks.end('other', true)
+    asks.reset('seo')
+    expect(asks.start('seo')).toBe(true)
+  })
+
+  it('lets no background job ask the person anything', async () => {
+    const check = validatePack(pack(manifest({ optionalPermissions: { anyHost: true } })))
+    if (!check.ok) throw new Error(check.problems.join('; '))
+    const ctx: PackContext = { packId: 'web-pack', mode: 'installed', manifest: check.pack.manifest }
+    const request = vi.fn(async () => ({ granted: true }))
+    const job = {} as WebContents
+    const page = {} as WebContents
+    const deps = {
+      contextOf: () => ctx,
+      targetFor: () => null,
+      isToolHost: (s: WebContents) => s === job,
+      inJob: (s: WebContents) => s === job,
+      storage: { read: () => ({}), write: vi.fn() },
+      log: vi.fn(),
+      installedGrants: () => null,
+      plugin: { request },
+    } as unknown as BridgeDeps
+    const bridge = createBridge(deps)
+    await expect(bridge.run(job, ctx, 'permissions.request', [{ network: ['shop.example.nl'] }])).rejects.toThrow(/background job can’t ask/)
+    expect(request).not.toHaveBeenCalled()
+    await expect(bridge.run(page, ctx, 'permissions.request', [{ network: ['shop.example.nl'] }])).resolves.toEqual({ granted: true })
   })
 
   it('reaches a granted site over plain http too, while a host from the list stays https', async () => {

@@ -93,7 +93,7 @@ import { readFile as readFileAsync, writeFile as writeFileAsync } from 'node:fs/
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { appRoot } from '../resources'
 import { languageName } from '../translate/engines'
-import { createBridge, type AiRequest, type AiTurn, type Bridge, type FilesOp, type PackContext, type ServerOp, type WorldsOp } from './bridge'
+import { WebsiteAsks, createBridge, type AiRequest, type AiTurn, type Bridge, type FilesOp, type PackContext, type ServerOp, type WorldsOp } from './bridge'
 import { LocalServers, type ServerIndicator } from './localServers'
 import { compileReleased, type PackFiles } from './manifest'
 import { createPackSandbox, isTrial, toolHostHtml, toolHostScript, type PackMode, type PackSandbox } from './sandbox'
@@ -458,6 +458,7 @@ export class PacksRuntime {
       contextOf: (sender) => this.#contextOf(sender),
       targetFor: (sender, ctx) => this.#targetFor(sender, ctx),
       isToolHost: (sender) => this.tools.isHost(sender),
+      inJob: (sender) => this.tools.runningJob(sender),
       storage: {
         read: (ctx) => (isTrial(ctx.mode) ? (this.#testStorage.get(`${ctx.mode}:${ctx.packId}`) ?? {}) : this.#store.storage(ctx.packId)),
         write: (ctx, data) => {
@@ -2012,10 +2013,12 @@ Say it in ${languageName(language)}.`
   }
 
   readonly #denied = new Map<string, number>()
+  readonly #websiteAsks = new WebsiteAsks()
 
   /** The person opened or turned on a pack again: a permission it was refused may be asked for again. */
   allowAskingAgain(packId: string): void {
     for (const key of [...this.#denied.keys()]) if (key.startsWith(`${packId}\u0000`)) this.#denied.delete(key)
+    this.#websiteAsks.reset(packId)
   }
 
   /** The packs a pack waits for that aren't here or on, by id. */
@@ -2077,11 +2080,21 @@ Say it in ${languageName(language)}.`
     // A refusal holds for the rest of the session, so a pack can't ask in a loop.
     const key = `${ctx.packId}\u0000${JSON.stringify(missing)}`
     if (this.#denied.has(key)) return { granted: false }
+    // Websites: one question at a time, and none after a few refusals until the pack is opened again.
+    if (websites.length && !this.#websiteAsks.start(ctx.packId)) {
+      this.#store.log(ctx.packId, { level: 'info', source: 'bridge', message: 'permissions.request: not asked (websites refused too often, or a question is open)' })
+      return { granted: false }
+    }
     const lines = [
       ...(websites.length ? [mainT('packs.ask.hosts', { sites: websites.join(', '), count: websites.length })] : []),
       ...describeOptional(pack.manifest, listedMissing).map((l) => mainT(l.key, l.vars)),
     ]
-    const yes = await this.permissionPrompt({ packName: pack.manifest.name, lines, contents: sender })
+    let yes = false
+    try {
+      yes = await this.permissionPrompt({ packName: pack.manifest.name, lines, contents: sender })
+    } finally {
+      if (websites.length) this.#websiteAsks.end(ctx.packId, yes)
+    }
     if (!yes) {
       this.#denied.set(key, Date.now())
       this.#store.log(ctx.packId, { level: 'info', source: 'bridge', message: 'permissions.request: not allowed' })

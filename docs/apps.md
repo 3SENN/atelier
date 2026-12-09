@@ -1188,7 +1188,7 @@ messages from main on the same bridge.
 | `atelier.companion.draft(text)` | `permissions.companion`: right after a click, opens the person's companion beside the app with the text in a new chat's composer, marked as from the pack; never sends, never reads a chat; up to 4,000 characters, 5 a minute; see [packs.md](packs.md) › Questions for your companion |
 | `fetch`, `WebSocket`, `EventSource`, images to your own hosts | the host in `network` (normal CORS; the origin is `atelier-pack://<pack id>`) |
 | `atelier.fetch(url, init)` | the host in `network`, or a website the person allowed under `anyHost` (from main: no CORS, no cookies; `maxBytes` up to 16 MB, `timeout` up to 120 s, `redirect: 'manual'`, the answer's `ms`; `account` picks one account of a sign-in with `accounts: "many"`) |
-| `atelier.permissions.request(asked)`, `has(asked)` | `optionalPermissions` (`network` may name websites the person types when the manifest sets `anyHost`; see [packs.md](packs.md) › Websites you name) |
+| `atelier.permissions.request(asked)`, `has(asked)` | `optionalPermissions` (`network` may name websites the person types when the manifest sets `anyHost`; see [packs.md](packs.md) › Websites you name). A background job can't `request`, only check with `has` |
 | `atelier.render(url, { timeout, device })` | `permissions.render`: the page's HTML once its scripts ran, in a hidden browser without the person's sign-ins; see [packs.md](packs.md) › Rendering pages |
 | `atelier.jobs.run(id?)` | a job in `contributes.jobs`; see [packs.md](packs.md) › Background jobs |
 | `atelier.env.NAME` | – (the manifest's `env`; a linked folder's `.env` while you develop) |

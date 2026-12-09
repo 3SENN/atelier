@@ -120,6 +120,24 @@ describe('tool hosts', () => {
     tools.dispose()
   })
 
+  it('says when it is running a background job, and only then', async () => {
+    const tools = host()
+    const job = tools.call(ctx('alpha'), 'job:checks', {}, opts())
+    const win = fake.windows[0] as Win
+    ready(win)
+    await flush()
+    expect(tools.runningJob(win.webContents as never)).toBe(true)
+    await answer(win)
+    await job
+    expect(tools.runningJob(win.webContents as never)).toBe(false)
+    const call = tools.call(ctx('alpha'), 'svc:seo-audit#check_page', {}, opts())
+    await flush()
+    expect(tools.runningJob(win.webContents as never)).toBe(false)
+    await answer(win)
+    await call
+    tools.dispose()
+  })
+
   it('keeps a few open at once, closing the one used longest ago that has nothing to do', async () => {
     const tools = host({ maxHosts: 2 })
     for (const id of ['alpha', 'beta']) {

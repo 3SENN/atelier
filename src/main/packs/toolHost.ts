@@ -29,6 +29,8 @@ interface Host {
   failReady(err: Error): void
   queue: Promise<unknown>
   target: WebContents | null
+  /** The call running now (a tool's name, `svc:…` or `job:…`), or null. */
+  running: string | null
   pending: Map<string, (outcome: ToolOutcome) => void>
   idle: ReturnType<typeof setTimeout> | null
   /** The page's latest console error, for a host that won't start. */
@@ -88,6 +90,11 @@ export class PackToolHost {
     return this.#byContents.has(contents.id)
   }
 
+  /** Whether this tool host is running one of its pack's background jobs right now: nobody is there to answer a question. */
+  runningJob(contents: WebContents): boolean {
+    return this.#byContents.get(contents.id)?.running?.startsWith('job:') === true
+  }
+
   /** The page the current call on this host acts on. */
   targetFor(contents: WebContents): WebContents | null {
     return this.#byContents.get(contents.id)?.target ?? null
@@ -111,7 +118,7 @@ export class PackToolHost {
       failReady = reject
     })
     ready.catch(() => undefined)
-    const host: Host = { key, ctx, win, ready, markReady, failReady, queue: Promise.resolve(), target: null, pending: new Map(), idle: null, lastError: null, busy: 0, usedAt: Date.now() }
+    const host: Host = { key, ctx, win, ready, markReady, failReady, queue: Promise.resolve(), target: null, running: null, pending: new Map(), idle: null, lastError: null, busy: 0, usedAt: Date.now() }
     const id = win.webContents.id
     this.#hosts.set(key, host)
     this.#byContents.set(id, host)
@@ -194,6 +201,7 @@ export class PackToolHost {
       }
       if (host.win.isDestroyed()) return { ok: false, error: 'The pack’s tool host stopped.' }
       host.target = options.target
+      host.running = tool
       const callId = randomUUID()
       const started = Date.now()
       const outcome = await new Promise<ToolOutcome>((resolve) => {
@@ -212,6 +220,7 @@ export class PackToolHost {
         host.win.webContents.send(PACK_IPC.toolCall, message)
       })
       host.target = null
+      host.running = null
       this.#deps.log(ctx, { level: outcome.ok ? 'info' : 'warn', source: `tool:${tool}`, message: outcome.ok ? `ok in ${Date.now() - started} ms` : `failed: ${outcome.error}` })
       return outcome
     }

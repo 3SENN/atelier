@@ -310,6 +310,9 @@ const { granted } = await atelier.permissions.request({ network: ['shop.example.
   of them. A new version keeps them only while it still asks for `anyHost`.
 - `atelier.permissions.has({ network: [...] })` says whether they are allowed
   already, without asking.
+- It asks one question at a time, and after you say no three times it asks
+  no more until you open the pack again. A background job never asks
+  (nobody is there to answer): it checks with `has`.
 
 ### Rendering pages
 
