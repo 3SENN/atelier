@@ -8,6 +8,7 @@ import { HOLD_PREFIX, SHORTCUTS, formatKeys } from '@shared/shortcuts'
 import { CommandRegistry } from '../src/main/commands'
 import { EDGE_DWELL_MS, EDGE_OUTSIDE_PX, EDGE_POLL_MS, EDGE_ZONE_PX, EdgeRevealPoller, KeyStateMachine, NUMBER_HINTS_MS, RECENT_TABS_HOLD_MS, edgeActive, type KeyInput, type KeyTimers } from '../src/main/keyState'
 import { inputAccelerators, matchShortcut, routeShortcut, shortcuts, type RouteContext } from '../src/main/shortcuts'
+import { pageInset } from '../src/renderer/src/pageInset'
 
 // The ShortcutRouter's decisions, the key-state machine (⌘ hold,
 // ⌃Tab tap and hold) and edge reveal, all with fake timers and inputs.
@@ -333,5 +334,24 @@ describe('interceptors and command intercepts', () => {
     off()
     await reg.run('close-tab', null)
     expect(ran).toEqual(['order', 'command'])
+  })
+})
+
+describe('Rounded page (ST-27a)', () => {
+  const base = { chromeless: false, fullScreen: false, roundedPage: false, panelOpen: false, split: false }
+
+  it('keeps the page a card all the time when on, beside a chat and in split view either way', () => {
+    expect(pageInset(base)).toBe(false)
+    expect(pageInset({ ...base, roundedPage: true })).toBe(true)
+    expect(pageInset({ ...base, panelOpen: true })).toBe(true)
+    expect(pageInset({ ...base, split: true })).toBe(true)
+  })
+
+  it('leaves a full-screen window, a full-screen page and focus mode edge to edge', () => {
+    expect(pageInset({ ...base, roundedPage: true, fullScreen: true })).toBe(false)
+    // Beside a chat a full-screen window still shows the card, as it did before the setting.
+    expect(pageInset({ ...base, roundedPage: true, fullScreen: true, panelOpen: true })).toBe(true)
+    expect(pageInset({ ...base, roundedPage: true, chromeless: true })).toBe(false)
+    expect(pageInset({ ...base, chromeless: true, split: true })).toBe(false)
   })
 })

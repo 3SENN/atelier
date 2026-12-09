@@ -19,7 +19,7 @@ All notable changes to Atelier. Versions follow [semantic versioning](https://se
 - **The Studio.** Build a pack beside its Creator chat: the draft runs in a tab with its files, changes and checks, and you decide which servers it connects to.
 - **Windows updates itself.** Like the Mac, Atelier on Windows now downloads and installs its updates. Each update is signed by Atelier, and Atelier installs only an update whose signature checks out. If you have 1.9.x or older on Windows, download 1.10.0 once from the website; after that, updates come by themselves.
 - **The address bar suggests, you choose.** The address bar no longer types the rest of an address for you. A matching address shows in grey after what you typed, and Tab fills it in. Typing Chinese, Japanese or Korean, Enter and Tab now confirm what you're composing instead of opening a page.
-- **Rounded page.** Settings › Appearance › Rounded page keeps the page a rounded card with a small gap around it all the time.
+- **Rounded page.** Settings › Appearance › Rounded page keeps the page a rounded card with a small gap around it all the time. In full screen the page still fills the screen.
 - **A calmer edge reveal.** A hidden sidebar now slides out only when the pointer rests at the left edge for a moment, so passing over it no longer opens it. Turn it off in Settings › Appearance.
 - **New tab: ask or search.** Settings › Search › New tab chooses what Enter does on a new tab.
 - **Resize handles you can find.** The edges of the sidebar and the side panel now show a small grip where you can drag to make them wider or narrower, as split view already did, and they're easier to grab. The side panel's edge, which was almost impossible to grab, now has a 14 px handle.

@@ -14,6 +14,7 @@ import { AgentPanel } from './components/AgentPanel'
 import { BookmarksBar } from './components/bars/BookmarksBar'
 import { Rail as NavRail } from './components/rail/Rail'
 import { railShown } from './components/sidebar/logic/rail'
+import { pageInset } from './pageInset'
 import { useDockChoice } from './settings/dockChoice'
 import { useSpaceSnapshot } from './workspace/spaceView'
 import { ErrorBoundary } from './components/ErrorBoundary'
@@ -407,8 +408,8 @@ export function App(): ReactElement {
   // The panel stays mounted while it closes, so its frame can fold away on the layout timeline.
   const panelState = useLayerPresence(panelShown && !chromeless, MOTION.layout)
   // The page is an inset card beside a chat and in split view; flush in the sheet otherwise, unless
-  // Appearance › Rounded page keeps it a card all the time (ST-27a).
-  const inset = !chromeless && (settings.roundedPage || panelState === 'open' || split !== null)
+  // Appearance › Rounded page keeps it a card all the time (ST-27a), full screen aside.
+  const inset = pageInset({ chromeless, fullScreen: windowState.fullScreen, roundedPage: settings.roundedPage, panelOpen: panelState === 'open', split: split !== null })
   const panes: Array<{ slot: Slot; tabId: string }> = split
     ? [{ slot: 'primary', tabId: split.primaryId }, { slot: 'secondary', tabId: split.secondaryId }]
     : snapshot.activeId ? [{ slot: 'primary', tabId: snapshot.activeId }] : []
