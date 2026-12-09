@@ -272,6 +272,44 @@ describe('the broker and the local engine', () => {
     }
   })
 
+  it('falls back when the helper stops while loading the model (a crash, out of memory)', async () => {
+    const sent: HelperCommand[] = []
+    // The helper dies on a start or transcribe that carries the model; a fresh one runs without it.
+    const crash = (on: 'start' | 'transcribe'): FakeLine => ({
+      on,
+      lines: (cmd) => {
+        sent.push(cmd)
+        if ('model' in cmd && cmd.model) {
+          setImmediate(() => void spawnRef.current?.last()?.kill())
+          return []
+        }
+        return on === 'start'
+          ? [{ type: 'started', session: '$session', mode: 'dictation', onDevice: false, systemAudio: false, deviceId: null, locale: 'en-US', fallbackDevice: false }]
+          : [
+              { type: 'progress', session: '$session', fraction: 1 },
+              { type: 'stopped', session: '$session', durationMs: 1000, audio: null },
+            ]
+      },
+    })
+    const spawnRef: { current: ReturnType<typeof setup>['spawn'] | null } = { current: null }
+    const live = setup([READY, crash('start'), crash('transcribe')])
+    spawnRef.current = live.spawn
+    const session = await live.broker.begin({ purpose: 'dictation', mode: 'dictation' })
+    const heard: string[] = []
+    session.on((e) => heard.push(e.type === 'error' ? `error:${e.code}` : e.type))
+    expect(sent.filter((c) => c.cmd === 'start').map((c) => 'model' in c && Boolean(c.model))).toEqual([true, false])
+    expect(live.failed).toEqual(['speech'])
+    expect(live.broker.status().active?.id).toBe(session.id)
+    await session.stop()
+    expect(heard).not.toContain('error:helper-failed')
+
+    const events: string[] = []
+    await live.broker.transcribeFile('C:/rec/a.m4a', (e) => events.push(e.type === 'error' ? `error:${e.code}` : e.type))
+    expect(sent.filter((c) => c.cmd === 'transcribe').map((c) => 'model' in c && Boolean(c.model))).toEqual([true, false])
+    expect(live.failed).toEqual(['speech', 'speech'])
+    expect(events).toEqual(['progress', 'stopped'])
+  })
+
   it('hears a language Windows lacks with the model, and only with the model', async () => {
     // Windows offers English only; the person speaks Polish (or Windows' own language is Polish).
     const ENGLISH_ONLY: FakeLine = { on: 'locales', lines: [{ type: 'locales', system: 'pl-PL', items: [{ id: 'en-US', name: 'English (US)', onDevice: false }] }] }

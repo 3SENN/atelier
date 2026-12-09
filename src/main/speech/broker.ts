@@ -82,6 +82,9 @@ export interface SpeechBrokerHost extends SpeechBroker {
   dispose(): void
 }
 
+/** MV-19: why the model failed when the helper stopped while loading it (a crash, or this computer out of memory). */
+const HELPER_STOPPED_LOADING = 'The speech helper stopped while loading the model.'
+
 /** Telling speakers apart runs on one low-priority thread at a few times real time: the longest recording it takes (DIARIZE_MAX_MS) needs this on a slow PC. */
 const DIARIZE_TIMEOUT_MS = 60 * 60_000
 
@@ -354,11 +357,16 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
     tickers.set(s, ticker)
   }
 
-  // The helper died: the session ends with helper-failed (the link restarts it once).
+  // The helper died: the session ends with helper-failed (the link restarts it once). One that died while loading
+  // Atelier's own model (MV-19) failed to load it: the broker starts the session again on the system's engine.
   link.on('exit', () => {
     locales = null
     const s = active
-    if (s) {
+    const onFail = s ? modelPending.get(s) : undefined
+    if (s && onFail) {
+      modelPending.delete(s)
+      onFail(HELPER_STOPPED_LOADING)
+    } else if (s) {
       s.emit({ type: 'error', code: 'helper-failed', message: 'The speech helper stopped unexpectedly.', fatal: true })
       s.finish({ durationMs: s.clock.elapsed(), audio: null })
     }
@@ -497,7 +505,9 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
           (l): l is Started | Extract<HelperLine, { type: 'error' }> => (l.type === 'started' || (l.type === 'error' && (l.fatal || (withModel !== null && l.code === 'model-failed')))) && lineSession(l) === s.id,
           startTimeoutMs,
         )
-        if (withModel) modelPending.set(s, () => undefined)
+        // A `model-failed` line, or the helper stopping before it answered, is the model failing to load.
+        let loadFailed: string | null = null
+        if (withModel) modelPending.set(s, (message) => void (loadFailed = message))
         link.send({
           cmd: 'start',
           session: s.id,
@@ -516,6 +526,7 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
         })
         const line = await started
           .catch((err: unknown) => {
+            if (loadFailed !== null) throw new SpeechError('model-failed', loadFailed)
             // No answer: ask the helper to drop it, so a late start can't hold the mic.
             send('stop')
             throw err
@@ -524,10 +535,12 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
         if (line.type === 'error') throw new SpeechError(line.code, line.message)
         return line
       }
-      const line = await startWith(model).catch((err: unknown) => {
+      const line = await startWith(model).catch(async (err: unknown) => {
         // A model that won't load: the system's engine takes over, now and until it's downloaded again.
         if (!model || !(err instanceof SpeechError) || err.code !== 'model-failed') throw err
         deps.models?.markFailed('speech', err.message)
+        // A helper that stopped while loading it is started again first.
+        await link.ensure()
         return startWith(null)
       })
       if (line.secondaryLocale) merge(s, locale, normalizeLocaleId(line.secondaryLocale), true)
@@ -613,9 +626,10 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
         })
       s.clock.start()
       if (secondary) merge(s, locale, secondary, false)
-      await run(model).catch((err: unknown) => {
+      await run(model).catch(async (err: unknown) => {
         if (!model || !(err instanceof SpeechError) || err.code !== 'model-failed') throw err
         deps.models?.markFailed('speech', err.message)
+        await link.ensure()
         return run(null)
       })
     } catch (err) {
