@@ -13,7 +13,7 @@ import { meetingMarkdown } from '../src/main/meetings/export'
 import { createSpeakerSeparation, separateSpeakers } from '../src/main/meetings/speakers'
 import { MeetingFileStore } from '../src/main/meetings/store'
 import { FileMeetingSummarizer } from '../src/main/meetings/summarize'
-import { speakersView, transcriptGroups, transcriptRuns, voiceHue } from '../src/renderer/src/meetings/logic'
+import { offerModel, speakersView, transcriptGroups, transcriptRuns, voiceHue } from '../src/renderer/src/meetings/logic'
 
 // Who said what (MV-20) in the meetings library: the helper's turns go on
 // the others' lines per stretch of audio, numbering on after a rejoin; the
@@ -253,6 +253,54 @@ describe('what the page says beside the voices', () => {
     const r2 = s.resume(other, T0 + 60_000)
     s.finish(other, { endedAt: T0 + 2 * 60_000, durationMs: 20_000, audio: { path: r2!.audioPath, bytes: 50 }, status: 'transcribed' })
     expect(speakersView(s.get(other)!, DIARIZE_MAX_MS).offer).toBe(true)
+  })
+})
+
+describe('offering the speaker models on a meeting’s page', () => {
+  function steps(o: { state?: string; after?: string; fail?: boolean; yes?: boolean; here?: boolean } = {}) {
+    const did: string[] = []
+    let state = o.state ?? 'absent'
+    return {
+      did,
+      steps: {
+        model: async () => (o.here === false ? null : { state, bytes: 40_000_000 }),
+        confirm: async (bytes: number) => {
+          did.push(`confirm ${bytes}`)
+          return o.yes !== false
+        },
+        download: async () => {
+          did.push('download')
+          if (o.fail) throw new Error('The download failed.')
+          state = o.after ?? 'ready'
+        },
+        enable: async () => void did.push('enable'),
+      },
+    }
+  }
+
+  it('turns the setting on only once the models are here', async () => {
+    const ok = steps()
+    expect(await offerModel(ok.steps)).toBe('ready')
+    expect(ok.did).toEqual(['confirm 40000000', 'download', 'enable'])
+  })
+
+  it('leaves the setting off when the download fails or is cancelled', async () => {
+    const failed = steps({ fail: true })
+    await expect(offerModel(failed.steps)).rejects.toThrow(/failed/)
+    expect(failed.did).toEqual(['confirm 40000000', 'download'])
+    const cancelled = steps({ after: 'absent' })
+    expect(await offerModel(cancelled.steps)).toBe('missing')
+    expect(cancelled.did).not.toContain('enable')
+  })
+
+  it('asks nothing when they are here already, and downloads nothing when declined or unavailable', async () => {
+    const here = steps({ state: 'ready' })
+    expect(await offerModel(here.steps)).toBe('ready')
+    expect(here.did).toEqual(['enable'])
+    const no = steps({ yes: false })
+    expect(await offerModel(no.steps)).toBe('declined')
+    expect(no.did).toEqual(['confirm 40000000'])
+    expect(await offerModel(steps({ here: false }).steps)).toBe('unavailable')
   })
 })
 

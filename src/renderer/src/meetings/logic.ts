@@ -165,6 +165,37 @@ export function partToTranscribe(m: Pick<MeetingDetail, 'parts' | 'status'>): { 
   return part?.audioOnly ? { at: part.at, reason: part.audioOnly } : null
 }
 
+export interface ModelOfferSteps {
+  /** The model's state and download size now; null where this computer can't run it. */
+  model(): Promise<{ state: string; bytes: number } | null>
+  /** Asks once, with the size, before anything downloads. */
+  confirm(bytes: number): Promise<boolean>
+  /** Downloads it; resolves when done or cancelled, rejects when it failed. */
+  download(): Promise<void>
+  /** Turns its setting on: only once the model is here. */
+  enable(): Promise<unknown>
+  downloading?(): void
+}
+
+/**
+ * A model offered on a meeting's page (Tell speakers apart, Transcribe on this computer): asks with its
+ * size, downloads it, and turns its setting on only once it's here, so a download that failed or was
+ * cancelled leaves the setting as it was. 'ready': on, and the page goes on with it.
+ */
+export async function offerModel(steps: ModelOfferSteps): Promise<'unavailable' | 'declined' | 'missing' | 'ready'> {
+  const model = await steps.model()
+  if (!model) return 'unavailable'
+  if (model.state !== 'ready') {
+    if (!(await steps.confirm(model.bytes))) return 'declined'
+    steps.downloading?.()
+    await steps.download()
+    // Cancelled from Settings: nothing to turn on yet.
+    if ((await steps.model())?.state !== 'ready') return 'missing'
+  }
+  await steps.enable()
+  return 'ready'
+}
+
 /** The transcribe action's label: the first time for audio only, again after a failure. */
 export function transcribeLabel(status: MeetingStatus): MessageKey {
   return status === 'recorded' ? 'meetings.row.transcribe' : 'meetings.row.retranscribe'

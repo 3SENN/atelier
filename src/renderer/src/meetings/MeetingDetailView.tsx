@@ -21,7 +21,7 @@ import { SummaryCard, TemplatePicker } from './SummaryCard'
 import { SpeakerLabels, Transcript } from './Transcript'
 import { askAboutMeeting, attachToChat, deleteMeeting, exportMeetingFile, retranscribeMeeting, summarizeMeeting } from './actions'
 import { useCaptureStatus, useMeetingDetail } from './hooks'
-import { appendNotes, audioStretches, clock, partToTranscribe, rowActions, statusBadge, stretchAt, transcribeLabel } from './logic'
+import { appendNotes, audioStretches, clock, offerModel, partToTranscribe, rowActions, statusBadge, stretchAt, transcribeLabel } from './logic'
 import './meetings.css'
 
 // atelier://meetings/<id> (MV-13): the notes card, the transcript as labelled
@@ -313,29 +313,25 @@ function LocalEngineOffer({ onReady }: { onReady(): void }): ReactElement | null
   const start = async (): Promise<void> => {
     setPhase('checking')
     try {
-      const engine = await call('transcription', 'localEngine')
-      const model = engine.models.find((m) => m.id === 'speech')
-      if (!engine.supported || !model) {
+      const outcome = await offerModel({
+        model: async () => {
+          const engine = await call('transcription', 'localEngine')
+          const model = engine.models.find((m) => m.id === 'speech')
+          return engine.supported && model ? model : null
+        },
+        confirm: (bytes) => confirm({ title: t('meetings.localEngine.offerTitle'), message: t('meetings.localEngine.offerMessage', { size: formatBytes(bytes) }), confirmLabel: t('meetings.localEngine.offerConfirm') }),
+        downloading: () => setPhase('downloading'),
+        download: () => call('transcription', 'downloadModel', 'speech'),
+        // Only once the model is here: a download that failed or was cancelled leaves the system's engine chosen.
+        enable: () => atelier.settings.set({ transcription: { engine: 'local' } }),
+      })
+      if (outcome === 'unavailable') {
         setPhase('unavailable')
         toast.show({ message: t('meetings.localEngine.notHere') })
         return
       }
-      if (model.state !== 'ready') {
-        const ok = await confirm({ title: t('meetings.localEngine.offerTitle'), message: t('meetings.localEngine.offerMessage', { size: formatBytes(model.bytes) }), confirmLabel: t('meetings.localEngine.offerConfirm') })
-        if (!ok) {
-          setPhase('idle')
-          return
-        }
-      }
-      await atelier.settings.set({ transcription: { engine: 'local' } })
-      if (model.state !== 'ready') {
-        setPhase('downloading')
-        await call('transcription', 'downloadModel', 'speech')
-      }
       setPhase('idle')
-      // A download cancelled from Settings leaves the model absent: nothing to transcribe with yet.
-      const after = await call('transcription', 'localEngine')
-      if (after.models.find((m) => m.id === 'speech')?.state === 'ready') onReady()
+      if (outcome === 'ready') onReady()
     } catch (err) {
       toast.show({ message: errorText(err), tone: 'error' })
       setPhase('idle')

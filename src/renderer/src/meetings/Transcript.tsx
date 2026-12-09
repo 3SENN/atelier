@@ -14,7 +14,7 @@ import { useT } from '../i18n/useT'
 import { useEvent } from '../settings/data'
 import { isWindows } from '../system/platform'
 import { Button, InlineRename, cx, toast, useConfirm, useReducedMotion } from '../ui'
-import { activeSegment, clock, speakersView, transcriptGroups, voiceHue } from './logic'
+import { activeSegment, clock, offerModel, speakersView, transcriptGroups, voiceHue } from './logic'
 
 // The transcript as bubbles labelled by audio source (MV-13): your
 // microphone on the right, everyone else on the left, because the helper
@@ -132,24 +132,26 @@ function SpeakersOffer({ meetingId }: { meetingId: string }): ReactElement | nul
   const start = async (): Promise<void> => {
     setPhase('checking')
     try {
-      const engine = await call('transcription', 'localEngine')
-      const model = engine.models.find((m) => m.id === 'speakers')
-      if (!engine.diarize || !model) {
+      const outcome = await offerModel({
+        model: async () => {
+          const engine = await call('transcription', 'localEngine')
+          const model = engine.models.find((m) => m.id === 'speakers')
+          return engine.diarize && model ? model : null
+        },
+        confirm: (bytes) => confirm({ title: t('meetings.speakers.offerTitle'), message: t('meetings.speakers.offerMessage', { size: formatBytes(bytes) }), confirmLabel: t('meetings.speakers.offerConfirm') }),
+        downloading: () => setPhase('downloading'),
+        download: () => call('transcription', 'downloadModel', 'speakers'),
+        // Only once the models are here: a download that failed or was cancelled leaves it off.
+        enable: () => atelier.settings.set({ transcription: { speakers: true } }),
+      })
+      if (outcome === 'unavailable') {
         setPhase('unavailable')
         toast.show({ message: t('meetings.speakers.notHere') })
         return
       }
-      if (model.state !== 'ready') {
-        const ok = await confirm({ title: t('meetings.speakers.offerTitle'), message: t('meetings.speakers.offerMessage', { size: formatBytes(model.bytes) }), confirmLabel: t('meetings.speakers.offerConfirm') })
-        if (!ok) {
-          setPhase('idle')
-          return
-        }
-      }
-      await atelier.settings.set({ transcription: { speakers: true } })
-      if (model.state !== 'ready') {
-        setPhase('downloading')
-        await call('transcription', 'downloadModel', 'speakers')
+      if (outcome !== 'ready') {
+        setPhase('idle')
+        return
       }
       // The setting is on now: the meeting's own Tell speakers apart and its progress take over from here.
       await call('meetings', 'separateSpeakers', meetingId)
