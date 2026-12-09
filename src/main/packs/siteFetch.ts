@@ -13,10 +13,10 @@
 // nowhere either. No cookies, keys or sign-ins ever go along.
 
 import { lookup as dnsLookup, type LookupAddress, type LookupAllOptions, type LookupOneOptions } from 'node:dns'
-import http from 'node:http'
+import http, { type IncomingMessage } from 'node:http'
 import https from 'node:https'
 import { isIP } from 'node:net'
-import { Readable } from 'node:stream'
+import { pipeline, Readable } from 'node:stream'
 import zlib from 'node:zlib'
 import { BRAND_NAME } from '@shared/branding'
 
@@ -145,6 +145,35 @@ const DECODERS: Record<string, () => NodeJS.ReadWriteStream> = {
 }
 
 /**
+ * A website's answer as a fetch Response: set-cookie left out, the body
+ * decoded. The decoder is joined to the answer, so a body cut short (a dropped
+ * connection, the request's deadline) or a reader that stops errors both ends
+ * instead of leaving the read waiting forever.
+ */
+export function toResponse(res: IncomingMessage, method: string): Response {
+  const status = res.statusCode ?? 502
+  const out = new Headers()
+  const encoding = String(res.headers['content-encoding'] ?? '').trim().toLowerCase()
+  const decode = DECODERS[encoding]
+  for (const [name, value] of Object.entries(res.headers)) {
+    if (value === undefined || /^set-cookie/i.test(name)) continue
+    if (decode && (name === 'content-encoding' || name === 'content-length')) continue
+    try {
+      for (const v of Array.isArray(value) ? value : [value]) out.append(name, v)
+    } catch {
+      // A header value fetch can't hold: left out.
+    }
+  }
+  const empty = method === 'HEAD' || status === 204 || status === 205 || status === 304 || status < 200
+  if (empty) {
+    res.resume()
+    return new Response(null, { status: Math.min(599, Math.max(200, status)), statusText: res.statusMessage ?? '', headers: out })
+  }
+  const stream: Readable = decode ? (pipeline(res, decode(), () => undefined) as unknown as Readable) : res
+  return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, { status: Math.min(599, Math.max(200, status)), statusText: res.statusMessage ?? '', headers: out })
+}
+
+/**
  * One request to a granted website, as a fetch Response (atelier.fetch reads
  * it hop by hop like any other): no redirects followed here, no cookies, a
  * public address only, the body decoded.
@@ -167,25 +196,8 @@ export function siteFetch(url: string, init: { method?: string; headers?: Record
     for (const [k, v] of Object.entries(init.headers ?? {})) headers[k.toLowerCase()] = v
     const mod = target.protocol === 'https:' ? https : http
     const req = mod.request(target, { method, headers, lookup: publicLookup as never, signal: init.signal, agent: target.protocol === 'https:' ? agents['https:'] : agents['http:'] }, (res) => {
-      const status = res.statusCode ?? 502
-      const out = new Headers()
-      const encoding = String(res.headers['content-encoding'] ?? '').trim().toLowerCase()
-      const decode = DECODERS[encoding]
-      for (const [name, value] of Object.entries(res.headers)) {
-        if (value === undefined || /^set-cookie/i.test(name)) continue
-        if (decode && (name === 'content-encoding' || name === 'content-length')) continue
-        try {
-          for (const v of Array.isArray(value) ? value : [value]) out.append(name, v)
-        } catch {
-          // A header value fetch can't hold: left out.
-        }
-      }
-      const empty = method === 'HEAD' || status === 204 || status === 304 || status < 200
-      let stream: Readable = res
-      if (!empty && decode) stream = res.pipe(decode()) as unknown as Readable
-      if (empty) res.resume()
       try {
-        resolve(new Response(empty ? null : (Readable.toWeb(stream) as ReadableStream<Uint8Array>), { status: Math.min(599, Math.max(200, status)), statusText: res.statusMessage ?? '', headers: out }))
+        resolve(toResponse(res, method))
       } catch (err) {
         res.destroy()
         reject(err)

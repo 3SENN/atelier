@@ -24,8 +24,9 @@ import type { WebContents } from 'electron'
 import { PackJobs, readAnswer } from '../src/main/packs/jobs'
 import { validatePack, type PackFiles } from '../src/main/packs/manifest'
 import { effectiveAuth } from '../src/main/packs/signIns'
-import { isPublicAddress, siteFetch } from '../src/main/packs/siteFetch'
-import { createServer } from 'node:http'
+import { isPublicAddress, siteFetch, toResponse } from '../src/main/packs/siteFetch'
+import { createServer, get as httpGet, type IncomingMessage } from 'node:http'
+import { gzipSync } from 'node:zlib'
 import type { AddressInfo } from 'node:net'
 
 const APP = { id: 'main', name: 'Main', root: 'app', entry: 'index.html', build: 'kit', kit: 1, kind: 'tool' }
@@ -72,6 +73,30 @@ describe('websites the person names (anyHost)', () => {
     try {
       await expect(siteFetch(`http://localhost:${port}/`, {})).rejects.toThrow(/this computer or a private network/)
       await expect(siteFetch(`http://127.0.0.1:${port}/`, {})).rejects.toThrow(/by name/)
+    } finally {
+      server.close()
+    }
+  })
+
+  it('errors when a compressed answer is cut short, instead of waiting forever', async () => {
+    const page = gzipSync(Buffer.from(Array.from({ length: 400_000 }, (_, i) => String.fromCharCode(33 + ((i * 7919) % 90))).join('')))
+    const server = createServer((req, res) => {
+      res.writeHead(200, { 'content-encoding': 'gzip', 'set-cookie': 'id=1' })
+      if (req.url === '/whole') return void res.end(page)
+      res.write(page.subarray(0, 20_000))
+      setTimeout(() => res.socket?.destroy(), 50)
+    }).listen(0, '127.0.0.1')
+    await new Promise((r) => server.once('listening', r))
+    const { port } = server.address() as AddressInfo
+    const answer = (path: string): Promise<IncomingMessage> => new Promise((resolve, reject) => httpGet(`http://127.0.0.1:${port}${path}`, resolve).on('error', reject))
+    try {
+      const whole = toResponse(await answer('/whole'), 'GET')
+      expect(whole.headers.get('set-cookie')).toBeNull()
+      expect(whole.headers.get('content-encoding')).toBeNull()
+      expect((await whole.text()).length).toBe(400_000)
+      const cut = toResponse(await answer('/cut'), 'GET')
+      const outcome = await Promise.race([cut.text().then(() => 'finished', () => 'errored'), new Promise((r) => setTimeout(() => r('still waiting'), 3_000))])
+      expect(outcome).toBe('errored')
     } finally {
       server.close()
     }
