@@ -59,4 +59,7 @@ export const features = {
   // Setup's last step (ON-19): the browser on its own.
   'features.welcome.justBrowser': 'Just the browser',
   'features.welcome.justBrowserHint': 'Turns AI off. You can turn it on any time in Settings › Features.',
+  'features.welcome.openBrowser': 'Open the browser',
+  'features.welcome.aiOff': 'AI is off, so {brand} is just the browser. You can turn it on any time in Settings › Features.',
+  'features.welcome.aiOffManaged': 'Your organisation has turned AI off, so {brand} is just the browser.',
 } as const

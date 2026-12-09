@@ -65,3 +65,15 @@ export function featureOffAt(url: string, s: FeatureSwitches): SwitchedFeature |
   if (!s.meetings && destination === 'meetings') return 'meetings'
   return null
 }
+
+/**
+ * ON-19: what setup's last step offers. With AI on: the first chat, and "Just
+ * the browser" unless the organisation sets AI (ST-76). With AI off, by your
+ * choice or the organisation's, there is no chat to start (ST-71): the step
+ * says why and opens the browser.
+ */
+export function launchChoices(s: { aiEnabled: boolean; managed?: { aiEnabled?: boolean } }): { firstChat: boolean; justBrowser: boolean; aiOff: 'yours' | 'managed' | null } {
+  const managed = s.managed?.aiEnabled !== undefined
+  if (!s.aiEnabled) return { firstChat: false, justBrowser: false, aiOff: managed ? 'managed' : 'yours' }
+  return { firstChat: true, justBrowser: !managed, aiOff: null }
+}

@@ -13,7 +13,7 @@ vi.mock('electron', () => ({
   safeStorage: { isEncryptionAvailable: () => false },
 }))
 
-import { AI_COMMANDS, AI_DESTINATIONS, destinationsGone, destinationsOff, destinationsOffered, featureOffAt, pageGone } from '@shared/features'
+import { AI_COMMANDS, AI_DESTINATIONS, destinationsGone, destinationsOff, destinationsOffered, featureOffAt, launchChoices, pageGone } from '@shared/features'
 import { SETTINGS_INDEX } from '@shared/settingsIndex'
 import { AI_OFF_REASON, EngineUnavailableError, createQuickModel } from '../src/main/agent/quick'
 import { CommandRegistry } from '../src/main/commands'
@@ -168,6 +168,18 @@ describe('the organisation’s policy (ST-76)', () => {
     const next = new SettingsStore(dir)
     expect(next.get().aiEnabled).toBe(false)
     expect(next.view().managed).toBeUndefined()
+  })
+})
+
+describe('setup’s last step (ON-19)', () => {
+  it('offers the first chat and Just the browser with AI on, and only the browser with AI off', () => {
+    expect(launchChoices({ aiEnabled: true })).toEqual({ firstChat: true, justBrowser: true, aiOff: null })
+    // ST-76: the organisation sets AI on: no Just the browser.
+    expect(launchChoices({ aiEnabled: true, managed: { aiEnabled: true } })).toEqual({ firstChat: true, justBrowser: false, aiOff: null })
+    // AI off, by the organisation or by you: no chat that would fail, just the browser.
+    expect(launchChoices({ aiEnabled: false, managed: { aiEnabled: false } })).toEqual({ firstChat: false, justBrowser: false, aiOff: 'managed' })
+    expect(launchChoices({ aiEnabled: false })).toEqual({ firstChat: false, justBrowser: false, aiOff: 'yours' })
+    expect(launchChoices({ aiEnabled: false, managed: {} })).toMatchObject({ aiOff: 'yours' })
   })
 })
 

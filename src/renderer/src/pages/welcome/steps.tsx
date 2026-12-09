@@ -14,6 +14,7 @@ import { Bookmark, Check, Command, Globe, History, KeyRound, MessageSquarePlus, 
 import { COMPANION_NAME_MAX, DEFAULT_PROFILE, type CompanionPreset } from '@shared/companion'
 import { sameLook } from '@shared/companionLogic'
 import { favoriteSuggestions, suggestNames } from '@shared/onboarding'
+import { launchChoices } from '@shared/features'
 import { atelier, call, errorText } from '../../api'
 import { useActiveCompanion, useCompanionAssets, useCompanions, usePresets } from '../../components/companionData'
 import { cleanName } from '../../companion-card/logic/names'
@@ -545,8 +546,9 @@ export function LaunchStep({ setup, settings, isMac, tabId, companion, onSetting
   // ON-19: some people want the browser and nothing else. This turns AI off
   // (Settings › Features turns it back on) and opens the browser.
   const hintId = useId()
-  // ST-76: not offered when the organisation sets AI either way.
-  const offerBrowserOnly = settings.managed?.aiEnabled === undefined
+  // ST-76: not offered when the organisation sets AI either way; with AI already off (ST-71) the step just opens the browser.
+  const choices = launchChoices(settings)
+  const offerBrowserOnly = choices.justBrowser
   const browserOnly = async (): Promise<void> => {
     setError(null)
     try {
@@ -565,13 +567,17 @@ export function LaunchStep({ setup, settings, isMac, tabId, companion, onSetting
     <StepScene tiles={LAUNCH_TILES} />
     <StepFrame
       title={t('firstRun.welcomeSteps.youReAllSet')}
-      subtitle={t('firstRun.welcomeSteps.yourFirstChatWith', { name, mod, mod2: mod })}
+      subtitle={choices.aiOff === null ? t('firstRun.welcomeSteps.yourFirstChatWith', { name, mod, mod2: mod }) : t(choices.aiOff === 'managed' ? 'features.welcome.aiOffManaged' : 'features.welcome.aiOff')}
       back={<BackButton onBack={back} />}
       actions={
-        <>
-          {offerBrowserOnly && <Button variant="ghost" aria-describedby={hintId} disabled={state === 'starting'} onClick={() => void browserOnly()}>{t('features.welcome.justBrowser')}</Button>}
-          <Button variant="brand" loading={state === 'starting'} onClick={() => void launch()}>{t('firstRun.welcomeSteps.startMyFirstChat')}</Button>
-        </>
+        choices.firstChat ? (
+          <>
+            {offerBrowserOnly && <Button variant="ghost" aria-describedby={hintId} disabled={state === 'starting'} onClick={() => void browserOnly()}>{t('features.welcome.justBrowser')}</Button>}
+            <Button variant="brand" loading={state === 'starting'} onClick={() => void launch()}>{t('firstRun.welcomeSteps.startMyFirstChat')}</Button>
+          </>
+        ) : (
+          <Button variant="brand" onClick={() => void justBrowse()}>{t('features.welcome.openBrowser')}</Button>
+        )
       }
       after={offerBrowserOnly && <span id={hintId} className="wlx__hint wlx__hint--line">{t('features.welcome.justBrowserHint')}</span>}
     >

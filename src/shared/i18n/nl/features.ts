@@ -57,4 +57,7 @@ export const features = {
 
   'features.welcome.justBrowser': 'Alleen de browser',
   'features.welcome.justBrowserHint': 'Zet AI uit. Je kunt het altijd aanzetten in Instellingen › Functies.',
+  'features.welcome.openBrowser': 'Open de browser',
+  'features.welcome.aiOff': 'AI staat uit, dus {brand} is gewoon de browser. Je zet het altijd weer aan in Instellingen › Functies.',
+  'features.welcome.aiOffManaged': 'Je organisatie heeft AI uitgezet, dus {brand} is gewoon de browser.',
 } as const satisfies Dutch<typeof en>
