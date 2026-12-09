@@ -190,6 +190,9 @@ describe('an off feature is offered where it helps, not left in Settings (ST-77)
     expect(offerCardFor(input({ available: false }))).toBeNull()
     expect(offerCardFor(input({ url: 'https://example.com/' }))).toBeNull()
     expect(offerCardFor({ ...input(), settings: { ...input().settings, meetingCards: { all: true, kinds: [], sites: [] } } })).toBeNull()
+    // ST-76: the organisation sets Meetings, so there is nothing to turn on here.
+    expect(offerCardFor({ ...input(), settings: { ...input().settings, managed: { meetings: false } } })).toBeNull()
+    expect(offerCardFor({ ...input(), settings: { ...input().settings, managed: { aiEnabled: true } } })).not.toBeNull()
   })
 
   it('turns Meetings on when setup keeps the row you asked for', () => {

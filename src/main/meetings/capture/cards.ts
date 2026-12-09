@@ -18,6 +18,7 @@ import {
 } from '@shared/meetingCapture'
 import { DESKTOP_CALL_APPS, type DesktopCallAppId } from '@shared/desktopCalls'
 import type { PermissionKind, SpeechPermissions, TranscriptionSettings } from '@shared/speech'
+import type { ManagedSettings } from '@shared/ipc'
 import { mainT } from '../../i18n/mainT'
 
 // The meeting card's rules and queue (MV-09, ST-20). Pure, so the priority,
@@ -137,18 +138,19 @@ export function siteCardFor(input: SiteCardInput): { key: string; payload: CardP
  * first one offers to turn Meetings on instead, once: a feature that is off
  * is offered where it would help, not left in Settings. Not while AI is off
  * (the person chose just the browser), where speech isn't available (turning
- * it on would do nothing), or where site cards are muted.
+ * it on would do nothing), where site cards are muted, or when the
+ * organisation's policy sets Meetings (ST-76: the person can't turn it on).
  */
 export function offerCardFor(input: {
   url: string
   agentControlled: boolean
   recording: boolean
   available: boolean
-  settings: CardSettings & { meetings: boolean; meetingsOffered: boolean; aiEnabled: boolean }
+  settings: CardSettings & { meetings: boolean; meetingsOffered: boolean; aiEnabled: boolean; managed?: ManagedSettings }
   smoke?: boolean
 }): { key: string; payload: CardPayload } | null {
   const s = input.settings
-  if (s.meetings || s.meetingsOffered || !s.aiEnabled || !input.available || input.agentControlled || input.recording) return null
+  if (s.meetings || s.meetingsOffered || !s.aiEnabled || s.managed?.meetings !== undefined || !input.available || input.agentControlled || input.recording) return null
   const meeting = detectMeeting(input.url, { smoke: input.smoke })
   if (!meeting || !s.transcription.alertMeetingSites) return null
   const host = hostOf(input.url)

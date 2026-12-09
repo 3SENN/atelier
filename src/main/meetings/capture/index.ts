@@ -618,7 +618,7 @@ export function setupMeetingCapture(ctx: AppContext, deps: { broker: SpeechBroke
     }
     if (!ctx.settings.get().meetings) {
       // ST-77: Meetings is off, so this call gets the one-time offer to turn it on (nothing else listens).
-      const offer = offerCardFor({ url, agentControlled: tab.agentControlled, recording: recorder.isLive(), available, settings: ctx.settings.get(), smoke: ctx.smoke })
+      const offer = offerCardFor({ url, agentControlled: tab.agentControlled, recording: recorder.isLive(), available, settings: ctx.settings.view(), smoke: ctx.smoke })
       if (!offer) return
       ctx.settings.update({ meetingsOffered: true })
       queue.offer({ payload: offer.payload, tabId: tab.id, url, key: offer.key })
