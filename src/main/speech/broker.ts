@@ -9,6 +9,7 @@ import {
   SessionClock,
   SpeechError,
   clampSensitivity,
+  localEngineHears,
   normalizeLocaleId,
   parseVocabulary,
   resolveLocale,
@@ -452,12 +453,16 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
     return line.items
   }
 
-  /** The locale to listen in: the caller's, then settings, then the system language. */
-  async function pickLocale(requested: string | null | undefined, settings: TranscriptionSettings): Promise<string> {
+  /**
+   * The locale to listen in: the caller's, then settings, then the system language. `model`: Atelier's own model
+   * will hear it (MV-19), which knows its 25 languages whatever the system's engine offers.
+   */
+  async function pickLocale(requested: string | null | undefined, settings: TranscriptionSettings, model: LocalModelPaths | null = null): Promise<string> {
     const list = await loadLocales()
     const wanted = requested ?? settings.locale ?? list.system
     // A chosen language must be offered as is; the system language falls back to its nearest variant (en-NL → en-GB).
     const found = resolveLocale(requested ?? settings.locale ?? null, list)
+    if (!found && model && localEngineHears(wanted)) return normalizeLocaleId(wanted)
     if (!found && list.items.length) throw new SpeechError('locale-unsupported', `Speech recognition doesn't support ${wanted}.`)
     return found?.id ?? normalizeLocaleId(wanted)
   }
@@ -477,13 +482,15 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
       // grant lands after this helper started, so this one records the microphone only and warns.
       if (meeting && p?.screen === 'denied' && deps.screenPrompt && !deps.screenPrompt.asked()) await request('screen').catch(() => null)
       const settings = deps.settings()
+      // MV-19: Atelier's own model, when chosen, downloaded and the helper can run it. It hears its own languages,
+      // the ones the system's engine lacks included, one at a time: a bilingual meeting stays on the system's engine.
+      const own = transcribe ? await localModel(settings) : null
       // Recording without transcribing (Record audio only, the mic test) works in any language.
-      const [devices, locale] = await Promise.all([loadDevices(), transcribe ? pickLocale(o.locale, settings) : Promise.resolve(normalizeLocaleId(o.locale ?? settings.locale ?? 'en-US'))])
+      const [devices, locale] = await Promise.all([loadDevices(), transcribe ? pickLocale(o.locale, settings, own) : Promise.resolve(normalizeLocaleId(o.locale ?? settings.locale ?? 'en-US'))])
       const mic = resolveMic(settings.mic, devices)
       // Meetings listen in a second language too (Settings › Transcription: Automatic takes the Mac's next language).
       const secondary = meeting && transcribe && bilingual ? (secondLocale(settings.secondaryLocale, locale, await loadLocales())?.id ?? null) : null
-      // MV-19: Atelier's own model, when chosen, downloaded and the helper can run it; it hears one language at a time.
-      const model = transcribe && !secondary ? await localModel(settings) : null
+      const model = secondary ? null : own
       const startWith = async (withModel: LocalModelPaths | null): Promise<Started> => {
         // A model that can't load answers `model-failed` (fatal or not) instead of `started`.
         const started = link.waitFor(
@@ -569,12 +576,14 @@ export function createSpeechBroker(deps: BrokerDeps): SpeechBrokerHost {
       await link.ensure()
       await askUndecided(['speech'])
       const settings = deps.settings()
-      const locale = await pickLocale(null, settings)
+      // MV-19: Atelier's own model hears one language (its own, the ones the system's engine lacks included), and
+      // says `model-failed` before any line when it can't load.
+      const own = await localModel(settings)
+      const locale = await pickLocale(null, settings, own)
       const list = await loadLocales()
       // A recording is heard once per language when a second one is set; what fits wins per stretch.
       const secondary = bilingual ? (secondLocale(settings.secondaryLocale, locale, list)?.id ?? null) : null
-      // MV-19: Atelier's own model hears one language, and says `model-failed` before any line when it can't load.
-      const model = secondary ? null : await localModel(settings)
+      const model = secondary ? null : own
       const run = (withModel: LocalModelPaths | null): Promise<void> =>
         new Promise<void>((resolve, reject) => {
           let drain: NodeJS.Timeout | null = null

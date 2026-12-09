@@ -272,6 +272,27 @@ describe('the broker and the local engine', () => {
     }
   })
 
+  it('hears a language Windows lacks with the model, and only with the model', async () => {
+    // Windows offers English only; the person speaks Polish (or Windows' own language is Polish).
+    const ENGLISH_ONLY: FakeLine = { on: 'locales', lines: [{ type: 'locales', system: 'pl-PL', items: [{ id: 'en-US', name: 'English (US)', onDevice: false }] }] }
+    for (const settings of [{ locale: 'pl-PL' }, { locale: null }]) {
+      const { broker, starts, spawn } = setup([READY, ENGLISH_ONLY], settings)
+      const session = await broker.begin({ purpose: 'dictation', mode: 'dictation' })
+      expect(starts()[0]).toMatchObject({ locale: 'pl-PL', model: PATHS })
+      await session.stop()
+      await broker.transcribeFile('C:/rec/a.m4a', () => undefined)
+      const sent = (spawn.last()?.commands ?? []).filter((c): c is Extract<HelperCommand, { cmd: 'transcribe' }> => c.cmd === 'transcribe')
+      expect(sent[0]).toMatchObject({ locale: 'pl-PL', model: PATHS })
+    }
+    // The system's engine still can't: the same language is refused there.
+    const system = setup([READY, ENGLISH_ONLY], { locale: 'pl-PL', engine: 'system' })
+    await expect(system.broker.begin({ purpose: 'dictation', mode: 'dictation' })).rejects.toMatchObject({ code: 'locale-unsupported' })
+    await expect(system.broker.transcribeFile('C:/rec/a.m4a', () => undefined)).rejects.toMatchObject({ code: 'locale-unsupported' })
+    // A language neither hears is refused with the model too.
+    const neither = setup([READY, ENGLISH_ONLY], { locale: 'ja-JP' })
+    await expect(neither.broker.begin({ purpose: 'dictation', mode: 'dictation' })).rejects.toMatchObject({ code: 'locale-unsupported' })
+  })
+
   it('asks who spoke when', async () => {
     const { broker } = setup([READY])
     expect(await broker.diarize('C:/rec/audio.m4a', 2)).toEqual([
