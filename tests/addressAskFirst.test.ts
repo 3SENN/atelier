@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { flattenGroups, type OmniboxCompletion, type OmniboxGroup, type OmniboxRow } from '@shared/omnibox'
-import { acceptSuggestion, askFirst, askHinted, enterAction, ghostRest, hintQuery, suggestionFor, type AskHint } from '../src/renderer/src/overlay/surfaces/address/enter'
+import { acceptSuggestion, askFirst, askHinted, commitInput, composingKey, enterAction, ghostRest, hintQuery, suggestionFor, type AskHint } from '../src/renderer/src/overlay/surfaces/address/enter'
 
 // DC-14: the address bar's Ask row follows the decision model. A sure "ask"
 // for the text in the field puts the Ask row first and Enter asks; a stale
@@ -76,10 +76,33 @@ describe('a suggested address waits for Tab (SH-35b)', () => {
 
   it('fills in on Tab, keeping your casing, and Enter then opens its address', () => {
     const filled = acceptSuggestion({ ...inline, input: 'Weather' }, 'Weather')
-    expect(filled).toEqual({ input: 'Weather.com', text: 'Weather.com', url: 'https://weather.com/', typo: false })
+    expect(filled).toEqual({ input: 'Weather', text: 'Weather.com', url: 'https://weather.com/', typo: false })
     expect(enterAction({ value: filled.text, typed: filled.text, completion: filled, rowsFor: null, rows: [] })).toEqual({ kind: 'navigate', url: 'https://weather.com/' })
+    // Once filled in, the suggestion and its hint are gone.
+    expect(suggestionFor(filled, filled.text)).toBeNull()
+    expect(ghostRest(filled, filled.text)).toBe('')
     const typo = { input: 'githbu', text: 'github.com', url: 'https://github.com/', typo: true }
     expect(acceptSuggestion(typo, 'githbu').text).toBe('github.com')
+  })
+
+  it('remembers the pick for what you typed, not for the address Tab filled in', () => {
+    // "weath", Tab, Enter: the next "weath" should suggest weather.com again.
+    const filled = acceptSuggestion({ ...inline, input: 'weath' }, 'weath')
+    expect(commitInput({ value: filled.text, typed: filled.text, completion: filled })).toBe('weath')
+    // A typo filled in is remembered for the typo.
+    const typo = acceptSuggestion({ input: 'githbu', text: 'github.com', url: 'https://github.com/', typo: true }, 'githbu')
+    expect(commitInput({ value: typo.text, typed: typo.text, completion: typo })).toBe('githbu')
+    // Typed on after Tab, or never filled in: what is typed.
+    expect(commitInput({ value: 'weather.com/radar', typed: 'weather.com/radar', completion: filled })).toBe('weather.com/radar')
+    expect(commitInput({ value: 'weath', typed: 'weath', completion: inline })).toBe('weath')
+    expect(commitInput({ value: 'weather.com', typed: 'weather.com', completion: null })).toBe('weather.com')
+  })
+
+  it('leaves keys to an input method that is composing', () => {
+    expect(composingKey({ isComposing: true, keyCode: 9 })).toBe(true)
+    expect(composingKey({ isComposing: false, keyCode: 229 })).toBe(true)
+    expect(composingKey({ isComposing: false, keyCode: 9 })).toBe(false)
+    expect(composingKey({ isComposing: false, keyCode: 13 })).toBe(false)
   })
 
   it('leaves Enter on what you typed while the suggestion only shows', () => {

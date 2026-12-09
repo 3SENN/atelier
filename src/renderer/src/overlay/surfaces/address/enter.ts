@@ -81,11 +81,35 @@ export function ghostRest(completion: OmniboxCompletion | null, typed: string): 
   return s.text.slice(text.length)
 }
 
-/** What Tab writes into the field: what was typed plus the rest (your casing kept), or the corrected address for a typo. */
+/**
+ * What Tab writes into the field: what was typed plus the rest (your casing
+ * kept), or the corrected address for a typo. `input` stays what you typed,
+ * so the address you went to is remembered for that (commitInput).
+ */
 export function acceptSuggestion(completion: OmniboxCompletion, typed: string): OmniboxCompletion {
   const text = typed.trim()
   const full = completion.typo || !completion.text.toLowerCase().startsWith(text.toLowerCase()) ? completion.text : text + completion.text.slice(text.length)
-  return { input: full, text: full, url: completion.url, typo: false }
+  return { input: text, text: full, url: completion.url, typo: false }
+}
+
+/**
+ * The text a commit counts as typed, for "picked for this same query"
+ * (SH-35): what you typed before Tab filled a suggestion in, else what is
+ * typed. So "goo", Tab, Enter keeps suggesting the same address for "goo".
+ */
+export function commitInput(state: Pick<EnterState, 'value' | 'typed' | 'completion'>): string {
+  const { completion, value } = state
+  return completion && !completion.typo && value === completion.text && completion.input !== completion.text ? completion.input : state.typed
+}
+
+/**
+ * A key the input method (IME) is using while it composes text, as for
+ * Chinese, Japanese or Korean: Enter, Tab and the arrows then confirm or move
+ * within the composition, so the field leaves them alone. Chromium marks them
+ * isComposing; keyCode 229 covers the key that ends a composition.
+ */
+export function composingKey(e: { isComposing: boolean; keyCode: number }): boolean {
+  return e.isComposing || e.keyCode === 229
 }
 
 /** The hint stands: an "ask" for exactly what is typed now. A suggested address doesn't change it: it isn't in the field until Tab. */

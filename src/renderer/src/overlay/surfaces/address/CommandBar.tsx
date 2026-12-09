@@ -12,7 +12,7 @@ import { atelier, call, errorText } from '../../../api'
 import { useT } from '../../../i18n/useT'
 import { cx } from '../../../ui'
 import type { SurfaceComponentProps } from '../../types'
-import { acceptSuggestion, askFirst, askHinted, enterAction, enterOptions, ghostRest, hintQuery, suggestionFor, type AskHint } from './enter'
+import { acceptSuggestion, askFirst, askHinted, commitInput, composingKey, enterAction, enterOptions, ghostRest, hintQuery, suggestionFor, type AskHint } from './enter'
 import { groupLabel, highlight } from './rows'
 import { windowViewport } from '../../host/windowSize'
 
@@ -209,7 +209,8 @@ export function CommandBar({ props, resolve, close, anchorRect, viewport }: Surf
       if (!action) return
     }
     try {
-      const result = await call('omnibox', 'commit', props.tabId, typed, action, where)
+      // What you typed before Tab filled a suggestion in, so the pick is remembered for that text (SH-35).
+      const result = await call('omnibox', 'commit', props.tabId, commitInput({ value: text, typed: latest.current.typed, completion }), action, where)
       if (!result.ok) {
         setError(result.error)
         return
@@ -236,6 +237,8 @@ export function CommandBar({ props, resolve, close, anchorRect, viewport }: Surf
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>): void => {
+    // An input method composing text (Chinese, Japanese, Korean) owns Enter, Tab, Escape and the arrows until it is done.
+    if (composingKey(e.nativeEvent)) return
     const mod = e.metaKey || e.ctrlKey
     deleting.current = e.key === 'Backspace' || e.key === 'Delete'
     if (e.key === 'Escape') {
