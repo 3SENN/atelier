@@ -128,6 +128,19 @@ describe('atelier.render’s proxy', () => {
     expect(refused).toEqual(['127.0.0.1', '192.168.1.1', 'localhost'])
   })
 
+  it('checks an address sent as a name like any address, and refuses numbers a lookup would turn into one', async () => {
+    const refused: string[] = []
+    const lookup = vi.fn()
+    const proxy = await startPublicProxy({ lookup: lookup as never, onRefused: (host) => refused.push(host) })
+    closers.push(() => proxy.close())
+    for (const name of ['127.0.0.1', '192.168.1.1', '::1', '[::1]', '169.254.169.254', '::ffff:127.0.0.1', '2130706433', '0x7f.1', '127.1', 'router.local']) {
+      expect((await socks(proxy.port, { name }, 80)).code, name).toBe(SOCKS_REPLY.notAllowed)
+    }
+    expect(refused).toEqual(['127.0.0.1', '192.168.1.1', '::1', '::1', '169.254.169.254', '::ffff:127.0.0.1', '2130706433', '0x7f.1', '127.1', 'router.local'])
+    // None of them got as far as a lookup or a connection.
+    expect(lookup).not.toHaveBeenCalled()
+  })
+
   it('looks a name up on every connection, so one that turns private is refused then', async () => {
     const echo = await echoServer()
     // The first answer is "public" (here: the echo server), the next points at the router.

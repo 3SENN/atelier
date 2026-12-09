@@ -12,6 +12,7 @@
 // answer (DNS rebinding), not by the page and not by the pack.
 
 import { createConnection, createServer, isIP, type Socket } from 'node:net'
+import { publicHostProblem } from '@shared/packs'
 import { isPublicAddress, publicLookup } from './siteFetch'
 
 export interface PublicProxy {
@@ -30,7 +31,7 @@ export interface PublicProxyOptions {
 /** SOCKS5 reply codes this proxy answers with. */
 export const SOCKS_REPLY = { ok: 0, failure: 1, notAllowed: 2, networkUnreachable: 3, hostUnreachable: 4, refused: 5, command: 7, addressType: 8 } as const
 
-type Request = { host: string; port: number; length: number; literal: boolean } | { error: number; length: number }
+type Request = { host: string; port: number; length: number } | { error: number; length: number }
 
 /** A CONNECT request at the start of `buf`, or null while more bytes are needed. */
 export function parseSocksRequest(buf: Buffer): Request | null {
@@ -46,7 +47,8 @@ export function parseSocksRequest(buf: Buffer): Request | null {
   } else if (type === 3) {
     const n = buf[4] ?? 0
     if (buf.length < 5 + n + 2) return null
-    host = buf.subarray(5, 5 + n).toString('latin1').toLowerCase()
+    // A name may still be an address written out ("127.0.0.1", "[::1]"): brackets go, and the address is checked as one below.
+    host = buf.subarray(5, 5 + n).toString('latin1').toLowerCase().replace(/^\[|\]$/g, '')
     at = 5 + n
   } else if (type === 4) {
     if (buf.length < 22) return null
@@ -57,7 +59,7 @@ export function parseSocksRequest(buf: Buffer): Request | null {
   } else return { error: SOCKS_REPLY.addressType, length: buf.length }
   const port = buf.readUInt16BE(at)
   if (buf[1] !== 1) return { error: SOCKS_REPLY.command, length: at + 2 }
-  return { host, port, length: at + 2, literal: type !== 3 }
+  return { host, port, length: at + 2 }
 }
 
 const reply = (code: number): Buffer => Buffer.from([5, code, 0, 1, 0, 0, 0, 0, 0, 0])
@@ -109,12 +111,15 @@ export function startPublicProxy(options: PublicProxyOptions = {}): Promise<Publ
       client.pause()
       if ('error' in req) return finish(req.error)
       const rest = buf.subarray(req.length)
-      // A literal address decides by itself; a name is looked up as the connection opens.
-      if (req.literal && !isPublicAddress(req.host)) {
+      // An address, however it was sent, decides by itself. A name must be a public site name (no
+      // "localhost", no single label or number such as "2130706433" or "0x7f.1" that a lookup would turn
+      // into an address), and is looked up as the connection opens.
+      const literal = isIP(req.host) !== 0
+      if (literal ? !isPublicAddress(req.host) : publicHostProblem(req.host) !== null) {
         options.onRefused?.(req.host)
         return finish(SOCKS_REPLY.notAllowed)
       }
-      const upstream = createConnection({ host: req.host, port: req.port, ...(req.literal || isIP(req.host) ? {} : { lookup: lookup as never }) })
+      const upstream = createConnection({ host: req.host, port: req.port, ...(literal ? {} : { lookup: lookup as never }) })
       track(upstream)
       let connected = false
       upstream.on('error', (err: NodeJS.ErrnoException) => {
