@@ -15,9 +15,15 @@ import { RELEASE, releaseFrom } from '../src/shared/release'
 import { WHATS_NEW } from '../src/shared/whatsNew'
 import { resolveAppRoot, resolveResourcePath } from '../src/main/resources'
 import {
+  BUILD_TARGET_FILE,
+  WINDOWS_UPDATE_CHECK,
   buildEnv,
+  buildTargetProblem,
   builderOverrides,
   compareVersions,
+  publishSigningProblem,
+  targetPlatform,
+  windowsFeedProblem,
   releaseBrandingProblem,
   releaseFeedProblem,
   releaseSettings,
@@ -121,6 +127,7 @@ describe('release settings from env', () => {
       website: '',
       repo: null,
       signing: { platform: 'darwin', identity: null, notarize: null },
+      updateKey: null,
       bundleId: 'com.sennechin.atelier',
     })
     expect(appRelease(OFFICIAL, 'darwin').release).toEqual(RELEASE)
@@ -153,7 +160,7 @@ describe('release settings from env', () => {
     expect(releaseSettings({ ...PUBLISH, ...SIGNED_MAC, ATELIER_CHANNEL: 'dev' }, 'darwin').updatesEnabled).toBe(false)
     expect(releaseSettings({ ...PUBLISH, ...SIGNED_MAC, ATELIER_UPDATES: '0' }, 'darwin').updatesEnabled).toBe(false)
     expect(releaseSettings({ ...PUBLISH, ...AZURE }, 'win32').updatesEnabled).toBe(true)
-    // electron-updater installs an unsigned NSIS update, checked against latest.yml's SHA-512, and an AppImage needs no signing.
+    // Windows checks every update against the release's Ed25519 update signature, Authenticode or not, and an AppImage needs no signing.
     expect(releaseSettings({ ...PUBLISH }, 'win32').updatesEnabled).toBe(true)
     expect(releaseSettings({ ...PUBLISH }, 'linux').updatesEnabled).toBe(true)
     expect(releaseSettings({ ...PUBLISH, ATELIER_UPDATES: '0' }, 'win32').updatesEnabled).toBe(false)
@@ -210,6 +217,55 @@ describe('release settings from env', () => {
       codeSigningAccountName: 'account',
       certificateProfileName: 'profile',
     })
+  })
+
+  it('follows the platform being built for, which a cross-build names in ATELIER_TARGET_PLATFORM', () => {
+    expect(targetPlatform({}, 'darwin')).toBe('darwin')
+    expect(targetPlatform({ ATELIER_TARGET_PLATFORM: 'win32' }, 'darwin')).toBe('win32')
+    expect(targetPlatform({ ATELIER_TARGET_PLATFORM: ' ' }, 'linux')).toBe('linux')
+    expect(() => targetPlatform({ ATELIER_TARGET_PLATFORM: 'windows' }, 'darwin')).toThrow(/darwin, win32 or linux/)
+    // The Windows installer cross-built on a Mac, with no Mac signing identity: Windows' rules, so it updates itself.
+    const cross = { ...PUBLISH, ATELIER_TARGET_PLATFORM: 'win32' }
+    expect(releaseSettings(cross)).toMatchObject({ updatesEnabled: true, updateNotices: false, signing: { platform: 'win32' } })
+    // Before, the Mac's rules made it an announce-only build.
+    expect(releaseSettings({ ...PUBLISH }, 'darwin')).toMatchObject({ updatesEnabled: false, updateNotices: true })
+    // The build tools get the release's platform, so electron-vite and electron-builder agree with it.
+    expect(buildEnv(releaseSettings({ ...PUBLISH }, 'win32'), { ...PUBLISH }).ATELIER_TARGET_PLATFORM).toBe('win32')
+    // electron-vite writes what it built for; packaging another platform stops.
+    expect(buildTargetProblem('{"platform":"win32"}\n', 'win32')).toBeNull()
+    expect(buildTargetProblem('{"platform":"darwin"}\n', 'win32')).toMatch(/built for darwin, not win32.*ATELIER_TARGET_PLATFORM=win32/)
+    expect(buildTargetProblem(null, 'win32')).toMatch(/build-target.json is missing/)
+    expect(buildTargetProblem('not json', 'darwin')).toMatch(/unknown platform/)
+    expect(BUILD_TARGET_FILE).toBe('build-target.json')
+    const vite = read('electron.vite.config.ts')
+    expect(vite).toContain('releaseSettings(process.env, target)')
+    expect(vite).toContain('const target = targetPlatform(process.env)')
+  })
+
+  it('has every Windows update feed signed, and turns electron-updater’s check on for it', () => {
+    const win = releaseSettings({ ...PUBLISH, ATELIER_UPDATE_SIGNING_KEY: '/keys/update.pem' }, 'win32')
+    expect(win.updateKey).toBe('/keys/update.pem')
+    expect(builderOverrides(win, {}).publish).toEqual({ provider: 'github', owner: 'someone', repo: 'atelier', releaseType: 'draft', publisherName: [WINDOWS_UPDATE_CHECK] })
+    expect(builderOverrides(releaseSettings({ ...PUBLISH }, 'darwin'), {}).publish?.publisherName).toBeUndefined()
+    expect(builderOverrides(releaseSettings({ ...PUBLISH }, 'linux'), {}).publish?.publisherName).toBeUndefined()
+    // A Windows build with a feed needs the key, packaged only or not; without a repo there is no feed.
+    expect(windowsFeedProblem(releaseSettings({ ...PUBLISH }, 'win32'))).toMatch(/ATELIER_UPDATE_SIGNING_KEY/)
+    expect(windowsFeedProblem(releaseSettings({ ...PUBLISH, ATELIER_UPDATES: '0' }, 'win32'))).toMatch(/ATELIER_UPDATE_SIGNING_KEY/)
+    expect(windowsFeedProblem(win)).toBeNull()
+    expect(windowsFeedProblem(releaseSettings({}, 'win32'))).toBeNull()
+    expect(windowsFeedProblem(releaseSettings({ ...PUBLISH }, 'darwin'))).toBeNull()
+    // Publishing: an unsigned Windows build may go out when its updates are signed; a Mac build must be signed and notarized.
+    expect(publishSigningProblem(win)).toBeNull()
+    expect(publishSigningProblem(releaseSettings({ ...PUBLISH, ...AZURE }, 'win32'))).toMatch(/ATELIER_UPDATE_SIGNING_KEY/)
+    expect(publishSigningProblem(releaseSettings({ ...PUBLISH }, 'darwin'))).toMatch(/must be signed/)
+    expect(publishSigningProblem(releaseSettings({ ...PUBLISH, CSC_NAME: 'x' }, 'darwin'))).toMatch(/notarized/)
+    expect(publishSigningProblem(releaseSettings({ ...PUBLISH, ...SIGNED_MAC }, 'darwin'))).toBeNull()
+    expect(publishSigningProblem(releaseSettings({ ...PUBLISH }, 'linux'))).toBeNull()
+    // release.mjs asks both, and signs the feeds after packaging.
+    const source = read('scripts/release/release.mjs')
+    expect(source).toContain('publishSigningProblem(settings)')
+    expect(source).toContain('windowsFeedProblem(settings)')
+    expect(source).toContain('signWindowsFeeds(DIST')
   })
 
   it('never lets electron-builder pick a keychain identity on its own', () => {

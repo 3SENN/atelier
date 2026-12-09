@@ -23,7 +23,7 @@ import { join } from 'node:path'
 
 import { brandingFile, loadBranding } from '../branding.mjs'
 import { internalBuild } from '../internal.mjs'
-import { builderOverrides, releaseSettings } from './config.mjs'
+import { builderOverrides, releaseSettings, targetPlatform } from './config.mjs'
 import { macSigningConfig } from './entitlements.mjs'
 import { signingIdentity } from './identity.mjs'
 import { REPO } from './paths.mjs'
@@ -101,11 +101,13 @@ export function baseConfig(repo = REPO) {
 }
 
 /**
- * The config for a build on `platform` under `env`. On macOS this runs the
- * signing preflight (and writes the passkeys entitlements in that mode), so a
- * build that can't be signed stops before anything is packaged.
+ * The config for a build for `platform` under `env` (targetPlatform: this
+ * machine's unless ATELIER_TARGET_PLATFORM says, as for a Windows installer
+ * cross-built on a Mac). On macOS this runs the signing preflight (and writes
+ * the passkeys entitlements in that mode), so a build that can't be signed
+ * stops before anything is packaged.
  */
-export function builderConfig(env = process.env, { platform = process.platform, repo = REPO, out, identities, decode, log = () => {} } = {}) {
+export function builderConfig(env = process.env, { platform = targetPlatform(env), repo = REPO, out, identities, decode, log = () => {} } = {}) {
   const settings = releaseSettings(env, platform)
   const branded = brandedConfig(baseConfig(repo), loadBranding(env, repo), repo)
   const config = withExtraResources(mergeConfig(branded, builderOverrides(settings, env), { appId: settings.bundleId }), internalBuild(env, repo).extraResources)

@@ -37,7 +37,7 @@ ATELIER_PUBLIC_RELEASE=1 ATELIER_RELEASE_OWNER=3SENN ATELIER_RELEASE_REPO=atelie
 | Platform | Artifacts | Updates |
 |---|---|---|
 | macOS (arm64 and x64) | `Atelier-<v>-arm64.dmg`, `Atelier-<v>.dmg`, and a `.zip` of each | Squirrel.Mac installs from the zip. It needs a signed, notarized app. |
-| Windows (x64 and arm64) | `Atelier-Setup-<v>.exe`, one NSIS installer holding both. It installs per user, with a choice of folder. | Updates itself, signed or not: electron-updater checks the download against `latest.yml`'s SHA-512, and its signature too when the build is signed. Signing still matters for a first install, which SmartScreen warns about. |
+| Windows (x64 and arm64) | `Atelier-Setup-<v>.exe`, one NSIS installer holding both. It installs per user, with a choice of folder. | Updates itself, Authenticode-signed or not: each installer in `latest.yml` carries an Ed25519 update signature, and the app installs only an update whose signature checks out with the key it carries (see "Windows updates"). Authenticode still matters for a first install, which SmartScreen warns about. |
 | Linux (x64) | `Atelier-<v>.AppImage` and `atelierbrowser_<v>_amd64.deb` | The AppImage updates itself. A deb can't, so it says so in About. |
 | Every release | `latest*.yml` (the update feeds), `SHA256SUMS`, `atelier-support.json` | |
 
@@ -57,16 +57,27 @@ The installers register Atelier as a browser the OS can offer. They never take a
 | `ATELIER_RELEASE_OWNER`, `ATELIER_RELEASE_REPO` | The GitHub repo releases go to. Without them, no update feed is written and the updater stays off. | none |
 | `ATELIER_SUPPORT_EMAIL`, `ATELIER_WEBSITE` | Used in the feedback and problem-report drafts, and in About. The website must be https. | empty |
 | `ATELIER_UPDATES` | `0` turns the updater off even when it could work. | on when possible |
+| `ATELIER_TARGET_PLATFORM` | The platform the build is for: `darwin`, `win32` or `linux`. Set `win32` when you cross-build the Windows installer on a Mac (see "Windows"): electron-vite then bakes in Windows' update rules and electron-builder writes Windows' feed. Packaging stops when `out/` was built for another platform. | this machine's |
+| `ATELIER_UPDATE_SIGNING_KEY` | The path of the Ed25519 private key that signs Windows update feeds (a PEM kept outside the repo; never commit it). Required for any Windows build with an update feed: `release.mjs` refuses without it, and `checksums.mjs` refuses a folder whose `latest.yml` isn't signed. | none |
 | `ATELIER_INTERNAL` | `0` builds from public code only, even with the maintainer's private `internal/` folder in the checkout (`scripts/internal.mjs`). | on when the folder is there |
 | `ATELIER_BUNDLE_ID` | The app id (`appId`, `CFBundleIdentifier`, the Windows AppUserModelId). The native helpers become `<id>.speech`, `<id>.calendar` and `<id>.translate`. | `com.sennechin.atelier` |
 | `ATELIER_OFFICIAL_BRANDING` | `1` builds official Atelier (the name, icons and Pip in `branding/official/`), `0` the unofficial Summit; unset, official only with the private `internal/` folder ([architecture › Branding](architecture.md#branding)). **Official releases must set `1`:** `release.mjs` refuses to release or publish any other branding (only `--package-only` builds Summit), so the maintainer keeps `ATELIER_OFFICIAL_BRANDING=1` in `internal/release.env` rather than relying on the folder. The release workflow sets `1` in `3SENN/atelier` and `0` anywhere else. | on with `internal/`, else off |
 | `ATELIER_TEAM_ID` | Your Apple Team ID, `<TEAMID>`. It goes into the passkeys entitlements and is checked against the provisioning profile. Required for the passkeys mode and `npm run asc`. | none |
 
-The updater is on only when all of these hold: the build has a repo, its channel is beta or stable, it is signed (macOS only), and `ATELIER_UPDATES` isn't `0`. Windows needs no signature: electron-updater checks an update against `latest.yml`'s SHA-512, and checks its Authenticode signature as well only when the build was signed (electron-builder then writes `publisherName` into `app-update.yml`). Once a Windows release is signed, every later one must be signed by the same publisher. A macOS build that meets all of these except the signature can't install an update, so it announces one instead (`RELEASE.updateNotices`): it reads the latest release's `latest-mac.yml` on the same schedule, and when that names a newer version it shows the update pill, menu items and About row, whose Download opens the release page (`src/main/updates/notices.ts`). The app reads all of this as `RELEASE` (`src/shared/release.ts`).
+The updater is on only when all of these hold: the build has a repo, its channel is beta or stable, it is code-signed (macOS only), and `ATELIER_UPDATES` isn't `0`. Windows needs no Authenticode signature to update itself, because it checks every update against the release's update signature instead (see "Windows updates"). These rules follow the platform being built for (`ATELIER_TARGET_PLATFORM`), not the machine building it. A macOS build that meets all of these except the signature can't install an update, so it announces one instead (`RELEASE.updateNotices`): it reads the latest release's `latest-mac.yml` on the same schedule, and when that names a newer version it shows the update pill, menu items and About row, whose Download opens the release page (`src/main/updates/notices.ts`). The app reads all of this as `RELEASE` (`src/shared/release.ts`).
+
+### Windows updates
+
+electron-updater checks a Windows download against `latest.yml`'s SHA-512. That only shows the file arrived whole: anyone who can change the release can change both. So every Windows installer a feed names is signed with Atelier's Ed25519 update key:
+- **What is signed:** the text `atelier-windows-update-v1`, the update's version and the installer's SHA-512 (base64, as in `latest.yml`), one per line. The version is in it, so an older genuine installer can't be passed off as a newer version.
+- **Where it goes:** `latest.yml` and `beta.yml` get `atelierSignature: '<base64>'` in each file entry, right after its `sha512`. `node scripts/release/updateSignature.mjs <folder>` writes them with the key at `ATELIER_UPDATE_SIGNING_KEY`, after checking each installer against its feed and the key against the app's public key (`src/main/updates/signature.ts`). `release.mjs` runs it for every Windows build with a feed.
+- **What the app does:** it hashes the downloaded installer itself and checks the signature for that file and version with the public key it carries. A missing or wrong signature refuses the update: it is logged, and the update shows "couldn't be verified". The check runs through electron-updater's `verifyUpdateCodeSignature`, which electron-updater calls only when `app-update.yml` names a `publisherName`, so the release config writes one for every Windows build with a feed, packaging stops without it (`afterPack.mjs`), and the app keeps Windows updates off if it is missing anyway. This replaces electron-updater's Authenticode check, also for an Authenticode-signed build.
+- **The key:** an Ed25519 private key in a PKCS#8 PEM (Node: `crypto.generateKeyPairSync('ed25519')`, exported with `{ type: 'pkcs8', format: 'pem' }`), kept outside the repo, backed up and private. Its public half (`{ type: 'spki', format: 'pem' }`) is `UPDATE_PUBLIC_KEY` in `src/main/updates/signature.ts`. A new key needs a release that carries its public half first, signed with the old one. A fork that publishes its own Windows updates uses its own key.
+- **Before 1.10.0** Windows copies only announced new releases. People on 1.9.x or older on Windows download 1.10.0 once by hand; it updates itself from then on.
 
 ### Signing and notarization
 
-Each piece is used only when its variables are present. Otherwise that step is skipped with a warning. A `--publish` run refuses to publish an unsigned macOS or Windows build, or a macOS build that isn't notarized.
+Each piece is used only when its variables are present. Otherwise that step is skipped with a warning. A `--publish` run refuses to publish an unsigned or un-notarized macOS build, or a Windows build without `ATELIER_UPDATE_SIGNING_KEY`. A Windows build without Authenticode may be published: it updates itself, but SmartScreen warns on a first install.
 
 | Platform | Variables |
 |---|---|
@@ -75,6 +86,7 @@ Each piece is used only when its variables are present. Otherwise that step is s
 | macOS notarization | One of: `APPLE_API_KEY` (path to the `.p8`), `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`; `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`; or `APPLE_KEYCHAIN_PROFILE`, a notarytool profile in your keychain (`<notary-profile>`, see below) |
 | Windows, certificate | `WIN_CSC_LINK` (or `CSC_LINK`) with `WIN_CSC_KEY_PASSWORD` |
 | Windows, Azure Trusted Signing | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `ATELIER_AZURE_ENDPOINT`, `ATELIER_AZURE_ACCOUNT`, `ATELIER_AZURE_CERT_PROFILE` and `ATELIER_AZURE_PUBLISHER` |
+| Windows update signatures | `ATELIER_UPDATE_SIGNING_KEY` (the path of the Ed25519 private key; see "Windows updates") |
 | Publishing | `GH_TOKEN` |
 
 Notes on how signing behaves:
@@ -100,7 +112,7 @@ macOS refuses to launch an app that claims a restricted entitlement without a pr
 
 | Kind | Names |
 |---|---|
-| Secrets | `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `MAC_CSC_NAME` (optional), `MAC_PROVISIONING_PROFILE` (optional: the Developer ID `.provisionprofile`, base64), `APPLE_API_KEY_P8` (the key's contents), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` (or `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`), `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD`, `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` |
+| Secrets | `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `MAC_CSC_NAME` (optional), `MAC_PROVISIONING_PROFILE` (optional: the Developer ID `.provisionprofile`, base64), `APPLE_API_KEY_P8` (the key's contents), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` (or `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`), `ATELIER_UPDATE_SIGNING_KEY_PEM` (the Windows update key's PEM; the workflow writes it to a file for `ATELIER_UPDATE_SIGNING_KEY`), `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD`, `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` |
 | Variables | `ATELIER_PUBLIC_RELEASE` (optional, default `1`), `ATELIER_SUPPORT_EMAIL`, `ATELIER_WEBSITE`, `ATELIER_TEAM_ID` (`<TEAMID>`), `ATELIER_BUNDLE_ID` (optional, `<bundle id>`), `ATELIER_AZURE_ENDPOINT`, `ATELIER_AZURE_ACCOUNT`, `ATELIER_AZURE_CERT_PROFILE`, `ATELIER_AZURE_PUBLISHER` |
 
 The owner and repo come from the repository itself. `GITHUB_TOKEN` uploads the release files. Every job in `release.yml` runs only when `github.repository` is `3SENN/atelier`, and `ATELIER_OFFICIAL_BRANDING` is `1` only there: a fork that pushes a tag gets no release, and never one with the official branding ([TRADEMARKS.md](../TRADEMARKS.md)).
@@ -109,7 +121,7 @@ CI (`ci.yml`) also has a **signed macOS build** job. It runs only when `MAC_CSC_
 
 ## Local builds
 
-- **`npm run package:mac`** (or `:win` and `:linux` on those systems) builds the app, the native helpers and the licence list, then packages an unsigned build into `dist/`. Building for another OS isn't supported, because the helpers need swiftc and dotnet.
+- **`npm run package:mac`** (or `:win` and `:linux` on those systems) builds the app, the native helpers and the licence list, then packages an unsigned build into `dist/`. `release.mjs` doesn't build for another OS, because the helpers need swiftc and dotnet; the Windows installer can still be cross-built by hand on a Mac (see "Windows" under Cutting a release).
 - **`npm run smoke:packaged`** runs the smoke test inside the packaged, fused app.
 - **`node scripts/release/verify.mjs --no-smoke`** checks the resources, Info.plist, signatures and fuses of every arch under `dist/`, without the smoke test (which runs the arch this machine launches natively).
 - **A signed test build:** `ATELIER_TEAM_ID=<TEAMID> ATELIER_SIGN_IDENTITY=<SHA-1> npm run package`. Add `APPLE_KEYCHAIN_PROFILE=<notary-profile>` and use `npm run package:mac` to notarize the app and the dmgs too. Without notarization, Gatekeeper blocks it on other Macs.
@@ -201,6 +213,14 @@ The official app id moved from `com.atelier.browser` to `com.sennechin.atelier`.
 5. **Review the draft on GitHub,** install it on a clean machine, then publish it. Until it's published, nobody's updater sees it.
 
 To release without CI, push the tag first, set the variables above, install `gh`, and run `npm run release -- --publish` on each platform. It opens the draft when it's missing, but never creates the tag (`gh release create --verify-tag`). Then run `node scripts/release/checksums.mjs <folder with all installers>` and `node scripts/release/support-feed.mjs --out <folder>/atelier-support.json`, and upload both by hand. `--skip-verify` never publishes.
+
+### Windows
+
+The Windows installer can be cross-built on a Mac (electron-builder 26 needs no Wine), without the Windows speech helper, which needs the .NET 8 SDK. In a worktree at the release commit, with `node_modules` copied in and `ELECTRON_RUN_AS_NODE` unset:
+1. Set the release variables (`ATELIER_CHANNEL`, `ATELIER_PUBLIC_RELEASE=1`, `ATELIER_RELEASE_OWNER`, `ATELIER_RELEASE_REPO`, `ATELIER_OFFICIAL_BRANDING=1`), `CSC_IDENTITY_AUTO_DISCOVERY=false`, **`ATELIER_TARGET_PLATFORM=win32`** and `ATELIER_UPDATE_SIGNING_KEY=<path to the key>`. Without `ATELIER_TARGET_PLATFORM` the app gets the Mac's rules and packaging stops.
+2. Run `electron-vite build`, `node scripts/kit/build.mjs`, `node scripts/fetch-decision-model.mjs`, `node scripts/licenses.mjs`, then `electron-builder --config electron-builder.config.mjs --win --publish never`.
+3. Sign the feed: `node scripts/release/updateSignature.mjs dist`.
+4. Put its files with the other platforms' and run `checksums.mjs` on the folder, which refuses an unsigned `latest.yml`. Upload the exe, its blockmap, `latest.yml` and `beta.yml` with the rest.
 
 ### Checking a download
 

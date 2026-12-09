@@ -5,18 +5,29 @@
 
 import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
+import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { brandingAlias, brandingDefines, loadBranding } from './scripts/branding.mjs'
-import { releaseSettings, viteDefines } from './scripts/release/config.mjs'
+import { BUILD_TARGET_FILE, releaseSettings, targetPlatform, viteDefines } from './scripts/release/config.mjs'
 
 // `@engines` is the engines besides the API key (src/engines, docs/architecture.md › Engines).
 // `@branding` is the active branding's folder, branding/official or
 // branding/unofficial (scripts/branding.mjs; ATELIER_OFFICIAL_BRANDING).
 const shared = { '@shared': resolve('src/shared'), '@engines': resolve('src/engines'), ...brandingAlias() }
 
-// RELEASE in src/shared/release.ts; docs/release.md.
+// RELEASE in src/shared/release.ts; docs/release.md. The rules are the target platform's, which is this
+// machine's unless ATELIER_TARGET_PLATFORM says otherwise (a Windows build cross-built on a Mac sets win32).
 // __ATELIER_BRANDING__ is the branding's names, bundle id and default companion (src/shared/branding.ts).
-const release = { ...viteDefines(releaseSettings(process.env, process.platform)), ...brandingDefines() }
+const target = targetPlatform(process.env)
+const release = { ...viteDefines(releaseSettings(process.env, target)), ...brandingDefines() }
+
+// out/main/build-target.json names that platform, so packaging for another one stops (afterPack.mjs).
+const buildTarget: Plugin = {
+  name: 'atelier-build-target',
+  generateBundle() {
+    this.emitFile({ type: 'asset', fileName: BUILD_TARGET_FILE, source: `${JSON.stringify({ platform: target })}\n` })
+  },
+}
 
 // The renderer's HTML pages say %BRAND_NAME% where the app's name goes (their titles before the UI sets one).
 const brandHtml = { name: 'atelier-branding-html', transformIndexHtml: (html: string): string => html.replaceAll('%BRAND_NAME%', loadBranding().name) }
@@ -25,6 +36,7 @@ export default defineConfig({
   main: {
     resolve: { alias: shared },
     define: release,
+    plugins: [buildTarget],
     build: {
       rollupOptions: {
         input: {

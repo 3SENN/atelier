@@ -10,4 +10,5 @@ export function compileIcon(iconDir: string, outDir: string, iconName?: string):
 export function iconComposer(branding: import('../branding.mjs').Branding): { dir: string; name: string } | null
 export function helperName(name: string, productName: string): string
 export function nameHelpers(app: string, productName: string): number
+export function windowsUpdateCheckProblem(appUpdateYml: string | null): string | null
 export default function afterPack(context: unknown): Promise<void>

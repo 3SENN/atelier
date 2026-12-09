@@ -144,6 +144,21 @@ jobs:
             echo "APPLE_API_KEY=$key" >> "$GITHUB_ENV"
           fi
 
+      # Windows update feeds are signed with the Ed25519 update key (docs/release.md, Windows updates);
+      # release.mjs refuses a Windows build with a feed without it.
+      - name: Write the Windows update key
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          ATELIER_UPDATE_SIGNING_KEY_PEM: ${{ secrets.ATELIER_UPDATE_SIGNING_KEY_PEM }}
+        run: |
+          if [ -n "$ATELIER_UPDATE_SIGNING_KEY_PEM" ]; then
+            key="$RUNNER_TEMP/atelier-update.pem"
+            printf '%s\n' "$ATELIER_UPDATE_SIGNING_KEY_PEM" > "$key"
+            chmod 600 "$key"
+            echo "ATELIER_UPDATE_SIGNING_KEY=$key" >> "$GITHUB_ENV"
+          fi
+
       - name: Build, sign, verify and upload
         shell: bash
         env:

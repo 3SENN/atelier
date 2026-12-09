@@ -121,19 +121,63 @@ export function signingPlan(env, platform) {
   return { platform, identity: null, notarize: null }
 }
 
-/** The whole release configuration for one build on one platform. */
-export function releaseSettings(env = process.env, platform = process.platform) {
+/** The platforms a build can be for. */
+export const PLATFORMS = ['darwin', 'win32', 'linux']
+
+/**
+ * The platform this build is for: ATELIER_TARGET_PLATFORM when it is set, else
+ * this machine's. A Windows installer cross-built on a Mac sets win32, so
+ * electron-vite bakes in Windows' update rules and electron-builder writes
+ * Windows' update feed (docs/release.md, Windows). Any other value is an
+ * error rather than a guess.
+ */
+export function targetPlatform(env = process.env, host = process.platform) {
+  const value = text(env, 'ATELIER_TARGET_PLATFORM')
+  if (!value) return host
+  if (!PLATFORMS.includes(value)) throw new Error(`ATELIER_TARGET_PLATFORM must be darwin, win32 or linux, not "${value}"`)
+  return value
+}
+
+/** What electron-vite writes into out/main: the platform the app was built for (afterPack.mjs checks it). */
+export const BUILD_TARGET_FILE = 'build-target.json'
+
+/**
+ * Why out/ can't be packaged for `packing` (electron-builder's platform), or
+ * null. `built` is BUILD_TARGET_FILE's text, null when there is none (an
+ * older out/). The app bakes in its platform's update rules, so a Windows
+ * installer around an app built for macOS would only ever announce updates.
+ */
+export function buildTargetProblem(built, packing) {
+  if (built === null) return `out/main/${BUILD_TARGET_FILE} is missing: build the app again (electron-vite build) before packaging`
+  let platform = null
+  try {
+    platform = JSON.parse(built)?.platform ?? null
+  } catch {
+    platform = null
+  }
+  if (platform === packing) return null
+  return `out/ was built for ${platform ?? 'an unknown platform'}, not ${packing}: build it again with ATELIER_TARGET_PLATFORM=${packing} (docs/release.md, Windows)`
+}
+
+/**
+ * The publisherName app-update.yml gets on Windows. electron-updater runs its
+ * signature check only when that file names one; the app replaces the check
+ * with the update-key check (src/main/updates/signature.ts), which ignores it.
+ */
+export const WINDOWS_UPDATE_CHECK = 'Atelier update key (Ed25519)'
+
+/** The whole release configuration for one build on one platform (targetPlatform: this machine's unless ATELIER_TARGET_PLATFORM says). */
+export function releaseSettings(env = process.env, platform = targetPlatform(env)) {
   const channel = CHANNELS.find((c) => c === text(env, 'ATELIER_CHANNEL')) ?? 'dev'
   const publicRelease = flag(text(env, 'ATELIER_PUBLIC_RELEASE'))
   const owner = text(env, 'ATELIER_RELEASE_OWNER')
   const name = text(env, 'ATELIER_RELEASE_REPO')
   const repo = REPO_PART.test(owner) && REPO_PART.test(name) ? { owner, name } : null
   const signing = signingPlan(env, platform)
-  // Only Squirrel.Mac needs a signed app to install an update. On Windows, electron-updater checks
-  // the downloaded installer against latest.yml's SHA-512, and checks its signature too only when
-  // the build was signed (electron-builder then writes publisherName into app-update.yml). An
-  // AppImage needs no signature either (a deb can't self-update at all, which the update machine
-  // reports at runtime).
+  // Only Squirrel.Mac needs a code-signed app to install an update. Windows checks every update
+  // against the release's Ed25519 update signature instead, Authenticode or not (updateSignature.mjs
+  // signs latest.yml's installers, src/main/updates/signature.ts checks them). An AppImage needs no
+  // signature either (a deb can't self-update at all, which the update machine reports at runtime).
   const canInstallUpdates = platform !== 'darwin' || signing.identity !== null
   const email = text(env, 'ATELIER_SUPPORT_EMAIL')
   const checksForUpdates = repo !== null && channel !== 'dev' && text(env, 'ATELIER_UPDATES') !== '0'
@@ -148,6 +192,8 @@ export function releaseSettings(env = process.env, platform = process.platform) 
     website: website(text(env, 'ATELIER_WEBSITE')),
     repo,
     signing,
+    // The path of the Ed25519 key that signs Windows update feeds (a PEM outside the repo), or null.
+    updateKey: text(env, 'ATELIER_UPDATE_SIGNING_KEY') || null,
     // The app id (bundle.mjs): com.sennechin.atelier unless ATELIER_BUNDLE_ID says otherwise.
     bundleId: bundleIdFrom(env),
   }
@@ -173,10 +219,13 @@ export function viteDefines(settings) {
  */
 export function builderOverrides(settings, env = process.env) {
   const config = {}
+  const { identity, platform } = settings.signing
   if (settings.repo) {
     config.publish = { provider: 'github', owner: settings.repo.owner, repo: settings.repo.name, releaseType: 'draft' }
+    // Windows: without a publisherName in app-update.yml electron-updater skips the signature check, and with it the
+    // update-key check the app puts there (src/main/updates/signature.ts). Authenticode-signed or not.
+    if (platform === 'win32') config.publish.publisherName = [WINDOWS_UPDATE_CHECK]
   }
-  const { identity, platform } = settings.signing
   // '' lets electron-builder pick the certificate CSC_LINK imports. A name is
   // resolved to one SHA-1 by electron-builder.config.mjs (identity.mjs).
   if (platform === 'darwin' && identity) config.mac = { identity: text(env, 'ATELIER_SIGN_IDENTITY') || text(env, 'CSC_NAME') }
@@ -196,12 +245,38 @@ export function builderOverrides(settings, env = process.env) {
 /** The environment for the build tools: the release's choices, and no accidental signing. */
 export function buildEnv(settings, env = process.env) {
   const out = { ...env }
+  // electron-vite and electron-builder read the same platform as the release (targetPlatform).
+  out.ATELIER_TARGET_PLATFORM = settings.signing.platform
   out.ATELIER_CHANNEL = settings.channel
   out.ATELIER_PUBLIC_RELEASE = settings.publicRelease ? '1' : '0'
   if (!settings.updatesEnabled && !settings.updateNotices) out.ATELIER_UPDATES = '0'
   if (!settings.signing.identity) out.CSC_IDENTITY_AUTO_DISCOVERY = 'false'
   delete out.ELECTRON_RUN_AS_NODE
   return out
+}
+
+/**
+ * Why this build can't produce its update feed, or null. A Windows build with
+ * a release repo writes latest.yml, and every Windows copy refuses an update
+ * that isn't signed with the update key, so the key must be there.
+ */
+export function windowsFeedProblem(settings) {
+  if (settings.signing.platform !== 'win32' || !settings.repo || settings.updateKey) return null
+  return 'a Windows build with an update feed needs ATELIER_UPDATE_SIGNING_KEY, the path of the Ed25519 key that signs latest.yml (docs/release.md, Windows updates)'
+}
+
+/**
+ * Why this build can't be published, as far as signing goes, or null. A macOS
+ * build must be signed and notarized: Squirrel.Mac installs nothing else. A
+ * Windows build may be unsigned (SmartScreen warns on a first install), but
+ * its updates must carry the update signature.
+ */
+export function publishSigningProblem(settings) {
+  const { platform, identity, notarize } = settings.signing
+  if (platform === 'darwin' && !identity) return 'a published macOS build must be signed (docs/release.md, Signing)'
+  if (platform === 'darwin' && !notarize) return 'a published macOS build must be notarized (APPLE_API_KEY…, APPLE_ID… or APPLE_KEYCHAIN_PROFILE)'
+  if (platform === 'win32' && !settings.updateKey) return 'a published Windows build needs ATELIER_UPDATE_SIGNING_KEY: its updates must carry the update signature (docs/release.md, Windows updates)'
+  return null
 }
 
 /** Why `version` can't ship on `channel`, or null when it can. */

@@ -38,9 +38,10 @@ import { describeBranding, loadBranding } from '../branding.mjs'
 import { ofVersion, refreshFeed, uploadsFrom } from './checks.mjs'
 import { writeChecksums } from './checksums.mjs'
 import { builderConfig } from './builderConfig.mjs'
-import { buildEnv, loadReleaseEnv, releaseBrandingProblem, releaseFeedProblem, releaseSettings, versionProblem, whatsNewVersions } from './config.mjs'
+import { buildEnv, loadReleaseEnv, publishSigningProblem, releaseBrandingProblem, releaseFeedProblem, releaseSettings, targetPlatform, versionProblem, whatsNewVersions, windowsFeedProblem } from './config.mjs'
 import { DIST, REPO, packageJson } from './paths.mjs'
 import { writeSupportFeed } from './support-feed.mjs'
+import { signWindowsFeeds } from './updateSignature.mjs'
 import { verify } from './verify.mjs'
 
 const require = createRequire(import.meta.url)
@@ -52,7 +53,8 @@ const fail = (message) => {
 }
 
 function parseArgs(argv) {
-  const opts = { platform: process.platform, packageOnly: false, publish: false, verify: true }
+  // ATELIER_TARGET_PLATFORM names the platform too (config.mjs targetPlatform); a flag wins.
+  const opts = { platform: targetPlatform(process.env), packageOnly: false, publish: false, verify: true }
   for (const a of argv) {
     if (a in PLATFORM_FLAGS) opts.platform = PLATFORM_FLAGS[a]
     else if (a === '--package-only') opts.packageOnly = true
@@ -101,10 +103,10 @@ function preflight(version, settings, opts, env) {
   if (!settings.repo) fail('publishing needs ATELIER_RELEASE_OWNER and ATELIER_RELEASE_REPO')
   if (!env.GH_TOKEN && !env.GITHUB_TOKEN) fail('publishing needs GH_TOKEN')
   if (spawnSync('gh', ['--version'], { stdio: 'ignore' }).status !== 0) fail('publishing uploads with the GitHub CLI (gh); install it first')
-  // An unsigned macOS build can't update itself and alarms Gatekeeper; an unsigned Windows
-  // installer updates itself but alarms SmartScreen on a first install.
-  if (opts.platform !== 'linux' && !settings.signing.identity) fail('a published macOS or Windows build must be signed (docs/release.md, Signing)')
-  if (opts.platform === 'darwin' && !settings.signing.notarize) fail('a published macOS build must be notarized (APPLE_API_KEY…, APPLE_ID… or APPLE_KEYCHAIN_PROFILE)')
+  // An unsigned macOS build can't update itself and alarms Gatekeeper. An unsigned Windows installer
+  // alarms SmartScreen on a first install, but updates itself: its updates carry the update signature.
+  const signing = publishSigningProblem(settings)
+  if (signing) fail(signing)
 }
 
 function describe(settings) {
@@ -113,7 +115,9 @@ function describe(settings) {
   const from = settings.repo ? `from ${settings.repo.owner}/${settings.repo.name}` : ''
   console.log(`  updates ${settings.updatesEnabled ? `on, ${from}` : settings.updateNotices ? `announced only (an unsigned build can't install them), ${from}` : 'off'}`)
   console.log(`  signing ${s.identity ? `from ${s.identity}` : 'off (unsigned)'}${s.platform === 'darwin' ? `, notarization ${s.notarize ? `with ${s.notarize}` : 'skipped'}` : ''}`)
-  if (!s.identity && s.platform !== 'linux') console.warn('  ! unsigned: fine for testing on this machine, not for anyone else')
+  if (s.platform === 'win32' && settings.repo) console.log(`  update signature ${settings.updateKey ? 'from ATELIER_UPDATE_SIGNING_KEY' : 'missing (ATELIER_UPDATE_SIGNING_KEY)'}`)
+  if (!s.identity && s.platform === 'darwin') console.warn('  ! unsigned: fine for testing on this machine, not for anyone else')
+  if (!s.identity && s.platform === 'win32') console.warn('  ! unsigned: SmartScreen warns on a first install')
   if (s.platform === 'darwin' && s.identity && !s.notarize) console.warn('  ! signed but not notarized: Gatekeeper will block it on other Macs')
 }
 
@@ -230,6 +234,9 @@ async function main() {
   if (fromFile.length) console.log(`  ${fromFile.join(', ')} from internal/release.env`)
   describe(settings)
   if (!opts.packageOnly) preflight(version, settings, opts, process.env)
+  // Every Windows copy refuses an update that isn't signed with the update key, so no feed goes out without it.
+  const feedProblem = windowsFeedProblem(settings)
+  if (feedProblem) fail(feedProblem)
   signingPreflight(env)
 
   step('Building the app')
@@ -250,6 +257,15 @@ async function main() {
   await packageApp(opts, env)
   // electron-builder notarizes and staples the app; the dmgs go to Apple here, also for --package-only.
   notarizeDmgs(settings, version, env)
+  // Windows: each installer the feeds name gets the update signature the app checks (UP-01).
+  if (opts.platform === 'win32' && settings.repo) {
+    step('Signing the Windows update feeds')
+    try {
+      for (const s of await signWindowsFeeds(DIST, { keyPath: settings.updateKey ?? undefined })) console.log(`  ${s.feed} ${s.version}: ${s.files.join(', ')}`)
+    } catch (err) {
+      fail(err instanceof Error ? err.message : String(err))
+    }
+  }
   if (opts.packageOnly) {
     console.log(`\nPackaged under ${DIST}. Run npm run smoke:packaged to test it.`)
     return

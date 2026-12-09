@@ -4,8 +4,11 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { AppUpdater, ProgressInfo, UpdateInfo } from 'electron-updater'
 import { log } from '../log'
+import { guardWindowsUpdates, type SignatureCheckedUpdater } from './signature'
 
 // The seam between the update machine and whatever fetches updates, so tests
 // and smoke never touch the network. ElectronUpdaterBackend (electron-updater
@@ -130,13 +133,16 @@ export function updateSize(info: Pick<UpdateInfo, 'files'>): number {
   return Math.max(0, ...info.files.map((f) => (typeof f.size === 'number' ? f.size : 0)))
 }
 
-class ElectronUpdaterBackend extends EventEmitter<UpdaterBackendEvents> implements UpdaterBackend {
+export class ElectronUpdaterBackend extends EventEmitter<UpdaterBackendEvents> implements UpdaterBackend {
   readonly #updater: AppUpdater
+  /** Why downloads are refused (Windows, when the update signature check can't run), or null. */
+  readonly #blocked: string | null
   #errored = false
 
-  constructor(updater: AppUpdater) {
+  constructor(updater: AppUpdater, blocked: string | null = null) {
     super()
     this.#updater = updater
+    this.#blocked = blocked
     updater.on('checking-for-update', () => this.emit('checking'))
     updater.on('update-available', (info: UpdateInfo) => this.emit('available', { version: info.version, size: updateSize(info) }))
     updater.on('update-not-available', () => this.emit('not-available'))
@@ -153,6 +159,12 @@ class ElectronUpdaterBackend extends EventEmitter<UpdaterBackendEvents> implemen
   }
 
   async download(): Promise<void> {
+    // Nothing that can't be checked is downloaded, so nothing unchecked installs on quit either.
+    if (this.#blocked) {
+      await Promise.resolve()
+      this.emit('error', new Error(`The update signature could not be verified: ${this.#blocked}`))
+      return
+    }
     await this.#run(() => this.#updater.downloadUpdate())
   }
 
@@ -192,11 +204,21 @@ export async function loadAutoUpdater(): Promise<AppUpdater> {
   return pickAutoUpdater(await import('electron-updater'))
 }
 
+/** The packaged app-update.yml, or null when there is none. */
+function readAppUpdateConfig(): string | null {
+  try {
+    return readFileSync(join(process.resourcesPath, 'app-update.yml'), 'utf8')
+  } catch {
+    return null
+  }
+}
+
 /**
  * The real backend: electron-updater with GitHub Releases from the packaged
  * app-update.yml. It never downloads on its own (Atelier asks first unless
  * autoDownloadUpdates is on), installs a ready update on quit, never
- * downgrades, and logs through Atelier's redacting log.
+ * downgrades, and logs through Atelier's redacting log. On Windows every
+ * download must carry the release's update signature (signature.ts).
  */
 export async function createElectronUpdaterBackend(): Promise<UpdaterBackend> {
   const autoUpdater = await loadAutoUpdater()
@@ -210,5 +232,6 @@ export async function createElectronUpdaterBackend(): Promise<UpdaterBackend> {
     error: (m?: unknown) => log.error('updater', String(m)),
     debug: (m: string) => log.debug('updater', m),
   }
-  return new ElectronUpdaterBackend(autoUpdater)
+  const blocked = process.platform === 'win32' ? guardWindowsUpdates(autoUpdater as unknown as SignatureCheckedUpdater, readAppUpdateConfig()) : null
+  return new ElectronUpdaterBackend(autoUpdater, blocked)
 }

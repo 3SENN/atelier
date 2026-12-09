@@ -17,7 +17,7 @@ All notable changes to Atelier. Versions follow [semantic versioning](https://se
 - **A private window, one click away.** New Tab, New Window and New Private Window lead the main menu, and the New Tab menus, the taskbar and a second launch offer a private window too. A private chat is never mistaken for one.
 - **The SEO pack.** A featured pack for keyword research, site audits, rankings and reports, and packs can now work on websites you name, render pages, run background jobs and sign in with more than one account.
 - **The Studio.** Build a pack beside its Creator chat: the draft runs in a tab with its files, changes and checks, and you decide which servers it connects to.
-- **Windows updates itself.** Like the Mac, Atelier on Windows downloads and installs its updates, checked against the release's SHA-512.
+- **Windows updates itself.** Like the Mac, Atelier on Windows now downloads and installs its updates. Each update is signed by Atelier, and Atelier installs only an update whose signature checks out. If you have 1.9.x or older on Windows, download 1.10.0 once from the website; after that, updates come by themselves.
 - **The address bar suggests, you choose.** The address bar no longer types the rest of an address for you. A matching address shows in grey after what you typed, and Tab fills it in.
 - **Rounded page.** Settings › Appearance › Rounded page keeps the page a rounded card with a small gap around it all the time.
 - **A calmer edge reveal.** A hidden sidebar now slides out only when the pointer rests at the left edge for a moment, so passing over it no longer opens it. Turn it off in Settings › Appearance.

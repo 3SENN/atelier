@@ -10,6 +10,10 @@
 //
 // Check a download with `shasum -a 256 -c SHA256SUMS --ignore-missing` (macOS)
 // or `sha256sum -c SHA256SUMS --ignore-missing` (Linux).
+//
+// It refuses a folder whose Windows update feed (latest.yml, beta.yml) has an
+// installer without a good update signature (updateSignature.mjs): every
+// Windows copy would refuse that update.
 
 import { createHash } from 'node:crypto'
 import { createReadStream, readdirSync, statSync, writeFileSync } from 'node:fs'
@@ -18,6 +22,7 @@ import { pathToFileURL } from 'node:url'
 
 import { CHECKSUMMED, checksumLines, ofVersion } from './checks.mjs'
 import { DIST, packageJson } from './paths.mjs'
+import { feedSignatureProblems } from './updateSignature.mjs'
 
 function sha256(file) {
   return new Promise((resolvePromise, reject) => {
@@ -33,6 +38,8 @@ function sha256(file) {
 export async function writeChecksums(dir = DIST, version = packageJson().version) {
   const names = ofVersion(readdirSync(dir), version).filter((n) => CHECKSUMMED.test(n) && statSync(join(dir, n)).isFile())
   if (!names.length) throw new Error(`no ${version} installers in ${dir}`)
+  const unsigned = await feedSignatureProblems(dir)
+  if (unsigned.length) throw new Error(`the Windows update feed isn't signed:\n  ${unsigned.join('\n  ')}`)
   const files = await Promise.all(names.map(async (name) => ({ name, sha256: await sha256(join(dir, name)) })))
   const out = join(dir, 'SHA256SUMS')
   writeFileSync(out, checksumLines(files))
