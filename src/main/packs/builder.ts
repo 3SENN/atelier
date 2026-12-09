@@ -424,8 +424,11 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
     async run(args, ctx) {
       const installed = store.get(args.id)
       if (installed?.firstParty) return { content: `That id belongs to a pack that comes with ${BRAND_NAME}. Pick another id.`, isError: true }
-      store.noteDraftChat(args.id, ctx.chatId)
-      if (store.hasDraft(args.id)) return { content: `A draft called ${args.id} already exists: keep working on it with write_pack_file, or pick another id.`, isError: true }
+      if (store.hasDraft(args.id)) {
+        // A draft no chat builds yet (brought in from a folder, say) becomes this chat's; one being built keeps its chat.
+        store.noteDraftChat(args.id, ctx.chatId)
+        return { content: `A draft called ${args.id} already exists: keep working on it with write_pack_file, or pick another id.`, isError: true }
+      }
       // docs/studio.md: the card that opens the draft in the Studio, beside this chat (posted once the draft exists).
       const card = (): void => ctx.emit({ type: 'pack-draft', id: randomUUID(), packId: args.id, name: args.name })
       // Someone else's pack can't be replaced by a draft of yours (it would be signed by another author): it becomes a remix.
@@ -438,12 +441,14 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
         const next = { ...installed.manifest, version: installed.manifest.version.replace(/(\d+)$/, (n) => String(Number(n) + 1)) }
         files.set(PACK_MANIFEST_FILE, Buffer.from(`${JSON.stringify(next, null, 2)}\n`))
         store.writeDraft(args.id, files)
+        store.setDraftChat(args.id, ctx.chatId)
         card()
         return { content: json({ ok: true, id: args.id, startedFrom: `the installed ${installed.manifest.version}`, files: [...files.keys()], guide: BUILD_CONTEXT }) }
       }
       if (args.starter) {
         const files = starterFiles(args.starter, { id: args.id, name: args.name, description: args.description, ...(deps.companionName(ctx.companionId) ? { builtBy: deps.companionName(ctx.companionId) as string } : {}) })
         store.writeDraft(args.id, files)
+        store.setDraftChat(args.id, ctx.chatId)
         card()
         return {
           content: json({
@@ -457,6 +462,8 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
         }
       }
       store.createDraft({ id: args.id, name: args.name, description: args.description, builtBy: deps.companionName(ctx.companionId) ?? undefined })
+      // A new draft is this chat's, even when an earlier draft of the same id was another chat's.
+      store.setDraftChat(args.id, ctx.chatId)
       card()
       return { content: json({ ok: true, id: args.id, files: [PACK_MANIFEST_FILE], guide: BUILD_CONTEXT, next: 'Write the manifest and files with write_pack_file, then test_pack.' }) }
     },

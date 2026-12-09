@@ -1011,6 +1011,8 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
   removeDraft(id: string): void {
     rmSync(this.draftDir(id), { recursive: true, force: true })
     if (!this.#loaded.has(id)) this.connections.forget(id)
+    // Its chat goes too: a new draft of this id later belongs to the chat that makes it.
+    if (this.#chats().delete(id)) this.#saveChats()
     this.#draftChanged(id)
   }
 

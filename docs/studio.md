@@ -57,7 +57,9 @@ This design makes Atelier the best place to build a pack. It has three parts:
   too.
 - **Open in Studio** runs the draft and opens its first app, or its first panel, in a tab. That tab
   holds the draft's Creator chat (DS-65): the chat that made it, or a new one when that chat is
-  gone. A draft with nothing to show, or no version that runs yet, opens its chat page.
+  gone. A draft with nothing to show, or no version that runs yet, opens its chat page. The chat a
+  draft belongs to is the one whose `create_pack` made it (kept in `<packs>/studio/chats.json`);
+  deleting the draft forgets it, so a new draft with the same id belongs to the chat that makes it.
 - **With AI off** no chat starts. Open in Studio (and Bring in a folder…) opens the app in its tab on
   its own, or the draft on the Packs page when it has nothing to show, and edit mode still changes
   its content by hand. A draft whose chat still exists opens beside it as before.

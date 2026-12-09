@@ -66,6 +66,22 @@ describe('the builder’s file tools', () => {
     expect(events).toContainEqual(expect.objectContaining({ type: 'pack-draft', packId: 'notes', name: 'Notes' }))
   })
 
+  it('a draft made again after its old one was deleted belongs to the chat that makes it', async () => {
+    const { store, ctx } = setup()
+    await run('create_pack', { id: 'notes', name: 'Notes', description: 'Quick notes' }, ctx)
+    expect(store.draftChat('notes')).toBe('c1')
+    store.removeDraft('notes')
+    expect(store.draftChat('notes')).toBeNull()
+    // Even when the old record outlived its draft (deleted in the folder), the new draft is the new chat's.
+    store.noteDraftChat('notes', 'c1')
+    await run('create_pack', { id: 'notes', name: 'Notes', description: 'Quick notes' }, { ...ctx, chatId: 'c2' })
+    expect(store.draftChat('notes')).toBe('c2')
+    expect(store.draftOfChat('c2')).toBe('notes')
+    // Asking for it again from another chat leaves it with the one building it.
+    expect((await run('create_pack', { id: 'notes', name: 'Notes', description: 'Quick notes' }, { ...ctx, chatId: 'c3' })).isError).toBe(true)
+    expect(store.draftChat('notes')).toBe('c2')
+  })
+
   it('write_pack_file writes text or base64, keeping the file first', async () => {
     const { store, kept, ctx } = setup()
     store.createDraft({ id: 'notes', name: 'Notes', description: 'Notes' })
