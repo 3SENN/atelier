@@ -12,6 +12,37 @@ import type { WhatsNewEntry } from './updates'
 // card combines every entry since the version you last saw.
 export const WHATS_NEW: readonly WhatsNewEntry[] = [
   {
+    version: '1.10.0',
+    date: '2026-12-09',
+    title: 'Choose what runs',
+    highlights: [
+      {
+        title: 'Turn AI off',
+        body: `Settings › Features has one switch for AI. Off, ${BRAND_NAME} is just the browser and nothing reaches a model; your chats and settings stay for when you turn it back on. Meetings and the small tools are switches there too.`,
+      },
+      {
+        title: 'Tidy up, one click away',
+        body: 'A Tidy up button beside Your tabs closes duplicates, groups loose tabs, folds away quiet groups and clears quiet chats, with one Undo for all of it. A tab your companion works in now shows a circling glow.',
+      },
+      {
+        title: 'Meetings tell voices apart',
+        body: 'A finished meeting can label who said what, kinds of meetings steer the summary, and rejoining a call within ten minutes carries on with the same notes.',
+      },
+      {
+        title: 'Tidier dictation, natural voices',
+        body: 'Dictation is tidied on this computer before it’s typed, spells names the way the page does and can learn from your corrections. Natural English and Dutch voices read replies and articles aloud.',
+      },
+      {
+        title: 'The Studio and the SEO pack',
+        body: 'Build a pack beside its Creator chat, with its files, changes and checks in one place. The new SEO pack does keyword research, site audits, rankings and reports.',
+      },
+      {
+        title: 'Windows updates itself',
+        body: `${BRAND_NAME} on Windows now downloads and installs its own updates, and only ones ${BRAND_NAME} signed. On 1.9 or older, download this version once from the website.`,
+      },
+    ],
+  },
+  {
     version: '1.9.1',
     date: '2026-12-04',
     title: 'Your phone, linked',

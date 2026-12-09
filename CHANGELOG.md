@@ -2,7 +2,7 @@
 
 All notable changes to Atelier. Versions follow [semantic versioning](https://semver.org/); dates are release dates.
 
-## Unreleased
+## 1.10.0 (2026-12-09) — Choose what runs
 
 - **Turn AI off.** Settings › Features has one switch for AI. Off, Atelier is just the browser: no side panel, no chats, no talking to Atelier, no Ask in the address bar or on pages, and nothing is sent to a model, by anything; activity memory records nothing either. Your chats, routines and settings stay, and turning it back on brings them back. Setup's last step offers the same choice as Just the browser.
 - **Choose what runs.** Settings › Features also turns Meetings on or off, with the reader button, the translate offer, picture-in-picture and the now-playing button beside it. A feature you turn off leaves the sidebar, the command bar and the menus. Meetings is now off for new installs; if you used Atelier before, it stays on.
