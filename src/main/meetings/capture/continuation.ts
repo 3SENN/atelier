@@ -125,7 +125,8 @@ export class Rejoins {
   }
 
   #mark<T extends { payload: CardPayload } | null>(card: T, carryOn: ContinuationCandidate | null): T {
-    if (carryOn && card?.payload.continues) this.offered(carryOn)
+    // Whatever card it got (one asking for permissions too), this end of that meeting has been offered.
+    if (carryOn && card) this.offered(carryOn)
     return card
   }
 

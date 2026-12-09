@@ -430,6 +430,17 @@ describe('rejoining from the app’s own starts', () => {
     expect(card('c3')?.continues).toBeUndefined()
   })
 
+  it('asks for missing permissions once on a rejoined call, not on every move around it', () => {
+    const s = store()
+    finished(s)
+    const rejoins = new Rejoins({ recent: (t) => s.recent(t), now: () => T0 + 2 * 60_000 })
+    // The call had its card before: only carrying on gets past that.
+    const navigate = () =>
+      rejoins.siteCard({ url: MEET, agentControlled: false, recording: false, available: true, permissions: { ...GRANTED, screen: 'denied' }, seen: () => true, settings: cardSettings })?.payload ?? null
+    expect(navigate()).toMatchObject({ mode: 'permissions', missing: ['screen'] })
+    expect(navigate()).toBeNull()
+  })
+
   it('Start in Meetings carries on with the call open in a tab, and starts anew without one', async () => {
     const a = app()
     try {
