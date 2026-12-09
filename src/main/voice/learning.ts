@@ -146,7 +146,8 @@ export function observe(typed: string, fieldBefore: string, fieldAfter: string):
     if (c.from.length < 1 || c.from.length > 3 || c.to.length < 1 || c.to.length > 3) continue
     const from = c.from.join(' ')
     const to = c.to.join(' ')
-    if (from === to || to.length > 60 || !/\p{L}/u.test(to)) continue
+    // What the file keeps is short (learnStore.ts reads up to 80 characters a side).
+    if (from === to || from.length > 60 || to.length > 60 || !/\p{L}/u.test(to)) continue
     if (!soundsAlike(from, to)) continue
     // A changed meaning is never a spelling: a negation put in or taken out ("can" → "can't", "not" → "now")…
     if (negations(c.from) !== negations(c.to)) continue

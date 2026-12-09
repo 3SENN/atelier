@@ -32,6 +32,12 @@ describe('what a correction shows', () => {
     expect(o?.corrections).toEqual([{ from: 'cooper netties', to: 'Kubernetes' }])
   })
 
+  it('keeps no fix longer than the file holds', () => {
+    // Three words heard (61 characters) for one long word: the same sounds, but more than a fix keeps.
+    const o = observe('We said supercalifragilistic expialidocious antidisestablishmentarian again today.', '', 'We said Supercalifragilisticexpialidociousantidisestablishmentarian again today.')
+    expect(o?.corrections).toEqual([])
+  })
+
   it('does not learn a change of mind', () => {
     const o = observe('See you on Tuesday.', '', 'See you on Wednesday.')
     expect(o?.corrections).toEqual([])
@@ -186,6 +192,15 @@ describe('the learned file', () => {
     store.flush()
     expect(existsSync(file)).toBe(false)
     expect(store.words()).toEqual([])
+  })
+
+  it('drops only the entries of the file that don\'t fit, never the rest with them', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'atelier-learn-'))
+    const { writeFileSync } = await import('node:fs')
+    const good = { from: 'figma', to: 'Figma', seen: 20_000, learnedAt: 1 }
+    writeFileSync(join(dir, 'voice-learned.json'), JSON.stringify({ words: [good, { from: 'x'.repeat(120), to: 'X', seen: 2, learnedAt: 1 }], sites: {} }))
+    const { LearnStore } = await import('../src/main/voice/learnStore')
+    expect(new LearnStore(dir).words()).toEqual([{ from: 'figma', to: 'Figma' }])
   })
 
   it('survives a broken file', async () => {

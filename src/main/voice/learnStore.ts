@@ -11,7 +11,7 @@ import { errorMessage, log } from '../log'
 import { writeAtomic } from '../settings'
 import { readJson } from '../stores'
 import type { LearnedWord, SiteHabits } from './cleanup'
-import { HABIT_AFTER, LEARNED_MAX_SITES, LEARNED_MAX_WORDS, learnedWords, remember, siteHabits, type Learned, type Observation } from './learning'
+import { HABIT_AFTER, LEARNED_MAX_SITES, LEARNED_MAX_WORDS, learnedWords, remember, siteHabits, type Learned, type LearnedEntry, type Observation } from './learning'
 
 // What dictation learned from corrections (MV-17), in userData/voice-learned.json.
 // Nothing is read until learning is on and a dictation needs it, and writes
@@ -21,13 +21,21 @@ import { HABIT_AFTER, LEARNED_MAX_SITES, LEARNED_MAX_WORDS, learnedWords, rememb
 const FILE = 'voice-learned.json'
 const SAVE_DELAY_MS = 4000
 
+const wordSchema = z.object({ from: z.string().min(1).max(80), to: z.string().min(1).max(80), seen: z.number().int().min(1), learnedAt: z.number().nullable() })
 const fileSchema = z.object({
-  words: z
-    .array(z.object({ from: z.string().min(1).max(80), to: z.string().min(1).max(80), seen: z.number().int().min(1).max(10_000), learnedAt: z.number().nullable() }))
-    .max(LEARNED_MAX_WORDS)
-    .catch([]),
+  // Read one by one: an entry that doesn't fit is dropped, never the rest with it.
+  words: z.array(z.unknown()).catch([]),
   sites: z.record(z.string().max(253), z.object({ stop: z.number().int().min(-5).max(5), lower: z.number().int().min(-5).max(5) })).catch({}),
 })
+
+function readWords(raw: readonly unknown[]): LearnedEntry[] {
+  const words: LearnedEntry[] = []
+  for (const w of raw) {
+    const parsed = wordSchema.safeParse(w)
+    if (parsed.success) words.push(parsed.data)
+  }
+  return words.slice(-LEARNED_MAX_WORDS)
+}
 
 const EMPTY: Learned = { words: [], sites: {} }
 
@@ -50,7 +58,7 @@ export class LearnStore {
     if (this.#state) return this.#state
     const raw = readJson(this.#path)
     const parsed = raw === undefined ? null : fileSchema.safeParse(raw)
-    this.#state = parsed?.success ? { words: parsed.data.words, sites: Object.fromEntries(Object.entries(parsed.data.sites).slice(-LEARNED_MAX_SITES)) } : { ...EMPTY }
+    this.#state = parsed?.success ? { words: readWords(parsed.data.words), sites: Object.fromEntries(Object.entries(parsed.data.sites).slice(-LEARNED_MAX_SITES)) } : { ...EMPTY }
     return this.#state
   }
 
