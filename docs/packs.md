@@ -322,8 +322,11 @@ JavaScript adds.
   of your cookies, sign-ins, storage or permissions, and what one page leaves
   behind is cleared before the next. Pop-ups, downloads, dialogs and sound are
   off.
-- None of its requests may reach this computer or your network: each host is
-  resolved and refused when it points at a private address.
+- None of its requests may reach this computer or your network: every
+  connection (the page, its scripts and images, its sockets) goes through a
+  proxy of Atelier's own that looks the name up as the connection opens and
+  refuses a private address there, so a name that changes its answer later
+  gets nowhere either. WebRTC goes only where that proxy goes.
 - `device: 'mobile'` loads it as a phone would. 30 s by default, 60 s at most;
   two pages load at a time, and ten more may wait.
 
