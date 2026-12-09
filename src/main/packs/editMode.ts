@@ -112,6 +112,20 @@ export class PackEditor {
     this.#off = () => deps.store.content.off('changed', onContent)
   }
 
+  /**
+   * The AI switch moved: every page and bar in edit mode hears whether Ask and
+   * notes are offered, and notes give way to editing with AI off.
+   */
+  canAskChanged(): void {
+    const can = this.#d.canAsk()
+    for (const [id, at] of this.#editing) {
+      if (!can && at.mode === 'note') at.mode = 'edit'
+      const wc = at.tab.view.webContents
+      if (!wc.isDestroyed()) wc.send(PACK_IPC.editMode, this.editState(at))
+      this.#showBar(id, at)
+    }
+  }
+
   dispose(): void {
     this.#off()
     for (const [id, at] of [...this.#editing]) this.#end(id, at)
@@ -311,8 +325,8 @@ export class PackEditor {
     const manifest = this.#manifest(at.packId, at.mode === 'draft')
     const app = manifest ? this.#appOf(wc.getURL(), at.packId, at.mode, manifest) : null
     if (!app) throw new Error(mainT('content.error.noApp'))
-    // Notes are for the companion building it: a draft's.
-    const next = mode === 'note' && at.mode !== 'draft' ? 'edit' : mode
+    // Notes are for the companion building it: a draft's, and only with AI on.
+    const next = mode === 'note' && (at.mode !== 'draft' || !this.#d.canAsk()) ? 'edit' : mode
     const win = windowOfTab(this.#d.app.windows, tab)
     if (!win) throw new Error(mainT('content.error.noApp'))
     if (current) {
@@ -452,7 +466,7 @@ export class PackEditor {
         return { ok: true }
       }
       if (m.kind === 'note' || m.kind === 'removeNote') {
-        if (!at.draft || at.mode !== 'note') return { ok: false }
+        if (!at.draft || at.mode !== 'note' || !this.#d.canAsk()) return { ok: false }
         if (m.kind === 'note') this.#upsertNote(at.packId, m.note)
         else this.removeNote(at.packId, m.n)
         return { ok: true }

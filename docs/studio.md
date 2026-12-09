@@ -374,7 +374,7 @@ An app lists what a person may change without code:
   hears no clicks: the overlay is Atelier's (a closed layer the page can't reach), and it acts only on
   real clicks and keys.
 - **Atelier's bar** sits under the app, where the app can't draw: what is being edited, **Content…**,
-  **Edit** and **Notes** (a draft's), and **Done**. It waits under a sheet of Atelier's own and hides
+  **Edit** and **Notes** (a draft's, with AI on), and **Done**. It waits under a sheet of Atelier's own and hides
   while another tab is in front. Escape on the page ends edit mode too.
 - **Anything that isn't content** says *This part is the app's code* and offers **Ask
   &lt;companion&gt;**. For a draft, the question goes to its Creator chat; for an installed pack, to a new
@@ -387,7 +387,8 @@ An app lists what a person may change without code:
 
 ### Notes
 
-- **Leave notes** (a draft's, in the Studio, on the bar, or on the right-click menu):
+- **Leave notes** (a draft's, in the Studio, on the bar, or on the right-click menu; with AI off
+  there are none, and turning AI off while notes are on goes back to editing):
   1. Click places on the running app; each gets a numbered pin.
   2. Type what should change, and press Enter.
   3. **Send to &lt;companion&gt;** sends one message to the draft's Creator chat. It lists the notes in

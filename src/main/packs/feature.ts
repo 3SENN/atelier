@@ -168,6 +168,12 @@ The draft to work on is "${id}". Start with read_pack_file("${id}", "${PACK_MANI
       // ST-71: with AI off, edit mode still edits content by hand, but offers no Ask and no notes to the companion.
       const packEditor = new PackEditor({ store, runtime, studio, app, companionName: companionNow, canAsk: () => app.settings.get().aiEnabled !== false })
       editor = packEditor
+      // The AI switch reaches edit mode that is already on: Ask and notes come and go with it.
+      const onSettings = (next: { aiEnabled?: boolean }, previous: { aiEnabled?: boolean }): void => {
+        if ((next.aiEnabled !== false) !== (previous.aiEnabled !== false)) packEditor.canAskChanged()
+      }
+      app.settings.on('changed', onSettings)
+      stops.push(() => void app.settings.off('changed', onSettings))
       runtime.content = { page: (sender, ctx) => packEditor.pageInfo(sender, ctx), edit: (sender, ctx, payload) => packEditor.onEdit(sender, ctx, payload) }
       stops.push(
         () => {

@@ -44,7 +44,7 @@ export function EditBar({ props, resolve }: SurfaceComponentProps<EditBarProps>)
             <span className="eb-bar__title">{t(noting ? 'content.bar.noting' : 'content.bar.editing', { app: props.app })}</span>
             <span className="eb-bar__hint">{hint}</span>
           </p>
-          {props.draft && (
+          {props.draft && props.canAsk && (
             <SegmentedControl
               size="sm"
               label={t('content.bar.label')}

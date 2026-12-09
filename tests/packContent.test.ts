@@ -216,7 +216,7 @@ function fakeContents(url: string, id = 7) {
   }
 }
 
-function editorSetup(mode: 'installed' | 'draft') {
+function editorSetup(mode: 'installed' | 'draft', canAsk: () => boolean = () => true) {
   const root = tmp()
   const content = new PackContentStore(join(root, 'content.json'))
   const m = manifest()
@@ -258,7 +258,7 @@ function editorSetup(mode: 'installed' | 'draft') {
       agent: { send: (chatId: string, text: string, pictures: unknown[]) => void sent.push({ chatId, text, pictures }), startChat: (text: string, options: Record<string, unknown>) => void started.push({ text, options }) },
     } as never,
     companionName: () => 'Mira',
-    canAsk: () => true,
+    canAsk,
     now: () => 1_000,
   }
   const editor = new PackEditor(deps)
@@ -353,6 +353,20 @@ describe('the editor', () => {
     expect(await editor.onEdit(wc as never, ctx, { kind: 'ask', text: 'Make this a carousel', rect: { x: 10, y: 10, width: 200, height: 100 }, element: 'the picture', path: 'img.hero' })).toEqual({ ok: true })
     expect(sent[1]).toMatchObject({ chatId: 'chat-1', text: expect.stringMatching(/carousel/), pictures: [] })
   }, 15_000)
+
+  it('offers no notes with AI off, and leaves notes when AI goes off', async () => {
+    let ai = false
+    const { editor, wc, ctx, overlay } = editorSetup('draft', () => ai)
+    expect(editor.setMode('tab-1', 'note')).toBe('edit')
+    expect(overlay.open).toHaveBeenCalledWith('edit-bar', expect.anything(), expect.objectContaining({ mode: 'edit', canAsk: false }), { tabId: 'tab-1' })
+    expect(await editor.onEdit(wc as never, ctx, { kind: 'note', note: { n: 0, text: 'Bigger', x: 1, y: 2, element: 'h1', path: 'h1' } })).toEqual({ ok: false })
+    ai = true
+    expect(editor.setMode('tab-1', 'note')).toBe('note')
+    ai = false
+    editor.canAskChanged()
+    expect(wc.sent.at(-1)?.[1]).toMatchObject({ mode: 'edit', canAsk: false })
+    expect(editor.stateOf('tab-1')?.mode).toBe('edit')
+  })
 
   it('asks about a spot: a draft’s chat, or a new Creator chat for an installed pack', async () => {
     const draft = editorSetup('draft')
