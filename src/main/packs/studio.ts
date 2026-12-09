@@ -34,6 +34,8 @@ export interface StudioDeps {
   app: AppContext
   /** Starts a Creator chat that works on a draft, without opening it anywhere; its id. */
   startChat(id: string, name: string): string
+  /** Whether AI is on (Settings › Features): with it off no chat starts, and a draft opens on its own. */
+  aiOn?(): boolean
   /** Runs the checks the Studio's Run checks shows. */
   check(id: string, signal: AbortSignal): Promise<DraftCheckOutcome>
   /** Tells the chrome a draft changed. */
@@ -202,16 +204,18 @@ export class Studio implements BuilderStudio {
   }
 
   /** Runs a draft and shows it beside its Creator chat (a new chat when the one that built it is gone). */
-  open(id: string, win: import('../features/types').WindowContext | null): { tabId: string | null; chatId: string } {
+  open(id: string, win: import('../features/types').WindowContext | null): { tabId: string | null; chatId: string | null } {
     this.#need(id)
     this.#run(id)
     this.#watch(id)
+    // The tab first: a window that can't hold it (a private one) refuses before a chat starts.
+    const tab = this.#d.runtime.openDraft(id, win)
     let chatId = this.#liveChat(id)
-    if (!chatId) {
+    // With AI off no chat can start: the app opens on its own, and edit mode still changes its content by hand.
+    if (!chatId && (this.#d.aiOn?.() ?? true)) {
       chatId = this.#d.startChat(id, this.#d.store.draft(id).manifest?.name ?? id)
       this.#d.store.setDraftChat(id, chatId)
     }
-    const tab = this.#d.runtime.openDraft(id, win)
     this.#d.broadcast(id)
     return { tabId: tab?.id ?? null, chatId }
   }

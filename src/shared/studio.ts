@@ -133,8 +133,8 @@ export interface StudioServices {
     /** The draft a chat builds, or null. */
     forChat(chatId: string): StudioDraftView | null
     view(id: string): StudioDraftView
-    /** Runs the draft and shows it beside its chat: its tab (null when it has nothing to show) and the chat it holds. */
-    open(id: string): { tabId: string | null; chatId: string }
+    /** Runs the draft and shows it beside its chat: its tab (null when it has nothing to show) and the chat it holds (null with AI off and no chat of its own). */
+    open(id: string): { tabId: string | null; chatId: string | null }
     files(id: string): StudioFileEntry[]
     readFile(id: string, path: string): StudioFile
     /** An edit by hand: a change in the history, by "You". */

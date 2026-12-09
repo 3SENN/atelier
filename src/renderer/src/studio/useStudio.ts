@@ -7,6 +7,7 @@
 // builds, the sheet's open section per chat, and loads that follow main's
 // 'studio' event. Opening a draft runs it in a tab and holds its chat there.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { packsPageUrl } from '@shared/packs'
 import type { StudioDraftView } from '@shared/studio'
 import { chatUrl } from '@shared/url'
 import { atelier, call } from '../api'
@@ -115,17 +116,25 @@ export function useStudioData<T>(draftId: string, load: (id: string) => Promise<
 /**
  * Runs a draft and shows it beside its chat: its app's tab holds the chat
  * (DS-65). A draft with nothing to show (or no version that runs yet) opens
- * its chat page instead. Resolves to the chat's id.
+ * its chat page instead. With AI off and no chat of its own, the app opens on
+ * its own, or the draft on the Packs page when it has nothing to show.
+ * Resolves to the chat's id, or null.
  */
-export async function openStudio(draftId: string): Promise<string> {
+export async function openStudio(draftId: string): Promise<string | null> {
   const { tabId, chatId } = await call('studio', 'open', draftId)
   if (tabId) {
+    // Main has brought the tab to the front; with no chat there is nothing more to do.
+    if (!chatId) return null
     // The tab is new: hold the chat once the chrome knows it and its address.
     const ready = await whenTabs((s) => (s.tabs.some((tab) => tab.id === tabId && canHoldChat(tab.url)) ? true : null))
     if (ready) {
       holdChatInTab(tabId, chatId)
       return chatId
     }
+  }
+  if (!chatId) {
+    await call('pages', 'open', packsPageUrl({ draft: draftId }))
+    return null
   }
   await call('pages', 'open', chatUrl(chatId))
   return chatId

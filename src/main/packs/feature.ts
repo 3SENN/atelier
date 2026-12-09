@@ -150,6 +150,7 @@ export function createPacksFeature(): Feature {
           app.agent.startChat(mainT('packs.remix.message', { name }), { context: `${BUILD_CONTEXT}
 
 The draft to work on is "${id}". Start with read_pack_file("${id}", "${PACK_MANIFEST_FILE}") and ask what to change if the person hasn't said.`, open: 'none', creator: true }),
+        aiOn: () => app.settings.get().aiEnabled !== false,
         // Run checks plays the first app for two seconds: what it looks like when it opens, and a moment later.
         check: (id, signal) => {
           const hasApp = (store.draft(id).manifest?.contributes.apps?.length ?? 0) > 0

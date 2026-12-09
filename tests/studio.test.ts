@@ -137,6 +137,25 @@ describe('the Studio', () => {
     expect(studio.forChat('nobody')).toBeNull()
   })
 
+  it('with AI off, opens the draft on its own without starting a chat', () => {
+    const { studio, store, runtime, chats } = setup({ aiOn: () => false })
+    store.createDraft({ id: 'weather', name: 'Weather', description: 'A board' })
+    expect(studio.open('weather', null)).toEqual({ tabId: 'tab-1', chatId: null })
+    expect(chats).toHaveLength(0)
+    expect(runtime.openDraft).toHaveBeenCalled()
+    expect(store.draftChat('weather')).toBeNull()
+  })
+
+  it('starts no chat when the window can’t hold the draft', () => {
+    const { studio, store, runtime, chats } = setup()
+    store.createDraft({ id: 'weather', name: 'Weather', description: 'A board' })
+    runtime.openDraft.mockImplementation(() => {
+      throw new Error('Not in a private window.')
+    })
+    expect(() => studio.open('weather', null)).toThrow(/private/)
+    expect(chats).toHaveLength(0)
+  })
+
   it('refuses drafts that aren’t there', () => {
     const { studio } = setup()
     expect(() => studio.view('ghost')).toThrow()
