@@ -14,7 +14,7 @@
 import { BRAND_NAME } from '@shared/branding'
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { appendFile as appendFileAsync, mkdir as mkdirAsync, readFile as readFileAsync, stat as statAsync, writeFile as writeFileAsync } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 import { z } from 'zod'
@@ -165,6 +165,9 @@ export interface DraftLook {
   /** The draft's pack hash, or null when its files couldn't be read. */
   hash: string | null
 }
+
+/** What the companion hears when a draft's file lies behind a link (PackStore.draftThroughLink). */
+const THROUGH_LINK = (path: string): string => `${path} leads through a link in the draft's folder. A pack never holds links, so nothing is read or written through one; use a path that isn't a link.`
 
 /** The file the keys people enter for their packs are kept in, encrypted (docs/apps.md › Keys). */
 export const PACK_SECRETS_FILE = 'pack-keys.bin'
@@ -950,8 +953,28 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
     if (!this.draftPathOk(id, path)) throw new PackFileError(`${path} is not a file path inside the pack.`)
     const full = join(this.draftDir(id), ...path.split('/'))
     if (!this.hasDraft(id)) throw new PackFileError(`There is no draft called ${id}.`)
-    if (!existsSync(full)) throw new PackFileError(`${path} is not in the draft.`)
+    if (!existsSync(full) || this.draftThroughLink(id, path)) throw new PackFileError(`${path} is not in the draft.`)
     return readFileSync(full, 'utf8')
+  }
+
+  /**
+   * Whether the way to a draft's file goes through a link (a symbolic link or
+   * a junction), the file itself included. readPackFolder skips links, so a
+   * pack never holds one; the draft's file functions don't follow them either,
+   * so a link made in the draft's folder can't take a read or a write outside it.
+   */
+  draftThroughLink(id: string, path: string): boolean {
+    let at = this.draftDir(id)
+    for (const part of path.split('/')) {
+      at = join(at, part)
+      try {
+        if (lstatSync(at).isSymbolicLink()) return true
+      } catch {
+        // Not there yet, so neither is anything under it.
+        return false
+      }
+    }
+    return false
   }
 
   /** A draft's manifest as written, or null while it can't be read (being written, say). */
@@ -988,6 +1011,7 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
     const size = typeof content === 'string' ? Buffer.byteLength(content) : content.byteLength
     const limit = this.#draftLimits(id).fileBytes
     if (size > limit) throw new PackFileError(`A file is at most ${limit / 1024 / 1024} MB.`)
+    if (this.draftThroughLink(id, path)) throw new PackFileError(THROUGH_LINK(path))
     const full = join(this.draftDir(id), ...path.split('/'))
     mkdirSync(dirname(full), { recursive: true })
     if (typeof content === 'string') writeFileSync(full, content, 'utf8')
@@ -997,7 +1021,7 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
 
   /** One file of a draft as bytes, or null when it isn't there. */
   readDraftBytes(id: string, path: string): Buffer | null {
-    if (!this.hasDraft(id) || !this.draftPathOk(id, path)) return null
+    if (!this.hasDraft(id) || !this.draftPathOk(id, path) || this.draftThroughLink(id, path)) return null
     const full = join(this.draftDir(id), ...path.split('/'))
     try {
       return statSync(full).isFile() ? readFileSync(full) : null
@@ -1008,6 +1032,7 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
 
   deleteDraftFile(id: string, path: string): void {
     if (path === PACK_MANIFEST_FILE || !this.draftPathOk(id, path)) throw new PackFileError(`${path} can't be deleted.`)
+    if (this.draftThroughLink(id, path)) throw new PackFileError(THROUGH_LINK(path))
     rmSync(join(this.draftDir(id), ...path.split('/')), { force: true })
     this.#draftChanged(id)
   }
@@ -1016,6 +1041,8 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
   moveDraftFile(id: string, from: string, to: string): void {
     if (from === PACK_MANIFEST_FILE || !this.draftPathOk(id, from)) throw new PackFileError(`${from} can't be moved.`)
     if (to === PACK_MANIFEST_FILE || !this.draftPathOk(id, to)) throw new PackFileError(`${to} is not a file path inside the pack (letters, digits, dot, dash and underscore; inside an app's folder also spaces and & ' ( ) + , ! @ [ ] ~ =; not under __atelier/).`)
+    if (this.draftThroughLink(id, from)) throw new PackFileError(THROUGH_LINK(from))
+    if (this.draftThroughLink(id, to)) throw new PackFileError(THROUGH_LINK(to))
     const dir = this.draftDir(id)
     const source = join(dir, ...from.split('/'))
     const target = join(dir, ...to.split('/'))

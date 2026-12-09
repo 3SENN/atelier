@@ -302,6 +302,7 @@ export class Studio implements BuilderStudio {
   writeFile(id: string, path: string, text: string): void {
     this.#need(id)
     if (!this.#d.store.draftPathOk(id, path)) throw new PackFileError(mainT('studio.error.path', { path }))
+    if (this.#d.store.draftThroughLink(id, path)) throw new PackFileError(mainT('studio.error.throughLink', { path }))
     if (path === PACK_MANIFEST_FILE) {
       // A manifest that isn't JSON would leave the draft unreadable: say so before it is saved.
       try {
@@ -337,6 +338,8 @@ export class Studio implements BuilderStudio {
       taken.add(path)
       paths.push({ path, data: file.data })
     }
+    const linked = paths.find((p) => this.#d.store.draftThroughLink(id, p.path))
+    if (linked) throw new PackFileError(mainT('studio.error.throughLink', { path: linked.path }))
     this.#byHand(
       id,
       paths.map((p) => p.path),
@@ -411,6 +414,7 @@ export class Studio implements BuilderStudio {
     this.#need(id)
     if (from === PACK_MANIFEST_FILE || to === PACK_MANIFEST_FILE) throw new PackFileError(mainT('studio.error.manifestStays'))
     if (!this.#d.store.draftPathOk(id, to)) throw new PackFileError(mainT('studio.error.path', { path: to }))
+    if (this.#d.store.draftThroughLink(id, to)) throw new PackFileError(mainT('studio.error.throughLink', { path: to }))
     if (!this.#d.store.readDraftBytes(id, from)) throw new PackFileError(mainT('studio.error.noFile', { path: from }))
     if (this.#d.store.readDraftBytes(id, to)) throw new PackFileError(mainT('studio.error.exists', { path: to }))
     this.#byHand(id, [from, to], () => this.#d.store.moveDraftFile(id, from, to))

@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -232,6 +232,37 @@ describe('the Studio', () => {
     expect(studio.addFiles('game', 'app/assets/', [{ name: 'Hero Ship.png', data: png }])).toEqual(['app/assets/Hero-Ship-2.png'])
     expect(studio.readFile('game', 'app/assets/Hero-Ship.png')).toMatchObject({ text: null, image: expect.stringMatching(/^data:image\/png;base64,/) })
     expect(() => studio.addFiles('game', '../up', [{ name: 'x.png', data: png }])).toThrow()
+  })
+
+  it('never reads or writes through a link in the draft’s folder', () => {
+    const { studio, store } = setup()
+    store.createDraft({ id: 'notes', name: 'Notes', description: 'Notes' })
+    studio.writeFile('notes', 'a.js', 'A')
+    const outside = tmp()
+    writeFileSync(join(outside, 'secret.txt'), 'mine')
+    mkdirSync(join(store.draftDir('notes'), 'app'))
+    symlinkSync(outside, join(store.draftDir('notes'), 'app', 'lib'))
+    symlinkSync(join(outside, 'secret.txt'), join(store.draftDir('notes'), 'notes.txt'))
+    const before = studio.changes('notes').length
+    // Reading: a linked file isn't in the draft, as readPackFolder has it.
+    expect(store.readDraftBytes('notes', 'notes.txt')).toBeNull()
+    expect(store.readDraftBytes('notes', 'app/lib/secret.txt')).toBeNull()
+    expect(() => store.readDraftFile('notes', 'app/lib/secret.txt')).toThrow(/not in the draft/)
+    // Writing, by hand or by the companion, through the linked folder or onto the linked file.
+    expect(() => studio.writeFile('notes', 'app/lib/x.js', 'x')).toThrow(/link/)
+    expect(() => studio.newFile('notes', 'notes.txt')).toThrow(/link/)
+    expect(() => studio.addFiles('notes', 'app/lib', [{ name: 'x.png', data: Buffer.from([1]) }])).toThrow(/link/)
+    expect(() => studio.moveFile('notes', 'a.js', 'app/lib/a.js')).toThrow(/link/)
+    expect(() => studio.deleteFile('notes', 'app/lib/secret.txt')).toThrow()
+    expect(() => store.writeDraftFile('notes', 'notes.txt', 'over')).toThrow(/link/)
+    expect(() => store.deleteDraftFile('notes', 'app/lib/secret.txt')).toThrow(/link/)
+    expect(() => store.moveDraftFile('notes', 'app/lib/secret.txt', 'b.txt')).toThrow(/link/)
+    expect(readdirSync(outside)).toEqual(['secret.txt'])
+    expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('mine')
+    expect(studio.changes('notes')).toHaveLength(before)
+    // Everything else in the draft works as before.
+    studio.writeFile('notes', 'app/main.js', 'ok')
+    expect(store.readDraftBytes('notes', 'app/main.js')?.toString()).toBe('ok')
   })
 
   it('makes one change of a companion’s reply, however many steps it takes, closed when the reply ends', () => {

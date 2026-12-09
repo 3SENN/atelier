@@ -122,6 +122,7 @@ export const studio = {
   'studio.error.noFile': 'Het concept heeft geen bestand {path}.',
   'studio.error.exists': '{path} staat al in de pack.',
   'studio.error.path': '‘{path}’ kan geen bestand in een pack zijn. Gebruik letters, cijfers, punten, streepjes en liggende streepjes, met / tussen mappen.',
+  'studio.error.throughLink': '‘{path}’ loopt via een link in de map van het concept. Een pack bevat nooit links, dus de Studio schrijft er niet doorheen.',
   'studio.error.manifestJson': 'atelier-pack.json is geen geldige JSON en is daarom niet opgeslagen: {reason}',
   'studio.error.manifestStays': 'atelier-pack.json is de pack zelf, dus het kan niet worden verwijderd of verplaatst.',
   'studio.error.noChange': 'Die wijziging wordt niet meer bewaard.',

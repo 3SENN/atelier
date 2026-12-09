@@ -105,6 +105,9 @@ required connections that aren't set (see *Connections*).
   **Rename or move…** and **Delete** in the file's ⋯. Each is a change. The manifest can't be
   moved or deleted. Inside an app's folder, names may have the spaces and punctuation a pack allows
   there (`bangers & mash.png`), for you and the companion's tools alike.
+- A link (a symbolic link or a junction) made in the draft's folder is not part of the pack: the
+  pack's files skip it, and neither you nor the companion's tools read, write, move or delete
+  through it, so a link can't lead an edit outside the draft.
 
 ### Changes
 

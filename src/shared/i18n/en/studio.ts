@@ -130,6 +130,7 @@ export const studio = {
   'studio.error.noFile': 'The draft has no file {path}.',
   'studio.error.exists': '{path} is already in the pack.',
   'studio.error.path': '“{path}” can’t be a file in a pack. Use letters, digits, dots, dashes and underscores, with / between folders.',
+  'studio.error.throughLink': '“{path}” leads through a link in the draft’s folder. A pack never holds links, so the Studio doesn’t write through one.',
   'studio.error.manifestJson': 'atelier-pack.json isn’t valid JSON, so it wasn’t saved: {reason}',
   'studio.error.manifestStays': 'atelier-pack.json is the pack itself, so it can’t be deleted or moved.',
   'studio.error.noChange': 'That change isn’t kept any more.',
