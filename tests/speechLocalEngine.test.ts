@@ -12,7 +12,7 @@ import { localEngineHears, type HelperCommand, type LocalModelId, type LocalMode
 import { createSpeechBroker } from '../src/main/speech/broker'
 import { createFakeSpeechHelper, type FakeLine } from '../src/main/speech/fake'
 import { HelperLink } from '../src/main/speech/helper'
-import { MODEL_CATALOG, ModelManager, type FetchLike, type ModelFile } from '../src/main/speech/models'
+import { MODEL_CATALOG, ModelManager, SPARE_BYTES, type FetchLike, type ModelFile } from '../src/main/speech/models'
 import { parseHelperLine } from '../src/main/speech/protocol'
 
 // MV-19, MV-20: Atelier's own models (pinned, checked, resumable downloads)
@@ -163,6 +163,22 @@ describe('ModelManager', () => {
     expect(f.requests.map((r) => r.url)).toEqual(['https://models.test/a'])
     expect(sha(readFileSync(a))).toBe(f.catalog.speech[0]!.sha256)
     expect(await m.status('speech')).toMatchObject({ state: 'ready' })
+  })
+
+  it('asks for room for what is left to download, not for what a stopped download already holds', async () => {
+    const dir = tempDir()
+    const f = fixture()
+    // 4000 of a's 5000 bytes came in before it stopped; b (1200) hasn't started: 2200 bytes to go.
+    const { mkdirSync } = await import('node:fs')
+    mkdirSync(join(dir, 'speech'), { recursive: true })
+    writeFileSync(join(dir, 'speech', 'a.onnx.part'), f.files.a.subarray(0, 4000))
+    const tight = new ModelManager({ dir, fetch: f.fetch, catalog: f.catalog, freeBytes: async () => SPARE_BYTES + 2300 })
+    await tight.download('speech')
+    expect(await tight.status('speech')).toMatchObject({ state: 'ready' })
+    expect(f.requests[0]).toEqual({ url: 'https://models.test/a', range: 'bytes=4000-' })
+
+    const full = new ModelManager({ dir: tempDir(), fetch: f.fetch, catalog: f.catalog, freeBytes: async () => SPARE_BYTES + 2300 })
+    await expect(full.download('speech')).rejects.toThrow(/disk space/)
   })
 
   it('settles a cancelled download without an error, and starts one asked for meanwhile after it', async () => {

@@ -62,7 +62,7 @@ export const MODEL_CATALOG: Readonly<Record<LocalModelId, readonly ModelFile[]>>
 }
 
 /** Room left free on the disk beyond the download itself. */
-const SPARE_BYTES = 200 * 1024 * 1024
+export const SPARE_BYTES = 200 * 1024 * 1024
 /** Progress reaches Settings at most this often. */
 const PROGRESS_EVERY_MS = 250
 
@@ -78,6 +78,8 @@ export interface ModelManagerDeps {
   now?(): number
   /** Tests use small files. */
   catalog?: Readonly<Record<LocalModelId, readonly ModelFile[]>>
+  /** The free space on the disk holding `dir`; statfs in the app. */
+  freeBytes?(dir: string): Promise<number>
 }
 
 interface Running {
@@ -257,8 +259,10 @@ export class ModelManager {
         todo.push(f)
       }
     }
-    const needed = todo.reduce((n, f) => n + f.bytes, 0)
-    const free = await statfs(dir).then((s) => s.bavail * s.bsize, () => Number.POSITIVE_INFINITY)
+    // What a stopped download left in .part files is already on the disk: only the rest needs room.
+    let needed = 0
+    for (const f of todo) needed += f.bytes - Math.min(f.bytes, await stat(join(dir, `${f.name}.part`)).then((s) => s.size, () => 0))
+    const free = await (this.#deps.freeBytes ?? diskFree)(dir).catch(() => Number.POSITIVE_INFINITY)
     if (needed + SPARE_BYTES > free) throw new Error('There isn’t enough free disk space for the model.')
     const now = this.#deps.now ?? Date.now
     let lastEmit = 0
@@ -315,6 +319,11 @@ export class ModelManager {
     await check(part, hash, f)
     await rename(part, join(dir, f.name))
   }
+}
+
+async function diskFree(dir: string): Promise<number> {
+  const s = await statfs(dir)
+  return s.bavail * s.bsize
 }
 
 async function hashFile(path: string, hash: Hash): Promise<void> {
