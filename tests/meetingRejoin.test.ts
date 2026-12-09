@@ -18,7 +18,7 @@ import { exportMeeting, meetingMarkdown, stretchPath } from '../src/main/meeting
 import { mediaTarget } from '../src/main/meetings/media'
 import { MeetingFileStore, partFile } from '../src/main/meetings/store'
 import { FileMeetingSummarizer, transcriptLines } from '../src/main/meetings/summarize'
-import { audioStretches, stretchAt } from '../src/renderer/src/meetings/logic'
+import { audioStretches, liveReloads, rowChange, stretchAt } from '../src/renderer/src/meetings/logic'
 
 // Rejoining a call: a start on the same call within ten minutes of the last
 // one ending continues that meeting. Its lines run on after the earlier ones,
@@ -419,6 +419,36 @@ describe('rejoining from the app’s own starts', () => {
     } finally {
       a.recorder.dispose()
     }
+  })
+})
+
+describe('an open meeting page follows a rejoin', () => {
+  it('loads the meeting again when the rejoin begins and ends, so its marker and audio show', () => {
+    const s = store()
+    const id = finished(s, { audio: 10 })
+    s.setSummary(id, { title: 'Notes', summary: 's', takeaways: [], decisions: [], actionItems: [], participants: [] })
+    // The page as useMeetingDetail keeps it: live events patch it, a new status loads it again.
+    let page = s.get(id) as MeetingDetail
+    const reloads: string[] = []
+    s.on('live', (c) => {
+      if (c.id !== id) return
+      if (liveReloads(page, c.status)) reloads.push(c.status)
+      page = { ...page, status: c.status, segments: [...page.segments, ...c.appended] }
+    })
+
+    s.resume(id, T0 + 60_000)
+    // The list row that follows has nothing the page doesn't already show: only the live event can tell.
+    expect(rowChange(page, s.list()[0]!)).toBe('none')
+    expect(reloads).toEqual(['live'])
+    page = s.get(id) as MeetingDetail
+    expect(page.parts).toHaveLength(1)
+
+    s.appendSegment(id, { source: 'system', text: 'Welcome back.', startMs: 61_000, endMs: 62_000 })
+    expect(reloads).toEqual(['live'])
+    s.finish(id, { endedAt: T0 + 2 * 60_000, durationMs: 90_000, audio: { path: 'x', bytes: 20 }, status: 'transcribed' })
+    expect(reloads).toEqual(['live', 'transcribed'])
+    page = s.get(id) as MeetingDetail
+    expect(page.parts?.[0]?.audioUrl).toBe(`atelier-media://meeting/${id}/audio-2`)
   })
 })
 

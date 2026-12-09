@@ -104,6 +104,30 @@ export function notesView(m: Pick<MeetingDetail, 'status' | 'summary' | 'segment
   return has ? { line: null, notes: true, summarize: 'again', picker: true, settings: null } : { line: 'none-yet', notes: false, summarize: 'first', picker: true, settings: null }
 }
 
+/**
+ * How an open meeting's page follows its row in the list: unchanged, patched in place (labels, voice
+ * names, "telling speakers apart", progress), or loaded again (anything only the whole meeting brings).
+ */
+export function rowChange(current: MeetingDetail, row: MeetingSummary): 'none' | 'patch' | 'reload' {
+  // Recording switched to audio only (it couldn't be transcribed), or a transcribe made it an ordinary meeting.
+  const sameAudioOnly = (row.audioOnly ?? null) === (current.audioOnly ?? null)
+  // MV-20: voices told apart put numbers on the lines, which only a reload brings; a name or "running" doesn't.
+  const sameVoices = (row.speakers?.count ?? 0) === (current.speakers?.count ?? 0) && (row.speakers?.done ?? false) === (current.speakers?.done ?? false)
+  if (!sameAudioOnly || !sameVoices || row.title !== current.title || row.status !== current.status || row.hasAudio !== current.hasAudio || row.snippet !== current.snippet) return 'reload'
+  const sameLabels = !row.labels || (row.labels.mic === current.labels.mic && row.labels.system === current.labels.system)
+  const sameSpeakers = JSON.stringify(row.speakers ?? null) === JSON.stringify(current.speakers ?? null)
+  return sameLabels && sameSpeakers && (row.progress ?? null) === (current.progress ?? null) ? 'none' : 'patch'
+}
+
+/**
+ * A meeting's live lines arrive as events; a change of status (a rejoin making it live again, its end,
+ * a summary landing) loads the meeting again, as the row that follows has the new status already and
+ * what changed with it (a "Continued at" marker, the rejoin's audio) comes only with the whole meeting.
+ */
+export function liveReloads(current: Pick<MeetingDetail, 'status'> | null, status: MeetingStatus): boolean {
+  return current !== null && current.status !== status
+}
+
 /** The transcribe action's label: the first time for audio only, again after a failure. */
 export function transcribeLabel(status: MeetingStatus): MessageKey {
   return status === 'recorded' ? 'meetings.row.transcribe' : 'meetings.row.retranscribe'

@@ -8,7 +8,7 @@ import { IDLE_CAPTURE, type CaptureStatus } from '@shared/meetingCapture'
 import type { MeetingDetail, MeetingKind, MeetingSummary } from '@shared/meetings'
 import { atelier, call, errorText } from '../api'
 import { useEvent } from '../settings/data'
-import { appendNotes, appendSegments } from './logic'
+import { appendNotes, appendSegments, liveReloads, rowChange } from './logic'
 
 // Live data for atelier://meetings: the list (kept in step with 'meetings'),
 // one meeting (with 'meeting-live' lines and typed notes as they arrive) and
@@ -97,13 +97,20 @@ export function useMeetingDetail(id: string): DetailState {
     void load()
   }, [id])
 
+  // Titles, summaries, labels and progress come with the list; reload when this meeting's row changed.
+  const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const reloadSoon = (): void => {
+    if (reloadTimer.current) clearTimeout(reloadTimer.current)
+    reloadTimer.current = setTimeout(() => void load(), 120)
+  }
+
   useEvent('meeting-live', (e) => {
     if (e.id !== id) return
+    // A new status (a rejoin begins or ends, a summary lands) brings what only the whole meeting has.
+    if (liveReloads(latest.current, e.status)) reloadSoon()
     setMeeting((m) => (m ? { ...m, segments: appendSegments(m.segments, e.appended), live: e.live, status: e.status, ...(e.notes ? { notes: appendNotes(m.notes ?? [], e.notes) } : {}) } : m))
   })
 
-  // Titles, summaries, labels and progress come with the list; reload when this meeting's row changed.
-  const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEvent('meetings', (e) => {
     const row = e.items.find((m) => m.id === id)
     const current = latest.current
@@ -112,21 +119,13 @@ export function useMeetingDetail(id: string): DetailState {
       return
     }
     if (!current) return
-    // Recording switched to audio only (this Mac couldn't transcribe), or a transcribe made it an ordinary meeting.
-    const sameAudioOnly = (row.audioOnly ?? null) === (current.audioOnly ?? null)
-    // MV-20: voices told apart put numbers on the lines, which only a reload brings; a name or "running" doesn't.
-    const sameVoices = (row.speakers?.count ?? 0) === (current.speakers?.count ?? 0) && (row.speakers?.done ?? false) === (current.speakers?.done ?? false)
-    if (sameAudioOnly && sameVoices && row.title === current.title && row.status === current.status && row.hasAudio === current.hasAudio && row.snippet === current.snippet) {
+    const change = rowChange(current, row)
+    if (change === 'reload') reloadSoon()
+    else if (change === 'patch') {
       // Labels, voice names and progress alone need no full reload.
-      const sameLabels = !row.labels || (row.labels.mic === current.labels.mic && row.labels.system === current.labels.system)
-      const sameSpeakers = JSON.stringify(row.speakers ?? null) === JSON.stringify(current.speakers ?? null)
-      if (sameLabels && sameSpeakers && (row.progress ?? null) === (current.progress ?? null)) return
       const { speakers: _old, ...rest } = current
       setMeeting({ ...rest, labels: row.labels ? { ...row.labels } : current.labels, progress: row.progress ?? null, ...(row.speakers ? { speakers: row.speakers } : {}) })
-      return
     }
-    if (reloadTimer.current) clearTimeout(reloadTimer.current)
-    reloadTimer.current = setTimeout(() => void load(), 120)
   })
   useEffect(() => () => {
     if (reloadTimer.current) clearTimeout(reloadTimer.current)
