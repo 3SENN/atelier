@@ -374,8 +374,9 @@ An app lists what a person may change without code:
 - **On the page:** the fields are outlined. Clicking text edits it in place: Enter keeps it (Ctrl or
   ⌘ + Enter for long text), Escape puts it back. Clicking a picture picks another one. Clicking a
   colour, list or choice opens the **Content sheet** at that field. While edit mode is on, the app
-  hears no clicks: the overlay is Atelier's (a closed layer the page can't reach), and it acts only on
-  real clicks and keys.
+  hears none of your clicks, keys, pointer moves or wheel (a game's arrow keys don't move it; the page
+  still scrolls, and a field of the app's that had focus lets go of it): the overlay is Atelier's (a
+  closed layer the page can't reach), and it acts only on real clicks and keys.
 - **Atelier's bar** sits under the app, where the app can't draw: what is being edited, **Content…**,
   **Edit** and **Notes** (a draft's, with AI on), and **Done**. It waits under a sheet of Atelier's own and hides
   while another tab is in front. Escape on the page ends edit mode too.

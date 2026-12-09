@@ -15,6 +15,7 @@
 // against the field and against edit mode being on for this page.
 import { ipcRenderer } from 'electron'
 import { PACK_IPC } from '@shared/packs'
+import { EDIT_MODE_CLICKS, EDIT_MODE_KEYS, EDIT_MODE_MOVES, editModeHandling } from './editModeEvents'
 import type { PackContentField, PackContentValues, PackEditMode, PackNote } from '@shared/packContent'
 
 export interface PageContent {
@@ -247,6 +248,8 @@ export function setEditState(next: PageEditState | null): void {
   if (was !== mode) {
     finishEditing(false)
     closeBubble()
+    // A field of the app's that had focus would still take typing, which the app then never hears of.
+    if (was === 'off' && document.activeElement instanceof HTMLElement && document.activeElement !== host) document.activeElement.blur()
   }
   if (document.readyState === 'loading') return void document.addEventListener('DOMContentLoaded', () => setEditState(state), { once: true })
   ensureLayer()
@@ -328,64 +331,65 @@ function draw(): void {
   }
 }
 
-// What happens on the page while edit mode is on: the overlay acts, the app doesn't.
-const SWALLOW = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchend', 'submit']
-for (const type of SWALLOW) {
+// What happens on the page while edit mode is on: the overlay acts, the app hears nothing (editModeHandling).
+const inEditedText = (target: EventTarget | null): boolean => Boolean(editing && target instanceof Node && editing.el.contains(target))
+for (const type of EDIT_MODE_CLICKS) {
   window.addEventListener(
     type,
     (e) => {
-      if (mode === 'off' || !e.isTrusted || e.target === host) return
-      const target = e.target instanceof Element ? e.target : null
-      // Inside the text being edited, the caret and selection work as usual.
-      if (editing && target && editing.el.contains(target)) {
-        e.stopImmediatePropagation()
-        return
-      }
+      const what = editModeHandling({ type, trusted: e.isTrusted, onLayer: e.target === host, inEditedText: inEditedText(e.target) }, mode)
+      if (!what.stop) return
       e.stopImmediatePropagation()
+      if (!what.prevent) return
       e.preventDefault()
+      const target = e.target instanceof Element ? e.target : null
       if (type === 'click' && target) void onPageClick(e as MouseEvent, target)
     },
     true,
   )
 }
-for (const type of ['keydown', 'keyup', 'keypress', 'beforeinput', 'input']) {
+for (const type of EDIT_MODE_KEYS) {
   window.addEventListener(
     type,
     (e) => {
-      if (mode === 'off' || !e.isTrusted || !editing || !(e.target instanceof Node) || !editing.el.contains(e.target)) return
-      e.stopImmediatePropagation()
-      if (type !== 'keydown') return
-      const key = e as KeyboardEvent
-      if (key.key === 'Escape') {
-        key.preventDefault()
-        finishEditing(false)
-      } else if (key.key === 'Enter' && (editing.field.type !== 'longText' || key.metaKey || key.ctrlKey)) {
-        key.preventDefault()
-        finishEditing(true)
+      if (mode === 'off' || !e.isTrusted) return
+      const key = type === 'keydown' ? (e as KeyboardEvent) : null
+      if (editing && inEditedText(e.target)) {
+        e.stopImmediatePropagation()
+        if (key?.key === 'Escape') {
+          key.preventDefault()
+          finishEditing(false)
+        } else if (key?.key === 'Enter' && (editing.field.type !== 'longText' || key.metaKey || key.ctrlKey)) {
+          key.preventDefault()
+          finishEditing(true)
+        }
+        return
       }
+      // Escape closes a bubble, then leaves the mode (the bar's Done does too).
+      if (key?.key === 'Escape' && !editing) {
+        if (bubble) closeBubble()
+        else void ipcRenderer.invoke(PACK_IPC.edit, { kind: 'exit' }).catch(() => undefined)
+      }
+      // Typing in Atelier's bubble reaches it; any other key the app doesn't hear (a game's arrows don't move it).
+      if (editModeHandling({ type, trusted: true, onLayer: e.target === host, inEditedText: false }, mode).stop) e.stopImmediatePropagation()
     },
     true,
   )
 }
-window.addEventListener(
-  'pointermove',
-  (e) => {
-    if (mode !== 'edit') return
-    const t = e.target instanceof Element ? e.target.closest(`[${ATTR}]`) : null
-    hovered = t && fieldsById.has(t.getAttribute(ATTR) ?? '') ? t : null
-  },
-  true,
-)
-window.addEventListener(
-  'keydown',
-  (e) => {
-    // Escape closes a bubble, then leaves the mode (the bar's Done does too).
-    if (mode === 'off' || !e.isTrusted || e.key !== 'Escape' || editing) return
-    if (bubble) closeBubble()
-    else void ipcRenderer.invoke(PACK_IPC.edit, { kind: 'exit' }).catch(() => undefined)
-  },
-  true,
-)
+for (const type of EDIT_MODE_MOVES) {
+  window.addEventListener(
+    type,
+    (e) => {
+      if (type === 'pointermove' && mode === 'edit') {
+        const t = e.target instanceof Element ? e.target.closest(`[${ATTR}]`) : null
+        hovered = t && fieldsById.has(t.getAttribute(ATTR) ?? '') ? t : null
+      }
+      // The page still scrolls and selects; the app's own hover, drag and wheel handlers don't run.
+      if (editModeHandling({ type, trusted: e.isTrusted, onLayer: e.target === host, inEditedText: inEditedText(e.target) }, mode).stop) e.stopImmediatePropagation()
+    },
+    { capture: true, passive: true },
+  )
+}
 
 async function onPageClick(e: MouseEvent, target: Element): Promise<void> {
   if (bubble) return closeBubble()
