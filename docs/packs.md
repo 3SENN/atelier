@@ -350,9 +350,10 @@ to four jobs:
 - The module (outside any app folder) exports `async function run(ctx)` and
   runs in the pack's tool host as `job:<id>`, with the pack's own permissions.
 - It runs about every `every` minutes (15 at least, a week at most; twice as
-  long while the energy saver holds back), the first time a minute after
-  Atelier starts, so a run missed while it was closed happens once, soon.
-  Nothing runs while Atelier is closed or the pack is off.
+  long while the energy saver holds back), counted from its last run, which
+  Atelier remembers across restarts; never sooner than a minute after Atelier
+  starts, so a run missed while it was closed happens once, soon. Nothing runs
+  while Atelier is closed or the pack is off.
 - It answers a short line, or `{ summary, again }`. `again: true` means work
   is left (a crawl, results still coming in): it runs again within seconds.
   `again` may instead be the seconds to wait first (`again: 120` while results
@@ -361,6 +362,9 @@ to four jobs:
   and keep its state in storage, since a run shares the pack's tool host and
   stops after 60 s.
 - `atelier.jobs.run(id?)` runs it within seconds, after the app queued work.
+  Those runs count toward the same 120 in a row, so a job that asks for
+  itself still waits for its next turn; only Run now on the pack's page starts
+  the count over.
 - The review card says it works in the background and how often; the pack's
   page shows when each job last ran, what it said or why it failed, and Run now.
 

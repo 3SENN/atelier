@@ -957,8 +957,8 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
     },
     runJob(id, jobId) {
       store.require(id)
-      if (!runtime.isRunning(id)) throw new PackFileError(mainT('packs.error.signInGone'))
-      runtime.jobs.runSoon(id, jobId)
+      if (!runtime.isRunning(id)) throw new PackFileError(mainT('packs.error.off'))
+      runtime.jobs.runSoon(id, jobId, 'person')
       return summary(store.require(id))
     },
     sidebar: () => runtime.sidebar(),

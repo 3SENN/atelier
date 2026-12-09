@@ -99,7 +99,8 @@ import { compileReleased, type PackFiles } from './manifest'
 import { createPackSandbox, isTrial, toolHostHtml, toolHostScript, type PackMode, type PackSandbox } from './sandbox'
 import { DevEnv, packEnv, withSecretHeaders } from './secrets'
 import { INDEX_SIGNINS, PackSignIns, effectiveAuth, withSignInHeaders, type EffectiveAuth, type PersonClient } from './signIns'
-import { PackJobs } from './jobs'
+import { PackJobs, type SavedJob } from './jobs'
+import { writeAtomic } from '../settings'
 import { PackRenderer } from './render'
 import { siteFetch } from './siteFetch'
 import { DIRECTORY_ID as DIRECTORY_REF } from '@shared/connectors'
@@ -450,6 +451,11 @@ export class PacksRuntime {
         return this.tools.call({ packId, mode: 'installed', manifest: pack.manifest }, `job:${jobId}`, {}, { chatId: null, companionId: null, target: null, timeoutMs: PACK_JOB_LIMITS.runMs })
       },
       log: (packId, level, message) => this.#store.log(packId, { level, source: 'job', message }),
+      // When each job last ran, kept with the packs, so a start of Atelier runs only what is due.
+      saved: {
+        read: () => JSON.parse(readFileSync(join(this.#store.root, 'jobs.json'), 'utf8')) as Record<string, SavedJob>,
+        write: (data) => writeAtomic(join(this.#store.root, 'jobs.json'), JSON.stringify(data)),
+      },
       changed: () => this.#store.noteShown(),
       lighter: () => deps.lighter?.() ?? false,
     })
@@ -2329,6 +2335,8 @@ Say it in ${languageName(language)}.`
 
   sync(): void {
     this.#plugins = resolvePlugins(this.#store.active().map((p) => ({ id: p.manifest.id, manifest: p.manifest })))
+    // A pack that was removed takes what its jobs did with it.
+    this.jobs.keepOnly(new Set(this.#store.all().map((p) => p.manifest.id)))
     for (const pack of this.#store.all()) if (!this.isRunning(pack.manifest.id)) this.router.forgetPack(pack.manifest.id)
     // A pack turned off (or a draft no longer under test, or an update that no longer asks for it) takes its web servers with it.
     void this.servers.stopWhere((packId, mode, lan) => {

@@ -326,6 +326,78 @@ describe('background jobs', () => {
   })
 })
 
+describe('background jobs, held to their turn', () => {
+  const job = { id: 'check', name: 'Check', module: 'j.js', every: 15 }
+
+  it('can’t keep itself running by asking for itself with atelier.jobs.run', async () => {
+    let now = 1_000_000
+    let jobs: PackJobs | null = null
+    // Every run asks for another one at once, and says it has nothing left.
+    const run = vi.fn(async () => {
+      jobs?.runSoon('p', 'check')
+      return { ok: true, value: 'idle' }
+    })
+    jobs = new PackJobs({ packs: () => [{ packId: 'p', jobs: [job] }], run, log: () => undefined, now: () => now })
+    const settle = async (): Promise<void> => {
+      for (let i = 0; i < 20 && jobs?.states('p', [job])[0]?.running; i++) await Promise.resolve()
+      expect(jobs?.states('p', [job])[0]?.running).toBe(false)
+    }
+    now += PACK_JOB_LIMITS.startDelayMs
+    jobs.tick()
+    await settle()
+    for (let i = 0; i < PACK_JOB_LIMITS.againMax + 30; i++) {
+      now += PACK_JOB_LIMITS.soonMs
+      jobs.tick()
+      await settle()
+    }
+    // Its normal run, then as many in a row as `again` may have; then it waits for its next turn.
+    expect(run).toHaveBeenCalledTimes(PACK_JOB_LIMITS.againMax + 1)
+    expect(jobs.runSoon('p', 'check')).toEqual({ queued: false })
+    // The person's Run now still works, and starts the count over.
+    expect(jobs.runSoon('p', 'check', 'person')).toEqual({ queued: true })
+    now += PACK_JOB_LIMITS.soonMs
+    jobs.tick()
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(PACK_JOB_LIMITS.againMax + 2))
+    jobs.dispose()
+  })
+
+  it('remembers when each job last ran, so a new start runs only what is due', async () => {
+    let kept: Record<string, { lastRunAt: number; lastSummary: string | null; lastError: string | null }> = {}
+    const saved = { read: () => kept, write: (data: typeof kept) => void (kept = data) }
+    let now = 1_000_000
+    const run = vi.fn(async () => ({ ok: true, value: 'checked' }))
+    const first = new PackJobs({ packs: () => [{ packId: 'p', jobs: [job] }], run, log: () => undefined, now: () => now, saved })
+    now += PACK_JOB_LIMITS.startDelayMs
+    first.tick()
+    await vi.waitFor(() => expect(kept['p\u0000check']).toMatchObject({ lastRunAt: now, lastSummary: 'checked' }))
+    first.dispose()
+    // Atelier starts again five minutes later: nothing is due for ten more.
+    now += 5 * 60_000
+    const second = new PackJobs({ packs: () => [{ packId: 'p', jobs: [job] }], run, log: () => undefined, now: () => now, saved })
+    expect(second.states('p', [job])[0]).toMatchObject({ lastSummary: 'checked' })
+    now += PACK_JOB_LIMITS.startDelayMs
+    second.tick()
+    expect(run).toHaveBeenCalledTimes(1)
+    now += 9 * 60_000
+    second.tick()
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2))
+    second.dispose()
+    // Hours later: the missed run happens once, a while after start.
+    now += 3 * 60 * 60_000
+    const third = new PackJobs({ packs: () => [{ packId: 'p', jobs: [job] }], run, log: () => undefined, now: () => now, saved })
+    third.tick()
+    expect(run).toHaveBeenCalledTimes(2)
+    now += PACK_JOB_LIMITS.startDelayMs
+    third.tick()
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(3))
+    // A pack that was removed is forgotten.
+    await vi.waitFor(() => expect(third.states('p', [job])[0]?.running).toBe(false))
+    third.keepOnly(new Set(['other']))
+    expect(kept).toEqual({})
+    third.dispose()
+  })
+})
+
 describe('service methods', () => {
   const svcPack = (methods: unknown, files: Record<string, string> = {}): PackFiles =>
     pack(manifest({ provides: [{ service: 'web-tools', description: 'Tools.', module: 'svc/tools.js', methods }] }), { 'svc/tools.js': 'export async function check() {}', ...files })

@@ -10,8 +10,11 @@
 // `{ again: true }` has work left (a crawl, results still coming in) and gets
 // another shortly (or after `again` seconds, when it says a number, at most
 // its interval), up to a limit, then waits for its next turn; a pack may also
-// ask for a run soon (atelier.jobs.run) after it queued work. One job of a pack
-// runs at a time, and each run is held to the tool host's time limit.
+// ask for a run soon (atelier.jobs.run) after it queued work, which counts
+// toward the same limit, so a job can't keep itself running. When each job
+// last ran is kept across restarts, so a start of Atelier runs only what is
+// due. One job of a pack runs at a time, and each run is held to the tool
+// host's time limit.
 
 import { PACK_JOB_LIMITS, type PackJob, type PackJobState } from '@shared/packs'
 
@@ -32,12 +35,23 @@ export interface PackJobsDeps {
   /** Energy saver: jobs wait for twice their time. */
   lighter?(): boolean
   now?(): number
+  /** Where each job's last run is kept between starts of Atelier (by `packId\u0000jobId`). */
+  saved?: { read(): Record<string, SavedJob>; write(data: Record<string, SavedJob>): void }
+}
+
+/** What is kept of a job between starts: when it last ran and what it said. */
+export interface SavedJob {
+  lastRunAt: number
+  lastSummary: string | null
+  lastError: string | null
 }
 
 interface JobRecord {
   lastRunAt: number | null
   /** When it runs next; null: at its normal time after the last run. */
   dueAt: number | null
+  /** Who asked for that sooner run: the job itself (`again`), the pack (atelier.jobs.run) or the person (Run now). */
+  dueBy: 'again' | 'pack' | 'person' | null
   running: boolean
   againRuns: number
   lastSummary: string | null
@@ -57,6 +71,29 @@ export class PackJobs {
   constructor(deps: PackJobsDeps) {
     this.#deps = deps
     this.#startedAt = this.#now()
+    let saved: Record<string, SavedJob> = {}
+    try {
+      saved = deps.saved?.read() ?? {}
+    } catch {
+      // Nothing usable kept: every job runs a while after start, as on a first start.
+    }
+    for (const [key, v] of Object.entries(saved)) {
+      if (!v || typeof v.lastRunAt !== 'number' || !Number.isFinite(v.lastRunAt)) continue
+      // A clock set back never puts a job's last run in the future.
+      const lastRunAt = Math.min(v.lastRunAt, this.#startedAt)
+      this.#records.set(key, { lastRunAt, dueAt: null, dueBy: null, running: false, againRuns: 0, lastSummary: typeof v.lastSummary === 'string' ? v.lastSummary : null, lastError: typeof v.lastError === 'string' ? v.lastError : null })
+    }
+  }
+
+  #save(): void {
+    if (!this.#deps.saved) return
+    const out: Record<string, SavedJob> = {}
+    for (const [key, r] of this.#records) if (r.lastRunAt !== null) out[key] = { lastRunAt: r.lastRunAt, lastSummary: r.lastSummary, lastError: r.lastError }
+    try {
+      this.#deps.saved.write(out)
+    } catch {
+      // Not kept this time: the next run tries again.
+    }
   }
 
   #now(): number {
@@ -80,17 +117,18 @@ export class PackJobs {
     const key = `${packId}\u0000${jobId}`
     let r = this.#records.get(key)
     if (!r) {
-      r = { lastRunAt: null, dueAt: null, running: false, againRuns: 0, lastSummary: null, lastError: null }
+      r = { lastRunAt: null, dueAt: null, dueBy: null, running: false, againRuns: 0, lastSummary: null, lastError: null }
       this.#records.set(key, r)
     }
     return r
   }
 
-  /** When a job is due: soon when asked, else its interval after the last run, and a while after start-up for the first. */
+  /** When a job is due: soon when asked, else its interval after the last run, and never before a while after start-up. */
   #dueAt(job: PackJob, r: JobRecord): number {
     if (r.dueAt !== null) return r.dueAt
     const every = job.every * 60_000 * (this.#deps.lighter?.() ? 2 : 1)
-    return r.lastRunAt === null ? this.#startedAt + PACK_JOB_LIMITS.startDelayMs : r.lastRunAt + every
+    const settled = this.#startedAt + PACK_JOB_LIMITS.startDelayMs
+    return r.lastRunAt === null ? settled : Math.max(r.lastRunAt + every, settled)
   }
 
   /** Starts every job that is due, one per pack at a time. */
@@ -103,19 +141,27 @@ export class PackJobs {
     }
   }
 
-  /** atelier.jobs.run and Run now: the job (or each of the pack's) runs within seconds. */
-  runSoon(packId: string, jobId: string | null): { queued: boolean } {
+  /**
+   * atelier.jobs.run (`by` the pack) and Run now (`by` the person): the job
+   * (or each of the pack's) runs within seconds. A pack's ask counts toward the
+   * runs in a row a job may have before its next turn, as `again` does; only
+   * the person starts that count over.
+   */
+  runSoon(packId: string, jobId: string | null, by: 'pack' | 'person' = 'pack'): { queued: boolean } {
     const pack = this.#deps.packs().find((p) => p.packId === packId)
     if (!pack) return { queued: false }
     const now = this.#now()
+    let queued = false
     for (const job of pack.jobs) {
       if (jobId !== null && job.id !== jobId) continue
       const r = this.#record(packId, job.id)
+      if (by === 'pack' && r.againRuns >= PACK_JOB_LIMITS.againMax) continue
       r.dueAt = Math.min(r.dueAt ?? Infinity, now + PACK_JOB_LIMITS.soonMs)
-      r.againRuns = 0
+      r.dueBy = by === 'person' || r.dueBy === 'person' ? 'person' : 'pack'
+      queued = true
     }
-    this.#wake(PACK_JOB_LIMITS.soonMs)
-    return { queued: true }
+    if (queued) this.#wake(PACK_JOB_LIMITS.soonMs)
+    return { queued }
   }
 
   /** A tick in `ms`, sooner than the regular one; an earlier wake-up replaces a later one. */
@@ -136,7 +182,11 @@ export class PackJobs {
   async #run(packId: string, job: PackJob): Promise<void> {
     const r = this.#record(packId, job.id)
     r.running = true
+    // A run at its normal time, or one the person asked for, starts the count of runs in a row over; a sooner one adds to it.
+    if (r.dueAt === null || r.dueBy === 'person') r.againRuns = 0
+    else r.againRuns++
     r.dueAt = null
+    r.dueBy = null
     this.#deps.changed?.(packId)
     let again = false
     let afterMs: number = PACK_JOB_LIMITS.soonMs
@@ -164,10 +214,16 @@ export class PackJobs {
     // Work left: another run shortly (or when the job said), a limited number of times in a row.
     if (again && r.againRuns < PACK_JOB_LIMITS.againMax) {
       const wait = Math.min(Math.max(afterMs, PACK_JOB_LIMITS.soonMs), job.every * 60_000)
-      r.againRuns++
-      r.dueAt = this.#now() + wait
+      // A run asked for while this one ran may come sooner.
+      r.dueAt = Math.min(r.dueAt ?? Infinity, this.#now() + wait)
+      r.dueBy ??= 'again'
       this.#wake(wait)
-    } else r.againRuns = 0
+    } else if (r.dueBy === 'pack' && r.againRuns >= PACK_JOB_LIMITS.againMax) {
+      // Asked for again while it ran, with its runs in a row used up: it waits for its next turn.
+      r.dueAt = null
+      r.dueBy = null
+    }
+    this.#save()
     this.#deps.changed?.(packId)
   }
 
@@ -179,9 +235,16 @@ export class PackJobs {
     })
   }
 
-  /** A pack that was turned off or removed: what its jobs did is forgotten. */
+  /** A pack that was removed: what its jobs did is forgotten. */
   forget(packId: string): void {
     for (const key of [...this.#records.keys()]) if (key.startsWith(`${packId}\u0000`)) this.#records.delete(key)
+    this.#save()
+  }
+
+  /** Forgets the jobs of every pack that isn't installed any more. */
+  keepOnly(packIds: ReadonlySet<string>): void {
+    const gone = new Set([...this.#records.keys()].map((key) => key.split('\u0000')[0] ?? '').filter((id) => !packIds.has(id)))
+    for (const id of gone) this.forget(id)
   }
 }
 
