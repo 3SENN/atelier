@@ -578,7 +578,7 @@ export function App(): ReactElement {
                 resizing={liveSidebarWidth !== null}
                 trafficLights={trafficRoom}
                 onWidth={setLiveSidebarWidth}
-                onWidthCommit={(sidebarWidth) => void atelier.settings.set({ sidebarWidth })}
+                onWidthCommit={(sidebarWidth) => void atelier.settings.set({ sidebarWidth: Math.round(sidebarWidth) })}
               />
             </ErrorBoundary>
           )}

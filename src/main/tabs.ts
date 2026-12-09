@@ -180,7 +180,13 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
     options.window.on('resize', () => {
       if (this.#fullScreenId) this.#applyLayout()
     })
+    // Once the window has closed, its pages going away is the window's doing, not a page closing itself.
+    options.window.on('closed', () => {
+      this.#windowClosing = true
+    })
   }
+
+  #windowClosing = false
 
   create(url = 'about:blank', options: CreateTabOptions = {}): Tab {
     const { activate = true } = options
@@ -1289,6 +1295,24 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
     return tab
   }
 
+  /**
+   * A tab whose page closed itself (#wire). A fresh empty view stands in first, so the regular close
+   * (and everyone who hears of it) finds a live page; then the tab closes like any other, Undo included.
+   * Sleeping, moving and closing unwire a page before it goes, so they never get here.
+   */
+  #closeAfterPage(tab: Tab, contentsId: number): void {
+    if (this.#windowClosing || this.#options.window.isDestroyed() || !this.#tabs.includes(tab)) return
+    this.#unwire.get(tab.id)?.()
+    const old = tab.view
+    tab.view = this.#makeView(tab.sandbox)
+    tab.view.setVisible(false)
+    this.#options.window.contentView.addChildView(tab.view)
+    this.#options.window.contentView.removeChildView(old)
+    this.#wire(tab)
+    this.#options.bridge.rejectAll(contentsId, 'The tab was closed.')
+    this.close(tab.id, { asked: true })
+  }
+
   /** Puts a background tab's page to sleep: a fresh empty view replaces it, and its history comes back on wake. */
   sleep(id: string): void {
     const tab = this.get(id)
@@ -1638,6 +1662,11 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
       }
     })
     on('render-process-gone', changed)
+    // A page can close itself: window.close() is allowed on a page opened from another app, such as a
+    // sign-in's "done, you can close this window". Chromium then destroys its contents and the tab goes
+    // with them, as in Chrome. Left in the list, every read of it would throw (its view's webContents is gone).
+    const contentsId = wc.id
+    on('destroyed', () => this.#closeAfterPage(tab, contentsId))
     on('context-menu', (_e, params) => {
       // The contributed page menu; the built-in menu below stays as the fallback.
       if (showPageMenu(this, tab, params)) return

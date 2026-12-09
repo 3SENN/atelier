@@ -147,7 +147,7 @@ export function AgentPanel({ chatId, companionId, onExpand, onClose }: AgentPane
         valueText={(v) => t('chat.agentPanel.pixelsWide', { v })}
         onChange={setWidth}
         onDragChange={setDragging}
-        onCommit={(value) => void atelier.settings.set({ panelWidth: value })}
+        onCommit={(value) => void atelier.settings.set({ panelWidth: Math.round(value) })}
       />
       {attached ? (
         <ChatView

@@ -224,7 +224,8 @@ export function createReaderFeature(): Feature {
       })
       win.tabs.on('view-replaced', (_tab, old) => failPending(old.id, new Error(mainT('reader.error.moved'))))
       win.tabs.on('closed', (tab) => {
-        if (!tab.view.webContents.isDestroyed()) failPending(tab.view.webContents.id, new Error(mainT('reader.error.moved')))
+        const wc = tab.view.webContents as Electron.WebContents | undefined
+        if (wc && !wc.isDestroyed()) failPending(wc.id, new Error(mainT('reader.error.moved')))
         state.forget(tab.id)
       })
       return { reader: services }

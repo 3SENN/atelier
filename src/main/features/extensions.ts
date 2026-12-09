@@ -68,8 +68,8 @@ export function createExtensionsFeature(): Feature {
     tabs: () => {
       const active = win.tabs.activeId()
       return win.tabs.all().flatMap((tab, index) => {
-        const wc = tab.view.webContents
-        if (wc.isDestroyed()) return []
+        const wc = tab.view.webContents as WebContents | undefined
+        if (!wc || wc.isDestroyed()) return []
         const info = win.tabs.info(tab)
         return [{ id: wc.id, windowId: win.id, index, url: info.url, title: info.title, active: tab.id === active, pinned: tab.pinned, audible: info.audible, muted: info.muted, loading: info.loading, favicon: tab.favicon }]
       })

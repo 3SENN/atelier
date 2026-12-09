@@ -279,6 +279,34 @@ function fixture(ctx: SmokeContext, path: string, body = ''): string {
   return `${ctx.server.http}${path}`
 }
 
+const selfClose: SmokeCheck = {
+  name: 'a page that closes itself (a sign-in’s “you can close this window”) takes its tab with it, and everything that reads the tabs keeps working',
+  async run(ctx) {
+    const url = fixture(ctx, '/self-close', '<p>Signed in. You can close this window.</p>')
+    const thrown: string[] = []
+    const onError = (err: unknown): void => void thrown.push(err instanceof Error ? err.message : String(err))
+    process.on('uncaughtException', onError)
+    process.on('unhandledRejection', onError)
+    try {
+      const tab = ctx.tabs.create(url, { activate: false })
+      await waitFor(() => ctx.tabs.find(tab.id)?.view.webContents.isLoading() === false && ctx.tabs.info(tab).url.includes('/self-close'), 8000, 'the page that closes itself')
+      const before = ctx.tabs.all().length
+      // What the page's own script does: window.close(), allowed on a page with one entry in its history.
+      void tab.view.webContents.executeJavaScript('window.close()', true).catch(() => undefined)
+      await waitFor(() => !ctx.tabs.find(tab.id), 5000, 'the tab gone with its page')
+      assert(ctx.tabs.all().length === before - 1, `${ctx.tabs.all().length} tabs after the page closed itself, ${before} before`)
+      // The tab list, its snapshot and the extensions' view of the tabs (on a timer) all read every tab.
+      for (const t of ctx.tabs.all()) ctx.tabs.info(t)
+      ctx.tabs.snapshot()
+      await sleep(500)
+      assert(thrown.length === 0, `errors after the page closed itself: ${thrown.slice(0, 3).join(' | ')}`)
+    } finally {
+      process.off('uncaughtException', onError)
+      process.off('unhandledRejection', onError)
+    }
+  },
+}
+
 const groupLinks: SmokeCheck = {
   name: 'a link a grouped page opens joins its group; one from a tab an agent drives stays out, after the group (SH-23a)',
   async run(ctx) {
@@ -502,7 +530,7 @@ const closingSoon: SmokeCheck = {
   },
 }
 
-export const checks: SmokeCheck[] = [groups, selection, split, tidy, tidyUp, workingGlow, groupLinks, closeByAge, keepOpen, closingSoon]
+export const checks: SmokeCheck[] = [groups, selection, split, tidy, tidyUp, workingGlow, selfClose, groupLinks, closeByAge, keepOpen, closingSoon]
 
 const groupColours: ShotSpec = {
   name: 'tabs-group-colours',
