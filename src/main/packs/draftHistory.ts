@@ -26,7 +26,7 @@ export interface DraftFilesAccess {
 }
 
 const blobId = z.string().regex(/^[0-9a-f]{64}$/)
-const fileRecord = z.object({ path: z.string().min(1).max(300), before: blobId.nullable(), after: blobId.nullable().optional() })
+const fileRecord = z.object({ path: z.string().min(1).max(400), before: blobId.nullable(), after: blobId.nullable().optional() })
 const changeRecord = z.object({
   seq: z.number().int().min(1),
   at: z.number(),

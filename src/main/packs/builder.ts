@@ -470,7 +470,7 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
   } satisfies ClientTool<z.infer<typeof create>>)
 
   // A file's text, as large as an app's file may be (a base64 file is a third larger than its bytes).
-  const write = z.object({ id, path: z.string().min(1).max(300), content: z.string().max(Math.ceil((APP_PACK_LIMITS.fileBytes * 4) / 3) + 4), encoding: z.enum(['utf8', 'base64']).optional() }).strict()
+  const write = z.object({ id, path: z.string().min(1).max(400), content: z.string().max(Math.ceil((APP_PACK_LIMITS.fileBytes * 4) / 3) + 4), encoding: z.enum(['utf8', 'base64']).optional() }).strict()
   registerClientTool({
     name: 'write_pack_file',
     group: 'packs',
@@ -504,7 +504,7 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
     },
   } satisfies ClientTool<z.infer<typeof write>>)
 
-  const edit = z.object({ id, path: z.string().min(1).max(300), old: z.string().min(1).max(200_000), new: z.string().max(200_000), all: z.boolean().optional() }).strict()
+  const edit = z.object({ id, path: z.string().min(1).max(400), old: z.string().min(1).max(200_000), new: z.string().max(200_000), all: z.boolean().optional() }).strict()
   registerClientTool({
     name: 'edit_pack_file',
     group: 'packs',
@@ -544,7 +544,7 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
     },
   } satisfies ClientTool<z.infer<typeof edit>>)
 
-  const remove = z.object({ id, path: z.string().min(1).max(300) }).strict()
+  const remove = z.object({ id, path: z.string().min(1).max(400) }).strict()
   registerClientTool({
     name: 'delete_pack_file',
     group: 'packs',
@@ -563,7 +563,7 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
     },
   } satisfies ClientTool<z.infer<typeof remove>>)
 
-  const move = z.object({ id, from: z.string().min(1).max(300), to: z.string().min(1).max(300) }).strict()
+  const move = z.object({ id, from: z.string().min(1).max(400), to: z.string().min(1).max(400) }).strict()
   registerClientTool({
     name: 'move_pack_file',
     group: 'packs',
@@ -582,7 +582,7 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
     },
   } satisfies ClientTool<z.infer<typeof move>>)
 
-  const search = z.object({ id, pattern: z.string().min(1).max(500), path: z.string().max(300).optional(), ignoreCase: z.boolean().optional() }).strict()
+  const search = z.object({ id, pattern: z.string().min(1).max(500), path: z.string().max(400).optional(), ignoreCase: z.boolean().optional() }).strict()
   registerClientTool({
     name: 'search_pack_files',
     group: 'packs',
@@ -628,7 +628,7 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
   /** What one read returns at most: a long file comes in parts. */
   const READ_LINES = 2_000
   const READ_CHARS = 40_000
-  const read = z.object({ id, path: z.string().max(300), offset: z.number().int().min(1).optional(), limit: z.number().int().min(1).max(5_000).optional() }).strict()
+  const read = z.object({ id, path: z.string().max(400), offset: z.number().int().min(1).optional(), limit: z.number().int().min(1).max(5_000).optional() }).strict()
   registerClientTool({
     name: 'read_pack_file',
     group: 'packs',

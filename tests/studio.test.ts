@@ -401,6 +401,25 @@ describe('bringing a folder in', () => {
     expect(studio.files(id)).toHaveLength(1 + 1 + 230 + 1)
   })
 
+  it('opens, renames and deletes files with asset names inside an app’s folder, never outside one', () => {
+    const { studio, store } = setup()
+    const dir = join(tmp(), 'gallery')
+    mkdirSync(dir)
+    writeFileSync(join(dir, 'index.html'), '<!doctype html><title>Gallery</title>')
+    writeFileSync(join(dir, 'read me & notes.txt'), 'hello')
+    const id = studio.importFolder(dir)
+    expect(studio.files(id).map((f) => f.path)).toContain('app/read me & notes.txt')
+    expect(studio.readFile(id, 'app/read me & notes.txt')).toMatchObject({ text: 'hello' })
+    studio.writeFile(id, 'app/read me & notes.txt', 'hello again')
+    studio.moveFile(id, 'app/read me & notes.txt', 'app/notes (old).txt')
+    expect(store.readDraftBytes(id, 'app/notes (old).txt')?.toString()).toBe('hello again')
+    studio.deleteFile(id, 'app/notes (old).txt')
+    expect(store.readDraftBytes(id, 'app/notes (old).txt')).toBeNull()
+    // Outside an app's folder, a pack's plain names only.
+    expect(() => studio.writeFile(id, 'read me.txt', 'x')).toThrow()
+    expect(store.draftPathOk(id, 'tools/my tool.js')).toBe(false)
+  })
+
   it('keeps a pack folder’s manifest, under a new id when its own is taken', () => {
     const { studio, store } = setup()
     store.createDraft({ id: 'clock', name: 'Clock', description: 'Taken' })

@@ -131,6 +131,19 @@ describe('the builder’s file tools', () => {
     expect((await run('delete_pack_file', { id: 'notes', path: 'gone.js' }, ctx)).isError).toBe(true)
   })
 
+  it('changes files with asset names inside an app’s folder', async () => {
+    const { store, ctx } = setup()
+    store.createDraft({ id: 'notes', name: 'Notes', description: 'Notes' })
+    const manifest = JSON.parse(store.readDraftBytes('notes', PACK_MANIFEST_FILE)?.toString('utf8') ?? '{}') as Record<string, unknown>
+    store.writeDraftFile('notes', PACK_MANIFEST_FILE, JSON.stringify({ ...manifest, manifestVersion: 2, contributes: { apps: [{ id: 'main', name: 'Notes', root: 'app', entry: 'index.html', build: 'bundled', kind: 'tool' }] } }))
+    expect((await run('write_pack_file', { id: 'notes', path: 'app/level one.txt', content: 'a b' }, ctx)).isError).toBeUndefined()
+    expect((await run('edit_pack_file', { id: 'notes', path: 'app/level one.txt', old: 'a', new: 'c' }, ctx)).isError).toBeUndefined()
+    expect(text(store, 'app/level one.txt')).toBe('c b')
+    expect((await run('move_pack_file', { id: 'notes', from: 'app/level one.txt', to: 'app/level 1.txt' }, ctx)).isError).toBeUndefined()
+    expect((await run('delete_pack_file', { id: 'notes', path: 'app/level 1.txt' }, ctx)).isError).toBeUndefined()
+    expect((await run('write_pack_file', { id: 'notes', path: 'level one.txt', content: 'x' }, ctx)).isError).toBe(true)
+  })
+
   it('search_pack_files finds lines by pattern, in one folder if asked', async () => {
     const { store, ctx } = setup()
     store.createDraft({ id: 'notes', name: 'Notes', description: 'Notes' })

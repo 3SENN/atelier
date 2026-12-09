@@ -5,7 +5,7 @@
 
 // The packs service's zod contracts (docs/packs.md): what the chrome may send.
 import { z } from 'zod'
-import { PACK_AUTH_ACCOUNT_PATTERN, PACK_AUTH_ID_PATTERN, PACK_ENV_NAME_PATTERN, PACK_ID_PATTERN, PACK_ITEM_ID_PATTERN, PACK_SECRET_LIMITS, PACK_SHARE_IMAGE_MAX, PACK_SHARE_NOTE_MAX, isPackPath, type PacksServices } from '@shared/packs'
+import { PACK_AUTH_ACCOUNT_PATTERN, PACK_AUTH_ID_PATTERN, PACK_ENV_NAME_PATTERN, PACK_ID_PATTERN, PACK_ITEM_ID_PATTERN, PACK_SECRET_LIMITS, PACK_SHARE_IMAGE_MAX, PACK_SHARE_NOTE_MAX, isPackAssetPath, isPackPath, type PacksServices } from '@shared/packs'
 import { STUDIO_RUN_PATTERN, type StudioServices } from '@shared/studio'
 import { PACK_CONNECTION_ID_PATTERN, PACK_CONNECTION_KIND_PATTERN, PACK_CONNECTION_LIMITS, PACK_REACHES, type PackConnectionServices, type PackReach } from '@shared/packConnections'
 import { PACK_CONTENT_ID_PATTERN, PACK_CONTENT_LIMITS, type PackContentServices } from '@shared/packContent'
@@ -86,7 +86,8 @@ export const PACKS_SCHEMAS: SchemaMap<PacksServices> = {
   },
 }
 
-const studioPath = z.string().min(1).max(300).refine(isPackPath)
+// Asset names (spaces and the like) are allowed inside an app's folder; the store checks which folder.
+const studioPath = z.string().min(1).max(400).refine((p) => isPackPath(p) || isPackAssetPath(p))
 const seq = z.number().int().min(1).max(1_000_000)
 
 /** The Studio's contracts (docs/studio.md): a draft's id, its paths, a change's number. */
@@ -99,7 +100,7 @@ export const STUDIO_SCHEMAS: SchemaMap<StudioServices> = {
     readFile: z.tuple([id, studioPath]),
     // A text file up to the editing limit, with room for the characters UTF-8 makes longer.
     writeFile: z.tuple([id, studioPath, z.string().max(1024 * 1024)]),
-    addFiles: z.tuple([id, z.string().max(200).regex(/^([A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*)?\/?$/)]),
+    addFiles: z.tuple([id, z.string().max(300).refine((f) => f.replace(/^\/+|\/+$/g, '') === '' || studioPath.safeParse(`${f.replace(/^\/+|\/+$/g, '')}/x`).success)]),
     deleteFile: z.tuple([id, studioPath]),
     moveFile: z.tuple([id, studioPath, studioPath]),
     changes: z.tuple([id]),

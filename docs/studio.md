@@ -103,7 +103,8 @@ required connections that aren't set (see *Connections*).
 - **New file** (a path, such as `app/help.html`), **Add files…** (pictures, sound and fonts, into
   the picked file's folder, with names a pack can hold and never over a file that's there),
   **Rename or move…** and **Delete** in the file's ⋯. Each is a change. The manifest can't be
-  moved or deleted.
+  moved or deleted. Inside an app's folder, names may have the spaces and punctuation a pack allows
+  there (`bangers & mash.png`), for you and the companion's tools alike.
 
 ### Changes
 

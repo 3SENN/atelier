@@ -26,6 +26,7 @@ import {
   PACK_MANIFEST_NEW_VERSION,
   NO_PACK_PERMISSIONS,
   isPackAssetPath,
+  isPackFilePath,
   isPackPath,
   manifestAppRoots,
   manifestAssetRoots,
@@ -945,28 +946,45 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
   }
 
   readDraftFile(id: string, path: string): string {
-    if (!isPackPath(path)) throw new PackFileError(`${path} is not a file path inside the pack.`)
+    if (!this.hasDraft(id)) throw new PackFileError(`There is no draft called ${id}.`)
+    if (!this.draftPathOk(id, path)) throw new PackFileError(`${path} is not a file path inside the pack.`)
     const full = join(this.draftDir(id), ...path.split('/'))
     if (!this.hasDraft(id)) throw new PackFileError(`There is no draft called ${id}.`)
     if (!existsSync(full)) throw new PackFileError(`${path} is not in the draft.`)
     return readFileSync(full, 'utf8')
   }
 
+  /** A draft's manifest as written, or null while it can't be read (being written, say). */
+  #draftManifestRaw(id: string): unknown {
+    try {
+      return JSON.parse(readFileSync(join(this.draftDir(id), PACK_MANIFEST_FILE), 'utf8'))
+    } catch {
+      return null
+    }
+  }
+
   /** The limits a draft's files are held to: an app's when its manifest lists one (docs/apps.md › The manifest). */
   #draftLimits(id: string): PackFileLimits {
-    let raw: unknown = null
-    try {
-      raw = JSON.parse(readFileSync(join(this.draftDir(id), PACK_MANIFEST_FILE), 'utf8'))
-    } catch {
-      // A manifest being written: the smaller limits.
-    }
-    return packFileLimits(manifestHasApps(raw))
+    // A manifest being written: the smaller limits.
+    return packFileLimits(manifestHasApps(this.#draftManifestRaw(id)))
+  }
+
+  /**
+   * Whether a draft may hold a file at this path, as validatePack has it: a
+   * manifest-style path anywhere, and inside an app's (or asset set's) folder
+   * also the asset names games and build tools use ("bangers & mash.png").
+   */
+  draftPathOk(id: string, path: string): boolean {
+    if (isPackPath(path)) return true
+    if (!isPackAssetPath(path)) return false
+    const raw = this.#draftManifestRaw(id)
+    return isPackFilePath(path, [...manifestAppRoots(raw), ...manifestAssetRoots(raw)])
   }
 
   /** Writes one file of a draft (text, or bytes for pictures, sound and fonts), creating folders as needed. */
   writeDraftFile(id: string, path: string, content: string | Uint8Array): void {
-    if (!isPackPath(path)) throw new PackFileError(`${path} is not a file path inside the pack (letters, digits, dot, dash and underscore; not under __atelier/).`)
     if (!this.hasDraft(id)) throw new PackFileError(`There is no draft called ${id}. Call create_pack first.`)
+    if (!this.draftPathOk(id, path)) throw new PackFileError(`${path} is not a file path inside the pack (letters, digits, dot, dash and underscore; inside an app's folder also spaces and & ' ( ) + , ! @ [ ] ~ =; not under __atelier/).`)
     const size = typeof content === 'string' ? Buffer.byteLength(content) : content.byteLength
     const limit = this.#draftLimits(id).fileBytes
     if (size > limit) throw new PackFileError(`A file is at most ${limit / 1024 / 1024} MB.`)
@@ -979,7 +997,7 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
 
   /** One file of a draft as bytes, or null when it isn't there. */
   readDraftBytes(id: string, path: string): Buffer | null {
-    if (!isPackPath(path) || !this.hasDraft(id)) return null
+    if (!this.hasDraft(id) || !this.draftPathOk(id, path)) return null
     const full = join(this.draftDir(id), ...path.split('/'))
     try {
       return statSync(full).isFile() ? readFileSync(full) : null
@@ -989,15 +1007,15 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
   }
 
   deleteDraftFile(id: string, path: string): void {
-    if (!isPackPath(path) || path === PACK_MANIFEST_FILE) throw new PackFileError(`${path} can't be deleted.`)
+    if (path === PACK_MANIFEST_FILE || !this.draftPathOk(id, path)) throw new PackFileError(`${path} can't be deleted.`)
     rmSync(join(this.draftDir(id), ...path.split('/')), { force: true })
     this.#draftChanged(id)
   }
 
   /** Moves or renames one file of a draft; the manifest stays where it is. */
   moveDraftFile(id: string, from: string, to: string): void {
-    if (!isPackPath(from) || from === PACK_MANIFEST_FILE) throw new PackFileError(`${from} can't be moved.`)
-    if (!isPackPath(to) || to === PACK_MANIFEST_FILE) throw new PackFileError(`${to} is not a file path inside the pack (letters, digits, dot, dash and underscore; not under __atelier/).`)
+    if (from === PACK_MANIFEST_FILE || !this.draftPathOk(id, from)) throw new PackFileError(`${from} can't be moved.`)
+    if (to === PACK_MANIFEST_FILE || !this.draftPathOk(id, to)) throw new PackFileError(`${to} is not a file path inside the pack (letters, digits, dot, dash and underscore; inside an app's folder also spaces and & ' ( ) + , ! @ [ ] ~ =; not under __atelier/).`)
     const dir = this.draftDir(id)
     const source = join(dir, ...from.split('/'))
     const target = join(dir, ...to.split('/'))

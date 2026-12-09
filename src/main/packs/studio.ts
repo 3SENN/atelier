@@ -12,7 +12,7 @@
 import { existsSync, watch, type FSWatcher } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { looksLikeText } from '@shared/lineDiff'
-import { APP_PACK_LIMITS, PACK_FORMAT, PACK_ID_PATTERN, PACK_MANIFEST_FILE, PACK_MANIFEST_VERSION, NO_PACK_PERMISSIONS, isPackPath, type PackManifest } from '@shared/packs'
+import { APP_PACK_LIMITS, PACK_FORMAT, PACK_ID_PATTERN, PACK_MANIFEST_FILE, PACK_MANIFEST_VERSION, NO_PACK_PERMISSIONS, type PackManifest } from '@shared/packs'
 import { createHash } from 'node:crypto'
 import { contentValueProblem, type PackContentValue } from '@shared/packContent'
 import { STUDIO_LIMITS, type StudioChangeAuthor, type StudioCheck, type StudioDraftView, type StudioFile, type StudioFileEntry, type StudioRun } from '@shared/studio'
@@ -301,7 +301,7 @@ export class Studio implements BuilderStudio {
 
   writeFile(id: string, path: string, text: string): void {
     this.#need(id)
-    if (!isPackPath(path)) throw new PackFileError(mainT('studio.error.path', { path }))
+    if (!this.#d.store.draftPathOk(id, path)) throw new PackFileError(mainT('studio.error.path', { path }))
     if (path === PACK_MANIFEST_FILE) {
       // A manifest that isn't JSON would leave the draft unreadable: say so before it is saved.
       try {
@@ -317,7 +317,7 @@ export class Studio implements BuilderStudio {
   addFiles(id: string, folder: string, picked: Array<{ name: string; data: Buffer }>): string[] {
     this.#need(id)
     const dir = folder.replace(/^\/+|\/+$/g, '')
-    if (dir && !isPackPath(`${dir}/x`)) throw new PackFileError(mainT('studio.error.path', { path: folder }))
+    if (dir && !this.#d.store.draftPathOk(id, `${dir}/x`)) throw new PackFileError(mainT('studio.error.path', { path: folder }))
     const taken = new Set(this.files(id).map((f) => f.path))
     const paths: Array<{ path: string; data: Buffer }> = []
     for (const file of picked) {
@@ -403,7 +403,7 @@ export class Studio implements BuilderStudio {
   moveFile(id: string, from: string, to: string): void {
     this.#need(id)
     if (from === PACK_MANIFEST_FILE || to === PACK_MANIFEST_FILE) throw new PackFileError(mainT('studio.error.manifestStays'))
-    if (!isPackPath(to)) throw new PackFileError(mainT('studio.error.path', { path: to }))
+    if (!this.#d.store.draftPathOk(id, to)) throw new PackFileError(mainT('studio.error.path', { path: to }))
     if (!this.#d.store.readDraftBytes(id, from)) throw new PackFileError(mainT('studio.error.noFile', { path: from }))
     if (this.#d.store.readDraftBytes(id, to)) throw new PackFileError(mainT('studio.error.exists', { path: to }))
     this.#byHand(id, [from, to], () => this.#d.store.moveDraftFile(id, from, to))
