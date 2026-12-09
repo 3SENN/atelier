@@ -139,6 +139,8 @@ export interface StudioServices {
     readFile(id: string, path: string): StudioFile
     /** An edit by hand: a change in the history, by "You". */
     writeFile(id: string, path: string, text: string): void
+    /** New file: an empty file by hand, refused when the draft already has one there. */
+    newFile(id: string, path: string): void
     /** Asks for files (pictures, sound, fonts…) and copies them into the draft, under `folder`; the paths they got. */
     addFiles(id: string, folder: string): Promise<string[]>
     deleteFile(id: string, path: string): void

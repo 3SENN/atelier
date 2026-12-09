@@ -100,6 +100,7 @@ export const STUDIO_SCHEMAS: SchemaMap<StudioServices> = {
     readFile: z.tuple([id, studioPath]),
     // A text file up to the editing limit, with room for the characters UTF-8 makes longer.
     writeFile: z.tuple([id, studioPath, z.string().max(1024 * 1024)]),
+    newFile: z.tuple([id, studioPath]),
     addFiles: z.tuple([id, z.string().max(300).refine((f) => f.replace(/^\/+|\/+$/g, '') === '' || studioPath.safeParse(`${f.replace(/^\/+|\/+$/g, '')}/x`).success)]),
     deleteFile: z.tuple([id, studioPath]),
     moveFile: z.tuple([id, studioPath, studioPath]),

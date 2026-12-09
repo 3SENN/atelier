@@ -122,7 +122,7 @@ function NewFile({ draftId, folder, onDone }: { draftId: string; folder: string;
     if (!path || path.endsWith('/')) return
     setBusy(true)
     try {
-      await call('studio', 'writeFile', draftId, path, '')
+      await call('studio', 'newFile', draftId, path)
       onDone(path)
     } catch (err) {
       toast.show({ tone: 'error', message: errorText(err) })

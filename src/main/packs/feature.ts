@@ -385,6 +385,7 @@ The draft to work on is "${id}". Start with read_pack_file("${id}", "${PACK_MANI
         files: (id) => studio.files(id),
         readFile: (id, path) => studio.readFile(id, path),
         writeFile: (id, path, text) => studio.writeFile(id, path, text),
+        newFile: (id, path) => studio.newFile(id, path),
         deleteFile: (id, path) => studio.deleteFile(id, path),
         moveFile: (id, from, to) => studio.moveFile(id, from, to),
         changes: (id) => studio.changes(id),

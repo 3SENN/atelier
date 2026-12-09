@@ -313,6 +313,13 @@ export class Studio implements BuilderStudio {
     this.#byHand(id, [path], () => this.#d.store.writeDraftFile(id, path, text))
   }
 
+  /** New file: an empty file by hand, never over one the draft has (that is Save's to replace). */
+  newFile(id: string, path: string): void {
+    this.#need(id)
+    if (path === PACK_MANIFEST_FILE || this.#d.store.readDraftBytes(id, path) !== null) throw new PackFileError(mainT('studio.error.exists', { path }))
+    this.writeFile(id, path, '')
+  }
+
   /** Copies files the person picked into the draft, under `folder`; the paths they got. */
   addFiles(id: string, folder: string, picked: Array<{ name: string; data: Buffer }>): string[] {
     this.#need(id)

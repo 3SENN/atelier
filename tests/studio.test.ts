@@ -193,6 +193,18 @@ describe('the Studio', () => {
     expect(studio.changes('notes')).toHaveLength(2)
   })
 
+  it('makes a new file only where there is none', () => {
+    const { studio, store } = setup()
+    store.createDraft({ id: 'notes', name: 'Notes', description: 'Notes' })
+    studio.writeFile('notes', 'app/main.js', 'let kept = true\n')
+    expect(() => studio.newFile('notes', 'app/main.js')).toThrow(/already/)
+    expect(() => studio.newFile('notes', PACK_MANIFEST_FILE)).toThrow(/already/)
+    expect(store.readDraftBytes('notes', 'app/main.js')?.toString()).toBe('let kept = true\n')
+    studio.newFile('notes', 'app/help.html')
+    expect(store.readDraftBytes('notes', 'app/help.html')?.toString()).toBe('')
+    expect(studio.changes('notes')[0]).toMatchObject({ author: { kind: 'you' }, files: [{ path: 'app/help.html', change: 'added' }] })
+  })
+
   it('moves and deletes files as changes, and goes back over them', () => {
     const { studio, store } = setup()
     store.createDraft({ id: 'notes', name: 'Notes', description: 'Notes' })

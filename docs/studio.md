@@ -100,7 +100,7 @@ required connections that aren't set (see *Connections*).
 - What you typed and haven't saved stays when you pick another file or section, or close the
   sheet: the file is marked *Not saved* in the list and opens again with your edit.
 - Pictures show as themselves. Other files say they can't be edited here.
-- **New file** (a path, such as `app/help.html`), **Add files…** (pictures, sound and fonts, into
+- **New file** (a path, such as `app/help.html`, never one the draft already has), **Add files…** (pictures, sound and fonts, into
   the picked file's folder, with names a pack can hold and never over a file that's there),
   **Rename or move…** and **Delete** in the file's ⋯. Each is a change. The manifest can't be
   moved or deleted. Inside an app's folder, names may have the spaces and punctuation a pack allows
