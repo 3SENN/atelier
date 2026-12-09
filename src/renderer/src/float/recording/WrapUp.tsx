@@ -48,8 +48,8 @@ function useCompanions(enabled: boolean): { list: Companion[]; active: Companion
 
 export function WrapUpCard({ wrapUp }: { wrapUp: WrapUp }): ReactElement {
   const audioOnly = wrapUp.audioOnly ?? null
-  // Discussing needs a transcript.
-  const ready = wrapUp.phase === 'ready' && !audioOnly
+  // Discussing needs a transcript, and AI (ST-71).
+  const ready = wrapUp.phase === 'ready' && !audioOnly && !wrapUp.aiOff
   const { list, active } = useCompanions(ready)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -105,7 +105,7 @@ export function WrapUpCard({ wrapUp }: { wrapUp: WrapUp }): ReactElement {
         break
       case 'no-engine':
         heading = t('capture.wrap.noEngine')
-        body = t('capture.wrap.noEngineBody')
+        body = t(wrapUp.aiOff ? 'capture.wrap.aiOffBody' : 'capture.wrap.noEngineBody')
         break
       case 'failed':
         heading = t('capture.wrap.failed')

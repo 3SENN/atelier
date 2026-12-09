@@ -15,10 +15,12 @@ export interface MeetingsPageProps {
   tabId: string
   url: string
   meetingId: string | null
+  /** ST-71: AI is on, so meetings can be summarised and talked about in a chat. */
+  ai: boolean
 }
 
-export function MeetingsPage({ tabId, url, meetingId }: MeetingsPageProps): ReactElement {
-  if (meetingId) return <MeetingDetailView key={meetingId} tabId={tabId} meetingId={meetingId} />
+export function MeetingsPage({ tabId, url, meetingId, ai }: MeetingsPageProps): ReactElement {
+  if (meetingId) return <MeetingDetailView key={meetingId} tabId={tabId} meetingId={meetingId} ai={ai} />
   const { filter, q } = readMeetingsQuery(url)
-  return <MeetingList tabId={tabId} initialFilter={filter} initialQuery={q} />
+  return <MeetingList tabId={tabId} initialFilter={filter} initialQuery={q} ai={ai} />
 }

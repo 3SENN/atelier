@@ -56,6 +56,8 @@ export interface RecorderDeps {
   smoke?: boolean
   now?(): number
   warn?(message: string, data?: Record<string, string | number | boolean | null>): void
+  /** ST-71: AI is off, so the wrap-up offers no chat and says why the notes wait. */
+  aiOff?(): boolean
 }
 
 export interface ContinueQuestion {
@@ -651,8 +653,13 @@ export class Recorder extends EventEmitter<RecorderEvents> implements MeetingRec
   #updateWrapUp(id: string, patch: Partial<WrapUp>): void {
     const wrap = this.#wrapUp
     if (!wrap || wrap.meetingId !== id) return
-    const next = { ...wrap, ...patch }
-    if (next.phase === wrap.phase && next.summarized === wrap.summarized && next.title === wrap.title && (next.audioOnly ?? null) === (wrap.audioOnly ?? null)) return
+    const next: WrapUp = { ...wrap, ...patch }
+    // The card's last word says whether AI is off: no chat to offer, and notes that wait for it.
+    if (next.phase !== 'processing') {
+      if (this.#deps.aiOff?.()) next.aiOff = true
+      else delete next.aiOff
+    }
+    if (next.phase === wrap.phase && next.summarized === wrap.summarized && next.title === wrap.title && (next.audioOnly ?? null) === (wrap.audioOnly ?? null) && Boolean(next.aiOff) === Boolean(wrap.aiOff)) return
     this.#setWrapUp(next)
   }
 

@@ -38,9 +38,11 @@ export interface MeetingListProps {
   tabId: string
   initialFilter: MeetingsFilter
   initialQuery: string
+  /** ST-71: with AI off, rows offer no summarising and no chats. */
+  ai: boolean
 }
 
-export function MeetingList({ tabId, initialFilter, initialQuery }: MeetingListProps): ReactElement {
+export function MeetingList({ tabId, initialFilter, initialQuery, ai }: MeetingListProps): ReactElement {
   const t = useT()
   const [filter, setFilter] = useState<MeetingsFilter>(initialFilter)
   const [query, setQuery] = useState(initialQuery)
@@ -130,7 +132,7 @@ export function MeetingList({ tabId, initialFilter, initialQuery }: MeetingListP
       ) : (
         <ul className="mt-list" aria-label={filter === 'recordings' ? t('meetings.segment.recordings') : t('meetings.segment.meetings')}>
           {rows.map((m) => (
-            <MeetingRow key={m.id} meeting={m} />
+            <MeetingRow key={m.id} meeting={m} ai={ai} />
           ))}
         </ul>
       )}

@@ -17,11 +17,11 @@ import { clock, rowActions, statusBadge, transcribeLabel } from './logic'
 // in a ⋯ menu and the context menu: summarise, transcribe (one recorded as
 // audio only, or again after a failure), attach to a chat, export, delete.
 
-export function MeetingRow({ meeting }: { meeting: MeetingSummary }): ReactElement {
+export function MeetingRow({ meeting, ai }: { meeting: MeetingSummary; ai: boolean }): ReactElement {
   const t = useT()
   const confirm = useConfirm()
   const [busy, setBusy] = useState(false)
-  const actions = rowActions(meeting)
+  const actions = rowActions(meeting, { ai })
   const badge = statusBadge(meeting.status)
   const open = (): void => void call('pages', 'open', `atelier://meetings/${meeting.id}`)
 

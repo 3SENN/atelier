@@ -33,7 +33,7 @@ import './meetings.css'
 // notes are written for, and a meeting continued after rejoining its call
 // has a player per stretch.
 
-export function MeetingDetailView({ tabId, meetingId }: { tabId: string; meetingId: string }): ReactElement {
+export function MeetingDetailView({ tabId, meetingId, ai }: { tabId: string; meetingId: string; ai: boolean }): ReactElement {
   const t = useT()
   const { meeting, error, gone, reload, patch } = useMeetingDetail(meetingId)
   const back = (): void => void atelier.nav.go(tabId, 'atelier://meetings')
@@ -62,7 +62,7 @@ export function MeetingDetailView({ tabId, meetingId }: { tabId: string; meeting
       </DestinationFrame>
     )
   }
-  return <Detail meeting={meeting} onBack={back} patch={patch} />
+  return <Detail meeting={meeting} ai={ai} onBack={back} patch={patch} />
 }
 
 function BackLink({ onClick }: { onClick(): void }): ReactElement {
@@ -81,14 +81,15 @@ const WARNING_KEYS = {
   interrupted: 'meetings.warning.interrupted',
 } as const
 
-function Detail({ meeting, onBack, patch }: { meeting: MeetingDetail; onBack(): void; patch(fn: (m: MeetingDetail) => MeetingDetail): void }): ReactElement {
+function Detail({ meeting, ai, onBack, patch }: { meeting: MeetingDetail; ai: boolean; onBack(): void; patch(fn: (m: MeetingDetail) => MeetingDetail): void }): ReactElement {
   const t = useT()
   const confirm = useConfirm()
   const capture = useCaptureStatus()
   const players = useRef<Array<AudioPlayerHandle | null>>([])
   const [playingMs, setPlayingMs] = useState<number | null>(null)
   const [busy, setBusy] = useState<'summarize' | 'retranscribe' | 'stop' | null>(null)
-  const actions = rowActions(meeting)
+  // ST-71: with AI off, no Ask, no Summarize and no kind of meeting (it only steers the summary).
+  const actions = rowActions(meeting, { ai })
   const badge = statusBadge(meeting.status)
   const live = meeting.status === 'live' || meeting.status === 'finishing'
   const recordingThis = capture.meetingId === meeting.id && capture.state !== 'idle'
@@ -266,7 +267,7 @@ function Detail({ meeting, onBack, patch }: { meeting: MeetingDetail; onBack(): 
 
       {meeting.status === 'recorded' && <AudioOnlyNotice meeting={meeting} transcribing={busy === 'retranscribe'} onTranscribe={() => void retranscribe()} />}
 
-      {!audioOnly && <SummaryCard meeting={meeting} busy={busy === 'summarize'} onSummarize={() => void summarize()} onTemplate={(template) => void changeTemplate(template)} />}
+      {!audioOnly && <SummaryCard meeting={meeting} ai={ai} busy={busy === 'summarize'} onSummarize={() => void summarize()} onTemplate={(template) => void changeTemplate(template)} />}
 
       {/* A lone player sticks by itself; several stick together. */}
       {stretches.length > 1 ? <div className="mt-players">{playerEls}</div> : playerEls}
@@ -283,7 +284,7 @@ function Detail({ meeting, onBack, patch }: { meeting: MeetingDetail; onBack(): 
             meeting={meeting}
             onAdded={(note) => patch((m) => ({ ...m, notes: appendNotes(m.notes ?? [], [note]) }))}
             // While it records the notes card is hidden, so the kind of meeting is picked here.
-            trailing={live ? <TemplatePicker meeting={meeting} onChange={(template) => void changeTemplate(template)} /> : undefined}
+            trailing={live && ai ? <TemplatePicker meeting={meeting} onChange={(template) => void changeTemplate(template)} /> : undefined}
           />
           <Transcript meeting={meeting} playingMs={playingMs} onPlayFrom={stretches.length > 0 ? playFrom : null} playable={(ms) => stretchAt(stretches, ms) >= 0} />
         </section>

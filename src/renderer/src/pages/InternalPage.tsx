@@ -154,7 +154,7 @@ function InternalRoute({ url, tabId, settings, companion, isMac, onSettings }: I
     case 'passwords':
       return <PasswordsPage tabId={tabId} url={url} />
     case 'meetings':
-      return <MeetingsPage tabId={tabId} url={url} meetingId={route.id} />
+      return <MeetingsPage tabId={tabId} url={url} meetingId={route.id} ai={settings.aiEnabled} />
     // ── tweaks route ── (TWK-05: atelier://tweaks[?site=<host>])
     case 'tweaks':
       return <TweaksPage tabId={tabId} url={url} />

@@ -88,6 +88,7 @@ export const capture = {
   'capture.wrap.transcriptSaved': 'Transcript bewaard',
   'capture.wrap.noEngine': 'Transcript bewaard',
   'capture.wrap.noEngineBody': 'De samenvatting volgt zodra {brand} een engine kan gebruiken, zoals je API-sleutel.',
+  'capture.wrap.aiOffBody': 'AI staat uit in Instellingen › Functies, dus de samenvatting volgt zodra het weer aan staat.',
   'capture.wrap.failed': 'Het transcript kon niet worden afgerond',
   'capture.wrap.failedBody': 'Wat er gehoord is voordat het stopte, staat bewaard in Vergaderingen.',
   'capture.wrap.discussWith': 'Bespreek met {name}',

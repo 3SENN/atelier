@@ -91,6 +91,7 @@ export const capture = {
   'capture.wrap.transcriptSaved': 'Transcript saved',
   'capture.wrap.noEngine': 'Transcript saved',
   'capture.wrap.noEngineBody': 'The summary follows once {brand} has an engine to use, such as your API key.',
+  'capture.wrap.aiOffBody': 'AI is off in Settings › Features, so the summary follows once it’s back on.',
   'capture.wrap.failed': 'The transcript couldn’t be finished',
   'capture.wrap.failedBody': 'Whatever was heard before it stopped is saved in Meetings.',
   'capture.wrap.discussWith': 'Discuss with {name}',

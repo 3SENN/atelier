@@ -58,17 +58,50 @@ export function statusBadge(status: MeetingStatus): { label: MessageKey; tone: '
  * no transcript yet: it can be transcribed, played and exported as audio,
  * and has nothing to summarise, attach or export as text.
  */
-export function rowActions(m: Pick<MeetingSummary, 'status' | 'hasAudio'>): { summarize: boolean; retranscribe: boolean; attach: boolean; exportMarkdown: boolean; exportAudio: boolean; remove: boolean } {
+/** What a meeting's row and page offer. With AI off (ST-71) nothing that needs a model: no summarising, no chats about it. */
+export function rowActions(m: Pick<MeetingSummary, 'status' | 'hasAudio'>, o: { ai?: boolean } = {}): { summarize: boolean; retranscribe: boolean; attach: boolean; exportMarkdown: boolean; exportAudio: boolean; remove: boolean } {
+  const ai = o.ai !== false
   const settled = m.status !== 'live' && m.status !== 'finishing'
   const recorded = m.status === 'recorded'
   return {
-    summarize: settled && m.status !== 'summarizing' && m.status !== 'failed' && !recorded,
+    summarize: ai && settled && m.status !== 'summarizing' && m.status !== 'failed' && !recorded,
     retranscribe: (m.status === 'failed' || recorded) && m.hasAudio,
-    attach: m.status !== 'failed' && !recorded,
+    attach: ai && m.status !== 'failed' && !recorded,
     exportMarkdown: !recorded,
     exportAudio: settled && m.hasAudio,
     remove: settled,
   }
+}
+
+/**
+ * What the notes card shows (MV-13, ST-71). Notes already written always show, also while new ones wait
+ * for an engine. With AI off there is nothing to write them with: the card says so, and offers neither
+ * Summarize nor the kind of meeting (which only steers the summary). Null: no card.
+ */
+export interface NotesView {
+  /** The line on the card: being written, waiting for an engine (first notes or new ones), AI is off (queued or not), or none yet. */
+  line: 'writing' | 'pending' | 'pending-again' | 'ai-off-pending' | 'ai-off' | 'none-yet' | null
+  /** The notes written so far. */
+  notes: boolean
+  /** Summarize, Summarize again, or Try now (waiting for an engine). */
+  summarize: 'first' | 'again' | 'retry' | null
+  /** The kind-of-meeting picker. */
+  picker: boolean
+  /** Set up a model (waiting for an engine) or Open Settings › Features (AI is off). */
+  settings: 'model' | 'features' | null
+}
+
+export function notesView(m: Pick<MeetingDetail, 'status' | 'summary' | 'segments'>, ai: boolean): NotesView | null {
+  if (m.status === 'live' || m.status === 'finishing' || m.status === 'recorded') return null
+  const has = Boolean(m.summary)
+  if (m.status === 'summarizing') return { line: 'writing', notes: false, summarize: null, picker: false, settings: null }
+  if (!has && (m.status === 'failed' || m.segments.length === 0)) return null
+  if (!ai) {
+    const queued = m.status === 'summary-pending'
+    return { line: queued ? 'ai-off-pending' : has ? null : 'ai-off', notes: has, summarize: null, picker: false, settings: queued || !has ? 'features' : null }
+  }
+  if (m.status === 'summary-pending') return { line: has ? 'pending-again' : 'pending', notes: has, summarize: 'retry', picker: true, settings: 'model' }
+  return has ? { line: null, notes: true, summarize: 'again', picker: true, settings: null } : { line: 'none-yet', notes: false, summarize: 'first', picker: true, settings: null }
 }
 
 /** The transcribe action's label: the first time for audio only, again after a failure. */

@@ -261,6 +261,8 @@ export interface WrapUp {
   error?: SpeechErrorCode | null
   /** Recorded as audio only, and why: the card says the recording is saved. */
   audioOnly?: AudioOnlyReason | null
+  /** ST-71: AI is off: no chat about it, and notes wait until AI is back on. */
+  aiOff?: boolean
 }
 
 export interface CalendarEvent {

@@ -194,6 +194,7 @@ export function setupMeetingCapture(ctx: AppContext, deps: { broker: SpeechBroke
     transcribed: () => ctx.signal('meeting-transcribed'),
     smoke: ctx.smoke,
     warn: (message, data) => log.warn('meeting-capture', message, data),
+    aiOff: () => ctx.settings.get().aiEnabled === false,
   })
 
   // MV-23: a call rejoined soon after its meeting ended carries on with that meeting, from its card or Start in Meetings.
