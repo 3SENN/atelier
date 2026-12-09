@@ -168,7 +168,9 @@ These close the gap with a coding agent in a repository (BS-06):
   may be as large as an app's file.
 - `delete_pack_file(id, path)` and `move_pack_file(id, from, to)`; never the manifest.
 - `search_pack_files(id, pattern, path?, ignoreCase?)` is a regular-expression search that returns
-  `path:line: text`, at most 200 hits, in a draft or an installed pack.
+  `path:line: text`, at most 200 hits, in a draft or an installed pack. It runs off the main thread,
+  over up to 32 MB of text, and stops after 3 seconds, so a pattern that runs away never holds the
+  browser.
 - `read_pack_file(…, offset?, limit?)` returns numbered lines. A file too long for one result
   comes in parts, and the result says where the next part starts. A binary file says so.
 - Tool rows read as sentences: *Change app/main.js*, *Look at app/main.js*, *Test notes*.

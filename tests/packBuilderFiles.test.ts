@@ -157,6 +157,21 @@ describe('the builder’s file tools', () => {
     expect((await run('search_pack_files', { id: 'notes', pattern: '(' }, ctx)).isError).toBe(true)
   })
 
+  it('search_pack_files stops a pattern that would run away, without holding the main thread', async () => {
+    const { store, ctx } = setup()
+    store.createDraft({ id: 'notes', name: 'Notes', description: 'Notes' })
+    store.writeDraftFile('notes', 'app/long.txt', `${'a'.repeat(40)}!\n`)
+    let ticks = 0
+    const tick = setInterval(() => ticks++, 20)
+    const started = Date.now()
+    const r = await run('search_pack_files', { id: 'notes', pattern: '^(a+)+$' }, ctx)
+    clearInterval(tick)
+    expect(r).toMatchObject({ isError: true, content: expect.stringMatching(/took longer/) })
+    expect(Date.now() - started).toBeLessThan(4_500)
+    // The main thread kept running meanwhile.
+    expect(ticks).toBeGreaterThan(20)
+  }, 10_000)
+
   it('read_pack_file reads a part with numbered lines, and says where the next starts', async () => {
     const { store, ctx } = setup()
     store.createDraft({ id: 'notes', name: 'Notes', description: 'Notes' })

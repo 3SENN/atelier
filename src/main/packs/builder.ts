@@ -20,6 +20,7 @@ import { registerClientTool, type ClientTool, type ToolSetup } from '../agent/to
 import type { AppContext } from '../features/types'
 import { mainT } from '../i18n/mainT'
 import { validatePack, type PackFiles } from './manifest'
+import { SEARCH_LIMITS, searchLines } from './searchFiles'
 import { checkWorldFile } from './worlds'
 import type { PacksRuntime } from './runtime'
 import { BUILD_CONTEXT } from './service'
@@ -609,19 +610,33 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
       } catch (err) {
         return { content: `That pattern is not a valid regular expression: ${err instanceof Error ? err.message : String(err)}`, isError: true }
       }
-      const hits: string[] = []
-      let more = 0
+      // The text to search, bounded; the matching runs off the main thread and stops after a few seconds.
+      const texts: Array<[string, string]> = []
+      let bytes = 0
+      let left = 0
       for (const [path, data] of files) {
         if (args.path && path !== args.path && !(args.path.endsWith('/') && path.startsWith(args.path))) continue
         if (!looksLikeText(data)) continue
-        const lines = data.toString('utf8').split(/\r?\n/)
-        for (let i = 0; i < lines.length; i++) {
-          if (!re.test(lines[i] as string)) continue
-          if (hits.length >= 200) more++
-          else hits.push(`${path}:${i + 1}: ${(lines[i] as string).trim().slice(0, 300)}`)
+        if (bytes + data.length > SEARCH_LIMITS.bytes) {
+          left++
+          continue
+        }
+        bytes += data.length
+        texts.push([path, data.toString('utf8')])
+      }
+      const found = await searchLines(texts, re.source, re.flags)
+      if (!found.ok) {
+        return {
+          content:
+            found.why === 'timeout'
+              ? `The search took longer than ${SEARCH_LIMITS.timeoutMs / 1000} seconds, so it stopped. Narrow the pattern (no nested repeats such as (a+)+) or give a path.`
+              : `The search failed: ${found.message}`,
+          isError: true,
         }
       }
-      return { content: hits.length === 0 ? 'No matches.' : `${hits.join('\n')}${more > 0 ? `\n… and ${more} more matches; narrow the pattern or the path.` : ''}` }
+      const { hits, more } = found
+      const skipped = left > 0 ? `\n${left} more files weren't searched (${SEARCH_LIMITS.bytes / 1024 / 1024} MB of text at a time); give a path.` : ''
+      return { content: `${hits.length === 0 ? 'No matches.' : `${hits.join('\n')}${more > 0 ? `\n… and ${more} more matches; narrow the pattern or the path.` : ''}`}${skipped}` }
     },
   } satisfies ClientTool<z.infer<typeof search>>)
 
