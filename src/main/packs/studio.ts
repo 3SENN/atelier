@@ -85,8 +85,12 @@ export class Studio implements BuilderStudio {
   readonly #d: StudioDeps
   readonly #now: () => number
   readonly #checks = new Map<string, StudioCheck>()
-  /** Files the person edited by hand since a companion last looked, by draft. */
-  readonly #handEdits = new Map<string, Set<string>>()
+  /**
+   * Files the person changed by hand that the companion hasn't read since, by
+   * draft; each says whether a tool result has named it yet. The companion
+   * can't overwrite or delete one of these until it reads it again.
+   */
+  readonly #handEdits = new Map<string, Map<string, boolean>>()
   readonly #watchers = new Map<string, FSWatcher>()
   readonly #timers = new Map<string, ReturnType<typeof setTimeout>>()
   /** Drafts whose last change was only a content edit: their pages take the values in place of a reload. */
@@ -285,8 +289,13 @@ export class Studio implements BuilderStudio {
       // A write that failed leaves the change empty, and closing drops it.
       this.history.finish(id)
     }
-    const edits = this.#handEdits.get(id) ?? new Set<string>()
-    for (const path of paths) edits.add(path)
+    this.#noteHandEdits(id, paths)
+  }
+
+  /** Files changed by hand (or by going back): the companion hears of them, and reads them before it changes them. */
+  #noteHandEdits(id: string, paths: readonly string[]): void {
+    const edits = this.#handEdits.get(id) ?? new Map<string, boolean>()
+    for (const path of paths) edits.set(path, false)
     this.#handEdits.set(id, edits)
   }
 
@@ -417,9 +426,7 @@ export class Studio implements BuilderStudio {
     const back = this.history.goBack(id, seq, { kind: 'you', name: null, chatId: null })
     if (back === null) throw new PackFileError(mainT('studio.error.noChange'))
     const touched = this.history.list(id).find((c) => c.seq === back)?.files.map((f) => f.path) ?? []
-    const edits = this.#handEdits.get(id) ?? new Set<string>()
-    for (const path of touched) edits.add(path)
-    this.#handEdits.set(id, edits)
+    this.#noteHandEdits(id, touched)
   }
 
   // ---- checks ----
@@ -451,8 +458,18 @@ export class Studio implements BuilderStudio {
 
   takeHandEdits(id: string): string[] {
     const edits = this.#handEdits.get(id)
-    this.#handEdits.delete(id)
-    return edits ? [...edits].sort() : []
+    if (!edits) return []
+    const named = [...edits].filter(([, told]) => !told).map(([path]) => path).sort()
+    for (const path of named) edits.set(path, true)
+    return named
+  }
+
+  editedByHand(id: string, path: string): boolean {
+    return this.#handEdits.get(id)?.has(path) ?? false
+  }
+
+  sawFile(id: string, path: string): void {
+    this.#handEdits.get(id)?.delete(path)
   }
 
   checked(id: string, outcome: DraftCheckOutcome, by: 'you' | 'companion'): string | null {

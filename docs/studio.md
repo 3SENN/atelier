@@ -118,7 +118,9 @@ required connections that aren't set (see *Connections*).
   version once, by its SHA-256, in `blobs/`). Only the files a change touched are kept, never the
   whole draft. The history goes when the draft does.
 - After an edit by hand (or going back), the companion's next file tool result names the files
-  the person changed, so it reads them again before changing them (BS-06).
+  the person changed, so it reads them again before changing them (BS-06). Until it has read such
+  a file, it can't replace, move or delete it; an exact edit (`edit_pack_file`) still works, since
+  it changes the file as it is.
 
 ### Checks
 
@@ -168,7 +170,8 @@ These close the gap with a coding agent in a repository (BS-06):
   comes in parts, and the result says where the next part starts. A binary file says so.
 - Tool rows read as sentences: *Change app/main.js*, *Look at app/main.js*, *Test notes*.
 - When the person edited files by hand since the companion last looked, the next result names
-  those files.
+  those files, and `write_pack_file`, `move_pack_file` and `delete_pack_file` refuse one of them
+  until `read_pack_file` has read it again.
 
 ## Connections
 

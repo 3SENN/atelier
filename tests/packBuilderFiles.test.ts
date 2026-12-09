@@ -33,21 +33,24 @@ afterEach(() => {
 })
 beforeEach(() => resetClientToolsForTests())
 
-function setup(): { store: PackStore; kept: Array<{ id: string; path: string; turnId: string | null }>; events: AgentEvent[]; edits: string[]; ctx: ClientToolContext } {
+function setup(): { store: PackStore; kept: Array<{ id: string; path: string; turnId: string | null }>; events: AgentEvent[]; edits: string[]; unread: Set<string>; ctx: ClientToolContext } {
   const dir = mkdtempSync(join(tmpdir(), 'atelier-builder-files-'))
   dirs.push(dir)
   const store = new PackStore(dir)
   const kept: Array<{ id: string; path: string; turnId: string | null }> = []
   const edits: string[] = []
+  const unread = new Set<string>()
   const studio: BuilderStudio = {
     beforeWrite: (id, path, by) => void kept.push({ id, path, turnId: by.turnId }),
     takeHandEdits: () => edits.splice(0),
+    editedByHand: (_id, path) => unread.has(path),
+    sawFile: (_id, path) => void unread.delete(path),
     checked: () => null,
   }
   registerPackBuilderTools({ store, runtime: {} as never, app: {} as never, companionName: () => 'Nova', isOwn: () => false, studio })
   const events: AgentEvent[] = []
   const ctx: ClientToolContext = { chatId: 'c1', companionId: 'nova', isPrivate: false, isRoutine: false, signal: new AbortController().signal, emit: (e) => void events.push(e), turnId: 't1', ask: () => Promise.reject(new Error('no')) }
-  return { store, kept, events, edits, ctx }
+  return { store, kept, events, edits, unread, ctx }
 }
 
 const run = (name: string, args: unknown, ctx: ClientToolContext): ReturnType<typeof runClientTool> => runClientTool(name, args, ctx)
@@ -135,6 +138,24 @@ describe('the builder’s file tools', () => {
     expect(part.content).toMatch(/13/)
     store.writeDraftFile('notes', 'pic.png', Buffer.from([0x89, 0, 1]))
     expect((await run('read_pack_file', { id: 'notes', path: 'pic.png' }, ctx)).content).toMatch(/binary/)
+  })
+
+  it('won’t overwrite or delete a file the person changed by hand until it is read again', async () => {
+    const { store, unread, ctx } = setup()
+    store.createDraft({ id: 'notes', name: 'Notes', description: 'Notes' })
+    store.writeDraftFile('notes', 'app/main.js', 'mine\n')
+    unread.add('app/main.js')
+    const write = await run('write_pack_file', { id: 'notes', path: 'app/main.js', content: 'stale\n' }, ctx)
+    expect(write).toMatchObject({ isError: true, content: expect.stringMatching(/changed app\/main\.js by hand/) })
+    expect(text(store, 'app/main.js')).toBe('mine\n')
+    expect((await run('delete_pack_file', { id: 'notes', path: 'app/main.js' }, ctx)).isError).toBe(true)
+    expect((await run('move_pack_file', { id: 'notes', from: 'app/main.js', to: 'app/old.js' }, ctx)).isError).toBe(true)
+    // An exact edit works on the file as it is, so it keeps the person's change.
+    expect((await run('edit_pack_file', { id: 'notes', path: 'app/main.js', old: 'mine', new: 'mine too' }, ctx)).isError).toBeUndefined()
+    // Once read, it is the companion's to change.
+    expect((await run('read_pack_file', { id: 'notes', path: 'app/main.js' }, ctx)).content).toBe('mine too\n')
+    expect((await run('write_pack_file', { id: 'notes', path: 'app/main.js', content: 'ours\n' }, ctx)).isError).toBeUndefined()
+    expect(text(store, 'app/main.js')).toBe('ours\n')
   })
 
   it('passes on the person’s edits by hand once, in the next result', async () => {

@@ -170,6 +170,10 @@ describe('the Studio', () => {
     expect(changes[0]).toMatchObject({ author: { kind: 'you' }, files: [{ path: 'app/main.js', change: 'added' }] })
     expect(studio.takeHandEdits('notes')).toEqual(['app/main.js'])
     expect(studio.takeHandEdits('notes')).toEqual([])
+    // Named once, but still the person's until the companion reads it.
+    expect(studio.editedByHand('notes', 'app/main.js')).toBe(true)
+    studio.sawFile('notes', 'app/main.js')
+    expect(studio.editedByHand('notes', 'app/main.js')).toBe(false)
     expect(studio.readFile('notes', 'app/main.js')).toMatchObject({ text: 'console.log(1)\n', image: null })
     expect(studio.files('notes')[0]?.path).toBe(PACK_MANIFEST_FILE)
   })

@@ -43,6 +43,10 @@ export interface BuilderStudio {
   beforeWrite(id: string, path: string, by: { chatId: string; turnId: string | null; companion: string | null }): void
   /** The files the person edited by hand since a companion last looked, once. */
   takeHandEdits(id: string): string[]
+  /** Whether the person changed a file by hand since a companion last read it: it is read again before it is overwritten or deleted. */
+  editedByHand(id: string, path: string): boolean
+  /** A companion read a file of a draft (it has the person's edits now). */
+  sawFile(id: string, path: string): void
   /** A check ran: the Studio shows what it found, and keeps its pictures; the run they're under, or null. */
   checked(id: string, outcome: DraftCheckOutcome, by: 'you' | 'companion'): string | null
 }
@@ -388,6 +392,11 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
     const paths = deps.studio?.takeHandEdits(id) ?? []
     return paths.length > 0 ? { editedByHand: `The person changed ${paths.slice(0, 10).join(', ')}${paths.length > 10 ? ` and ${paths.length - 10} more` : ''} by hand in the Studio since you last looked: read them again before you change them.` } : {}
   }
+  /** A file the person changed by hand that the companion hasn't read since: it reads it before replacing or deleting it. */
+  const unread = (id: string, path: string): { content: string; isError: true } | null =>
+    deps.studio?.editedByHand(id, path)
+      ? { content: `The person changed ${path} by hand in the Studio since you last read it. Read it again with read_pack_file, then make your change on top of theirs (edit_pack_file keeps the rest of the file).`, isError: true }
+      : null
   /** Keeps a file as it is before a companion writes it, so the turn can be undone. */
   const keep = (id: string, path: string, ctx: { chatId: string; turnId?: string | null; companionId: string }): void => {
     deps.studio?.beforeWrite(id, path, { chatId: ctx.chatId, turnId: ctx.turnId ?? null, companion: deps.companionName(ctx.companionId) })
@@ -480,6 +489,8 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
         if (!/^[A-Za-z0-9+/\r\n]*={0,2}\s*$/.test(args.content)) return { content: 'That is not base64: give the file\'s bytes in base64, or leave encoding out for text.', isError: true }
         data = Buffer.from(args.content, 'base64')
       }
+      const theirs = unread(args.id, args.path)
+      if (theirs) return theirs
       keep(args.id, args.path, ctx)
       store.writeDraftFile(args.id, args.path, data)
       return { content: json({ ok: true, path: args.path, bytes: typeof data === 'string' ? Buffer.byteLength(data) : data.length, ...handEdits(args.id) }) }
@@ -537,6 +548,8 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
     async run(args, ctx) {
       if (!store.hasDraft(args.id)) return { content: `There is no draft called ${args.id}.`, isError: true }
       if (!store.readDraftBytes(args.id, args.path)) return { content: `${args.path} is not in ${args.id}.`, isError: true }
+      const theirs = unread(args.id, args.path)
+      if (theirs) return theirs
       keep(args.id, args.path, ctx)
       store.deleteDraftFile(args.id, args.path)
       return { content: json({ ok: true, deleted: args.path, ...handEdits(args.id) }) }
@@ -553,6 +566,8 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
     enabled,
     async run(args, ctx) {
       if (!store.hasDraft(args.id)) return { content: `There is no draft called ${args.id}.`, isError: true }
+      const theirs = unread(args.id, args.from) ?? unread(args.id, args.to)
+      if (theirs) return theirs
       keep(args.id, args.from, ctx)
       keep(args.id, args.to, ctx)
       store.moveDraftFile(args.id, args.from, args.to)
@@ -626,6 +641,8 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
       if (!args.path || args.path === '.') return { content: json({ id: args.id, from: store.hasDraft(args.id) ? 'draft' : 'installed', files: [...files].map(([p, d]) => ({ path: p, bytes: d.length })), ...handEdits(args.id) }) }
       const data = files.get(args.path)
       if (!data) return { content: `${args.path} is not in ${args.id}.`, isError: true }
+      // The companion has the person's edits of this file now.
+      if (store.hasDraft(args.id)) deps.studio?.sawFile(args.id, args.path)
       if (!looksLikeText(data)) return { content: `${args.path} is a binary file (${data.length} bytes); it can be replaced with write_pack_file and encoding "base64".` }
       const text = data.toString('utf8')
       const numbered = args.offset !== undefined || args.limit !== undefined
