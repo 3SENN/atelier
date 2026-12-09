@@ -9,7 +9,7 @@ import { request as httpsRequest } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TLSSocket } from 'node:tls'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import { certificateFingerprint, makeLinkCertificate, type LinkCertificate } from '../src/main/phoneLink/cert'
 import { PhoneLink, type LinkFamilies } from '../src/main/phoneLink/link'
@@ -274,7 +274,8 @@ describe('the phone link over a real socket', () => {
     const second = await connect(r.link.status().port as number)
     expect((await signIn(second, await hello(second), key)).ok).toBe(true)
     expect(await phone.closed).toBe(4003)
-    expect(r.link.sessions()).toHaveLength(1)
+    // The phone can see its close before this side has dropped the older session.
+    await vi.waitFor(() => expect(r.link.sessions()).toHaveLength(1), { timeout: 5000 })
   })
 
   it('unpairing from the computer tells the phone, forgets it and closes with 4002', async () => {

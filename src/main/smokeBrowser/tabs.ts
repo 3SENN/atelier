@@ -223,19 +223,30 @@ const workingGlow: SmokeCheck = {
   async run(ctx) {
     const layout = ctx.settings.get().layout
     const tab = ctx.tabs.create('about:blank', { activate: false })
-    // The arc's angle, read twice a moment apart: different means it turns.
-    const turning = async (where: string): Promise<boolean> => {
-      const read = `const el = document.querySelector(${JSON.stringify(`${where} [data-tab-ids="${tab.id}"] [data-agent-sweep]`)}); return el ? getComputedStyle(el).getPropertyValue('--agent-sweep-angle').trim() : null`
-      const first = await ctx.chrome.js<string | null>(read)
-      await sleep(250)
-      const second = await ctx.chrome.js<string | null>(read)
-      return first !== null && second !== null && first !== second
-    }
+    // Whether the arc turns: its angle, read twice a moment apart, differs; in a window that paints no
+    // frames, its endless animation still runs. Where the system asks for less motion (CI's Windows and
+    // Linux runners do), the arc is hidden instead, so the glow stays still. Returns '' or what is wrong.
+    const turning = async (where: string): Promise<string> =>
+      ctx.chrome.js<string>(`return (async () => {
+        const el = document.querySelector(${JSON.stringify(`${where} [data-tab-ids="${tab.id}"] [data-agent-sweep]`)})
+        if (!el) return 'no arc'
+        const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'reduced'
+        const shown = getComputedStyle(el).display !== 'none'
+        if (reduced) return shown ? 'shown although motion is reduced' : ''
+        if (!shown) return 'hidden'
+        const angle = () => getComputedStyle(el).getPropertyValue('--agent-sweep-angle').trim()
+        const first = angle()
+        await new Promise((r) => setTimeout(r, 250))
+        if (angle() !== first) return ''
+        const running = el.getAnimations().some((a) => a.animationName === 'agent-sweep' && a.playState === 'running' && a.effect?.getTiming().iterations === Infinity)
+        return running ? '' : 'its angle stays ' + first + ' and no endless agent-sweep animation runs'
+      })()`)
     try {
       await useLayout(ctx, 'sidebar')
       ctx.tabs.setAgentControlled(tab.id, true, null)
       await ctx.chrome.until(`return document.querySelector('.sidebar [data-tab-ids="${tab.id}"] [data-agent-sweep]') ? true : null`, 5000, 'the arc on the row')
-      assert(await turning('.sidebar'), 'the arc on the row turns')
+      const row = await turning('.sidebar')
+      assert(!row, `the arc on the row turns (${row})`)
       // Waiting for you: the arc goes, the still glow stays.
       ctx.tabs.setNeedsInput(tab.id, true)
       await ctx.chrome.until(`return document.querySelector('.sidebar [data-tab-ids="${tab.id}"] [data-agent-sweep]') ? null : true`, 5000, 'the arc gone while it waits')
@@ -243,7 +254,8 @@ const workingGlow: SmokeCheck = {
       ctx.tabs.setNeedsInput(tab.id, false)
       await useLayout(ctx, 'horizontal')
       await ctx.chrome.until(`return document.querySelector('.tabstrip [data-tab-ids="${tab.id}"] .tab__icon [data-agent-sweep]') ? true : null`, 5000, 'the arc round the strip’s favicon')
-      assert(await turning('.tabstrip'), 'the arc in the strip turns')
+      const strip = await turning('.tabstrip')
+      assert(!strip, `the arc in the strip turns (${strip})`)
       ctx.tabs.setAgentControlled(tab.id, false)
       // Only this tab's arc: another tab in the smoke window may be driven by a chat.
       await ctx.chrome.until(`return document.querySelector('[data-tab-ids="${tab.id}"] [data-agent-sweep]') ? null : true`, 5000, 'the arc gone when the work ends')

@@ -2123,10 +2123,17 @@ async function editModeWorks(ctx: SmokeContext): Promise<void> {
     await ctx.chrome.invoke('packContent', 'setMode', (tab as Tab).id, 'edit')
     await waitFor(() => editor.stateOf((tab as Tab).id)?.bar === true, 10_000, 'the edit bar')
 
-    // Click the title, type, Enter: the person's value, kept outside the pack.
+    // Click the title, type, Enter: the person's value, kept outside the pack. The page gets keyboard focus
+    // as a person's click gives it (on CI the window may not be the focused one), and Enter waits for the
+    // typed text: insertText and key events reach the page by different routes, so Enter could overtake it.
+    wc.focus()
     await clickAt(wc, 'h1')
     await waitFor(() => js<boolean>(wc, `document.querySelector('h1').getAttribute('contenteditable') === 'plaintext-only'`).catch(() => false), 5000, 'the title to become editable')
-    wc.insertText('Lunch specials')
+    await wc.insertText('Lunch specials')
+    await waitFor(() => js<boolean>(wc, `document.querySelector('h1').textContent === 'Lunch specials'`).catch(() => false), 5000, 'the typed title in the page').catch(async (err: Error) => {
+      const seen = await js<string>(wc, `JSON.stringify({ h1: document.querySelector('h1').textContent, active: document.activeElement && document.activeElement.tagName, focus: document.hasFocus() })`).catch(() => '?')
+      throw new Error(`${err.message} ${seen}`)
+    })
     pressEnter(wc)
     await waitFor(() => store.content.values(MENU_ID, 'main').title === 'Lunch specials', 10_000, 'the typed title to be kept')
     await waitFor(() => js<boolean>(wc, `document.body.dataset.title === 'Lunch specials' && !document.querySelector('h1').hasAttribute('contenteditable')`).catch(() => false), 5000, 'atelier.content.onChange to hear of it')
@@ -2177,14 +2184,17 @@ async function editModeWorks(ctx: SmokeContext): Promise<void> {
     const dwc = (draftTab as Tab).view.webContents
     await waitFor(() => js<boolean>(dwc, `document.body.dataset.ready === 'yes'`).catch(() => false), 10_000, 'the draft app')
     await waitFor(() => editor.stateOf((draftTab as Tab).id)?.mode === 'note' && editor.stateOf((draftTab as Tab).id)?.bar === true, 10_000, 'note mode and its bar on the draft')
+    dwc.focus()
     await clickAt(dwc, 'h1')
     await new Promise((r) => setTimeout(r, 150))
-    dwc.insertText('Make the title bigger and bolder')
+    await dwc.insertText('Make the title bigger and bolder')
+    await new Promise((r) => setTimeout(r, 150))
     pressEnter(dwc)
     await waitFor(() => editor.notes(MENU_DRAFT).length === 1, 10_000, 'the first note')
     await clickAt(dwc, 'li:nth-child(2)')
     await new Promise((r) => setTimeout(r, 150))
-    dwc.insertText('Add a vegetarian mark to this dish')
+    await dwc.insertText('Add a vegetarian mark to this dish')
+    await new Promise((r) => setTimeout(r, 150))
     pressEnter(dwc)
     await waitFor(() => editor.notes(MENU_DRAFT).length === 2, 10_000, 'the second note')
     assert(editor.notes(MENU_DRAFT)[0]?.element.length ? true : false, 'a note does not say what it is on')
