@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// First-party pack files bundled into main as text (Vite's ?raw import): src/firstParty/.
+// Files bundled into main as text (Vite's ?raw import), such as the smoke checks' fixtures.
 declare module '*.js?raw' {
   const text: string
   export default text

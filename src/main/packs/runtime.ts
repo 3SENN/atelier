@@ -50,8 +50,7 @@ import {
   normalizePackHost,
   permissionsMissing,
   publicHostProblem,
-  featuredNeedsReview,
-  describePackPermissions,
+  FEATURED_PACKS,
   PACK_HOST_GRANT_LIMITS,
   PACK_JOB_LIMITS,
   PACK_SERVICE_LIMITS,
@@ -117,7 +116,7 @@ import { companionHandoff } from './companionFiles'
 import { packResultBlock } from './toolResult'
 import { packTheme, watchPackTheme } from './theme'
 import { ReachResolver, connectionAllowance, connectionStates, connectionValues, hostsWithinReach, requestAllowed, requestRefusal, type ConnectionChoice } from './connections'
-import { ceilingAllowsHost, ceilingHostRefusal, policyReach } from './policy'
+import { ceilingAllowsHost, ceilingHostRefusal, featuredOffered, policyReach } from './policy'
 import {
   PACK_CONNECTION_LIMITS,
   narrowerReach,
@@ -2685,16 +2684,9 @@ Say it in ${languageName(language)}.`
       })
       return
     }
-    // PK-20: a featured pack's app from the command bar before it was added: opening it is asking for it.
+    // PK-20: one of Atelier's own packs' apps from the command bar before it was added: its review, from the community index.
     if (commandId.startsWith('featured:')) {
-      // One that reaches beyond this computer is added where its review shows what it may do.
-      const manifest = this.#store.featured().find((f) => f.id === packId)?.manifest
-      if (manifest && featuredNeedsReview(describePackPermissions(manifest))) {
-        win.tabs.openInternal(packsPageUrl({ tab: 'browse', find: packId }), { newTab: true })
-        return
-      }
-      this.#store.addFeatured(packId)
-      this.openApp(packId, commandId.slice('featured:'.length), win)
+      win.tabs.openInternal(packsPageUrl({ add: packId }), { newTab: true })
       return
     }
     // Every app has its own row; its id can't clash with a command's, which has no colon.
@@ -2806,12 +2798,11 @@ Say it in ${languageName(language)}.`
       }
     }
     // PK-20: the featured packs not added yet, by their apps' names: one step from typing "pdf" to PDF tools.
-    for (const f of this.#store.featured()) {
-      if (f.added || f.taken || f.refused || !f.manifest) continue
-      for (const app of f.manifest.contributes?.apps ?? []) {
+    for (const f of FEATURED_PACKS) {
+      if (this.#store.get(f.id) || !featuredOffered(this.#store.policy, f.id)) continue
+      for (const app of f.apps) {
         const title = mainT('packs.command.openApp', { name: app.name })
-        const opens = (f.manifest.contributes?.openWith ?? []).flatMap((o) => o.accept).join(' ')
-        const hay = `${title} ${f.manifest.name} ${f.manifest.description} ${opens}`.toLowerCase()
+        const hay = `${title} ${f.id} ${f.accept.join(' ')}`.toLowerCase()
         if (!q.split(/\s+/).every((w) => hay.includes(w))) continue
         rows.push({ id: `pack:${f.id}:featured:${app.id}`, group: OMNIBOX_GROUPS.packs, title, subtitle: mainT('packs.command.featuredSubtitle'), icon: 'command', action: { kind: 'pack', packId: f.id, commandId: `featured:${app.id}` } })
       }

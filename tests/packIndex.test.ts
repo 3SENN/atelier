@@ -24,7 +24,8 @@ vi.mock('electron', () => ({
   webContents: { getAllWebContents: () => [] },
 }))
 
-import { NO_PACK_PERMISSIONS, PACK_MANIFEST_FILE } from '@shared/packs'
+import { createHash } from 'node:crypto'
+import { DEFAULT_PACK_INDEXES, FEATURED_PACKS, NO_PACK_PERMISSIONS, PACK_MANIFEST_FILE } from '@shared/packs'
 import { filterBrowse } from '../src/renderer/src/packs/logic'
 import { encodeArchive, packHash } from '../src/main/packs/files'
 import type { PackFiles } from '../src/main/packs/manifest'
@@ -161,6 +162,88 @@ describe('the service', () => {
     index.packs = [entry({ id: 'mine', version: '1.1.0', url: UPDATE })]
     await service.checkUpdates()
     expect(fetched).toEqual([INDEX, INDEX, UPDATE])
+  })
+})
+
+describe('Atelier’s own packs and the website’s Add link (PK-20, PK-24)', () => {
+  const COMMUNITY = DEFAULT_PACK_INDEXES[0]?.url as string
+  function setup(packs: Array<Record<string, unknown>>, archives: Record<string, Buffer> = {}) {
+    const dir = tmp()
+    const store = new PackStore(dir)
+    const vault = { encrypt: (b: Buffer) => b, decrypt: (b: Buffer) => b }
+    const author = new AuthorKey(join(dir, 'packs'), vault)
+    const runtime = { problems: () => [], waiting: () => [], providerOf: () => null, usersOf: () => [], waitingPacks: () => [], allowAskingAgain: () => undefined, assetOptions: () => [], secretState: () => 'none', signInSummary: () => [], jobStates: () => [], connectorSummary: () => [], tools: { reset: vi.fn() }, sandbox: { clear: vi.fn(async () => undefined) }, endTestRun: vi.fn() }
+    const fetched: string[] = []
+    const fetcher = vi.fn(async (url: string) => {
+      fetched.push(url)
+      if (url === COMMUNITY) return new Response(JSON.stringify({ format: 'atelier-pack-index', packs }))
+      const archive = archives[url]
+      return archive ? new Response(new Uint8Array(archive)) : new Response('nope', { status: 404 })
+    }) as unknown as typeof fetch
+    const service = createPacksService({ store, runtime: runtime as never, author, trusted: new TrustedKeys(join(dir, 'packs')), app: { agent: { startChat: vi.fn() }, skillRoutines: undefined } as never, services: () => null, companionText: () => null, fetch: fetcher })
+    return { store, author, service, fetched }
+  }
+  const files = (id: string, version = '1.0.0'): PackFiles => new Map([[PACK_MANIFEST_FILE, Buffer.from(JSON.stringify({ format: 'atelier-pack', manifestVersion: 1, id, name: id, version, description: 'A pack.', contributes: { themes: [{ id: 't', name: 'T', accent: '#123456' }] }, permissions: { ...NO_PACK_PERMISSIONS } }))]])
+  const listed = (id: string, archive: Buffer, version = '1.0.0') => entry({ id, version, url: `https://x.test/${id}-${version}.atelierpack`, sha256: createHash('sha256').update(archive).digest('hex') })
+
+  it('lists Featured without reading anything, and Add fetches the pack from the community index for its review', async () => {
+    const { author, service, fetched } = setup([])
+    const featured = service.featured()
+    expect(featured.map((f) => f.id)).toEqual(FEATURED_PACKS.map((f) => f.id))
+    expect(featured.find((f) => f.id === 'pdf-tools')).toMatchObject({ added: false, opens: expect.arrayContaining(['PDF']) })
+    expect(fetched).toEqual([])
+    const archive = encodeArchive(files('pdf-tools'), author.sign(packHash(files('pdf-tools'))))
+    const { service: online } = setup([listed('pdf-tools', archive)], { 'https://x.test/pdf-tools-1.0.0.atelierpack': archive })
+    const added = await online.addFeatured('pdf-tools')
+    expect(added.kind).toBe('review')
+    // Signed, but not with Atelier's packs key: it can't take the id.
+    if (added.kind === 'review') expect(added.review.problems.join(' ')).toMatch(/own packs/)
+    await expect(online.addFeatured('cafe')).rejects.toThrow()
+  })
+
+  it('refuses a featured id signed by anyone else, from a file too', () => {
+    const { author, service } = setup([])
+    const review = service.reviewArchive(encodeArchive(files('seo'), author.sign(packHash(files('seo')))), { kind: 'file' })
+    expect(review.problems.join(' ')).toMatch(/own packs/)
+    expect(service.reviewArchive(encodeArchive(files('mine'), author.sign(packHash(files('mine')))), { kind: 'file' }).problems).toEqual([])
+  })
+
+  it('opens the website’s Add link as that pack’s review from the community index, or the pack when it’s here', async () => {
+    const { author } = setup([])
+    const archive = encodeArchive(files('cafe'), author.sign(packHash(files('cafe'))))
+    const online = setup([listed('cafe', archive)], { 'https://x.test/cafe-1.0.0.atelierpack': archive })
+    const review = await online.service.reviewLink('https://atelierbrowser.eu/add/?pack=cafe')
+    expect(review).toMatchObject({ id: 'cafe', problems: [], source: { kind: 'index', url: COMMUNITY } })
+    online.service.confirmInstall(review.token)
+    online.service.setEnabled('cafe', false)
+    const before = online.fetched.length
+    expect(await online.service.reviewListed('cafe')).toMatchObject({ kind: 'added', pack: { id: 'cafe', enabled: true } })
+    expect(online.fetched.length).toBe(before)
+  })
+
+  it('updates a pack from its index without an update address, only with the bytes the index names', async () => {
+    const first = setup([])
+    const v1 = encodeArchive(files('cafe'), first.author.sign(packHash(files('cafe'))))
+    const v2 = encodeArchive(files('cafe', '1.1.0'), first.author.sign(packHash(files('cafe', '1.1.0'))))
+    const packs = [listed('cafe', v1)]
+    const fetcher = vi.fn(async (url: string) => {
+      if (url === COMMUNITY) return new Response(JSON.stringify({ format: 'atelier-pack-index', packs }))
+      if (url === 'https://x.test/cafe-1.1.0.atelierpack') return new Response(new Uint8Array(v2))
+      return new Response('nope', { status: 404 })
+    }) as unknown as typeof fetch
+    const dir = tmp()
+    const store = new PackStore(dir)
+    const runtime = { problems: () => [], waiting: () => [], providerOf: () => null, usersOf: () => [], waitingPacks: () => [], allowAskingAgain: () => undefined, assetOptions: () => [], secretState: () => 'none', signInSummary: () => [], jobStates: () => [], connectorSummary: () => [], tools: { reset: vi.fn() }, sandbox: { clear: vi.fn(async () => undefined) }, endTestRun: vi.fn() }
+    const service = createPacksService({ store, runtime: runtime as never, author: first.author, trusted: new TrustedKeys(join(dir, 'packs')), app: { agent: { startChat: vi.fn() }, skillRoutines: undefined } as never, services: () => null, companionText: () => null, fetch: fetcher })
+    store.saveIndex({ url: COMMUNITY, name: 'Community', addedAt: 1, lastError: null })
+    service.confirmInstall(service.reviewArchive(v1, { kind: 'index', url: COMMUNITY }).token)
+    // The index names other bytes than it serves: nothing changes.
+    packs.splice(0, 1, { ...listed('cafe', v2, '1.1.0'), sha256: 'b'.repeat(64) })
+    await service.checkUpdates()
+    expect(store.get('cafe')?.manifest.version).toBe('1.0.0')
+    packs.splice(0, 1, listed('cafe', v2, '1.1.0'))
+    await service.checkUpdates()
+    expect(store.get('cafe')?.manifest.version).toBe('1.1.0')
   })
 })
 

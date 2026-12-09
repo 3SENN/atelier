@@ -1,0 +1,113 @@
+{
+  "format": "atelier-pack",
+  "manifestVersion": 2,
+  "id": "image-tools",
+  "name": "Image tools",
+  "version": "1.0.0",
+  "description": "Convert, shrink, turn and flip images, one or many at once. Everything happens on this computer: nothing is uploaded.",
+  "author": { "name": "Atelier" },
+  "homepage": "https://github.com/3SENN/atelier",
+  "contributes": {
+    "apps": [
+      {
+        "id": "main",
+        "name": "Image tools",
+        "root": "app",
+        "entry": "index.html",
+        "build": "kit",
+        "kit": 1,
+        "kind": "tool",
+        "icon": "app/icon.svg"
+      }
+    ],
+    "openWith": [
+      {
+        "id": "images",
+        "app": "main",
+        "accept": ["image/png", "image/jpeg", "image/webp", "image/gif", "image/avif", "image/bmp", "image/svg+xml"]
+      }
+    ]
+  },
+  "permissions": {
+    "sites": [],
+    "network": [],
+    "pageScripts": false,
+    "notifications": false,
+    "model": false,
+    "clipboard": false,
+    "files": true
+  },
+  "provides": [
+    {
+      "service": "image-tools",
+      "description": "Converts, shrinks and reads pictures on this computer, with nothing uploaded: change the format to PNG, JPEG or WebP, make pictures smaller in size or file size, remove hidden details such as where a photo was taken, or read a picture's type and size.",
+      "agent": true,
+      "module": "svc/image-tools.js",
+      "methods": {
+        "convert": {
+          "description": "Makes pictures again as new files: another format, a smaller size or file size, and without hidden details (location, camera). Never makes them larger. Up to 20 pictures per call, about 20 seconds of work; pictures not reached in time come back in failed, to send in another call. Each result is at most 40 megapixels and 50 MB. Answers { files, results: [{ source, name, type, from, to, change, width, height }], total, failed? }: from and to in bytes, change in percent.",
+          "input": {
+            "type": "object",
+            "properties": {
+              "files": {
+                "type": "array",
+                "description": "The pictures, 1 to 20. PNG, JPEG, WebP, GIF, AVIF, BMP or SVG; a moving GIF keeps its first frame.",
+                "minItems": 1,
+                "maxItems": 20,
+                "items": { "type": "object", "x-atelier-file": true, "description": "A picture." }
+              },
+              "format": {
+                "type": "string",
+                "enum": ["keep", "png", "jpeg", "webp"],
+                "description": "The format to write. keep (the default) keeps PNG, JPEG and WebP, and writes GIF, BMP and SVG as PNG and AVIF as WebP. JPEG has no transparency: see-through parts turn white. WebP is usually smallest."
+              },
+              "quality": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "For JPEG and WebP, 0 to 1: lower makes smaller files. Default 0.82, which looks the same to most people."
+              },
+              "percent": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 100,
+                "description": "Scale each picture to this percent of its width and height, 1 to 100. Not together with maxWidth or maxHeight."
+              },
+              "maxWidth": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20000,
+                "description": "Fit each picture within this many pixels wide, keeping its shape; smaller ones stay as they are."
+              },
+              "maxHeight": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20000,
+                "description": "Fit each picture within this many pixels high, keeping its shape; smaller ones stay as they are."
+              }
+            },
+            "required": ["files"],
+            "additionalProperties": false
+          }
+        },
+        "info": {
+          "description": "Reads pictures' type, file size, width and height from their headers, without changing them. Width and height are as the picture is shown: a phone photo stored on its side counts as turned. Up to 50 pictures per call, about 20 seconds of work. Answers { results: [{ name, type, format, size, width, height }] } with size in bytes, or { name, error } for a file that isn't a picture it reads.",
+          "input": {
+            "type": "object",
+            "properties": {
+              "files": {
+                "type": "array",
+                "description": "The pictures, 1 to 50: PNG, JPEG, WebP, GIF, AVIF, BMP or SVG.",
+                "minItems": 1,
+                "maxItems": 50,
+                "items": { "type": "object", "x-atelier-file": true, "description": "A picture." }
+              }
+            },
+            "required": ["files"],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  ]
+}

@@ -12,13 +12,13 @@ import { describe, expect, it } from 'vitest'
 import { readPackFolder } from '../src/main/packs/files'
 import { validatePack } from '../src/main/packs/manifest'
 // @ts-expect-error: a plain browser module from a first-party pack, without type declarations; typed below.
-import * as logicModule from '../src/firstParty/featured/pdf-tools/app/logic.js'
+import * as logicModule from '../packs/pdf-tools/app/logic.js'
 // @ts-expect-error: as above.
-import * as opsModule from '../src/firstParty/featured/pdf-tools/app/ops.js'
+import * as opsModule from '../packs/pdf-tools/app/ops.js'
 // @ts-expect-error: as above.
-import * as i18nModule from '../src/firstParty/featured/pdf-tools/app/i18n.js'
+import * as i18nModule from '../packs/pdf-tools/app/i18n.js'
 
-// PDF tools (src/firstParty/featured/pdf-tools): the featured pack that puts
+// PDF tools (packs/pdf-tools, published in the community index): the featured pack that puts
 // pages from PDFs and pictures together, turns, moves and removes them, and
 // saves the result as one PDF, a PDF of some pages, a PDF per range or
 // pictures; and the service the companion uses for the same work. Its rules
@@ -111,7 +111,7 @@ const opsLib = opsModule as {
 const ops = opsLib.createOps(PDFLib)
 const i18n = i18nModule as { NL: Record<string, string>; TABLES: Record<string, Record<string, string>> }
 
-const PACK = join(__dirname, '..', 'src', 'firstParty', 'featured', 'pdf-tools')
+const PACK = join(__dirname, '..', 'packs', 'pdf-tools')
 const APP = join(PACK, 'app')
 
 // ---- bytes, built by hand ----
@@ -864,8 +864,8 @@ describe('PDF tools: the manifest', () => {
     expect(check.ok ? [] : check.problems).toEqual([])
   })
 
-  it('is the featured pack Atelier ships, opening PDFs and pictures', () => {
-    expect(manifest).toMatchObject({ format: 'atelier-pack', manifestVersion: 2, id: 'pdf-tools', name: 'PDF tools', version: '1.0.0', author: { name: '{brand}' } })
+  it('is one of Atelier’s own packs, opening PDFs and pictures', () => {
+    expect(manifest).toMatchObject({ format: 'atelier-pack', manifestVersion: 2, id: 'pdf-tools', name: 'PDF tools', version: '1.0.0', author: { name: 'Atelier' } })
     expect(manifest.contributes.apps).toEqual([{ id: 'main', name: 'PDF tools', root: 'app', entry: 'index.html', build: 'kit', kit: 1, kind: 'tool', icon: 'app/icon.svg' }])
     expect(manifest.contributes.openWith).toEqual([
       { id: 'pdfs', app: 'main', accept: ['application/pdf', '.pdf'] },
@@ -923,7 +923,7 @@ describe('PDF tools: the manifest', () => {
       expect({ from, byPath: /^\/(app\/[\w-]+\.js|__atelier\/kit\/1\/.+\.m?js)$/.test(from ?? '') }).toEqual({ from, byPath: true })
       const base = /^\/app\/([\w-]+)\.js$/.exec(from ?? '')?.[1]
       if (!base) continue
-      const mod = (await import(`../src/firstParty/featured/pdf-tools/app/${base}.js`)) as Record<string, unknown>
+      const mod = (await import(`../packs/pdf-tools/app/${base}.js`)) as Record<string, unknown>
       for (const name of (names ?? '').replace(/[{}]/g, '').split(',').map((n) => n.trim()).filter(Boolean)) expect({ from, name, found: name in mod }).toEqual({ from, name, found: true })
     }
     expect(source).toContain("from '/__atelier/kit/1/pdf-lib/pdf-lib.esm.min.js'")

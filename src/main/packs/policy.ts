@@ -29,7 +29,7 @@
 import { BRAND_NAME } from '@shared/branding'
 import { existsSync, readFileSync } from 'node:fs'
 import { z } from 'zod'
-import { PACK_AUTH_ID_PATTERN, PACK_AUTH_LIMITS, PACK_ENV_NAME_PATTERN, PACK_ID_PATTERN, normalizePackHost, packCoversHost, type PackManifest, type PackSource } from '@shared/packs'
+import { DEFAULT_PACK_INDEXES, PACK_AUTH_ID_PATTERN, PACK_AUTH_LIMITS, PACK_ENV_NAME_PATTERN, PACK_ID_PATTERN, normalizePackHost, packCoversHost, type PackManifest, type PackSource } from '@shared/packs'
 import { PACK_CONNECTION_ID_PATTERN, PACK_REACHES, parseConnectionUrl, type PackReach } from '@shared/packConnections'
 import { mainT } from '../i18n/mainT'
 import { issuerAllowed } from './manifest'
@@ -291,19 +291,23 @@ export function policyRefusal(policy: PackPolicy, m: Pick<PackManifest, 'id' | '
 }
 
 /**
- * Why the policy keeps one of the browser's featured packs (PK-20) from being
- * added or running, or null. They come inside the app, so the rules about
- * where a pack comes from (sideloading, indexes) don't apply; the block and
- * allow lists and the ceiling do, as for any pack with code and permissions.
+ * Why the policy keeps one of Atelier's own packs (PK-20) off the Featured
+ * shelf, or null: its block and allow lists, by id. Everything else (where it
+ * comes from, the ceiling, its key) is checked on its review, as for any pack.
  */
-export function featuredRefusal(policy: PackPolicy, m: Pick<PackManifest, 'id' | 'permissions' | 'optionalPermissions' | 'secrets' | 'contributes'>): string | null {
+export function featuredRefusal(policy: PackPolicy, id: string): string | null {
   if (!policy.managed) return null
-  const allowed = policy.allow !== null && matches(policy.allow, m.id, null)
-  if (matches(policy.block, m.id, null) && !allowed) return mainT('packs.policy.blocked')
+  const allowed = policy.allow !== null && matches(policy.allow, id, null)
+  if (matches(policy.block, id, null) && !allowed) return mainT('packs.policy.blocked')
   if (policy.allow !== null && !allowed) return mainT('packs.policy.notListed')
-  const over = ceilingProblems(policy.ceiling, m)
-  if (over.length > 0) return mainT('packs.policy.ceiling', { what: over.slice(0, 3).join(', ') })
   return null
+}
+
+/** Whether one of Atelier's own packs is offered (Featured, the command bar, the companion's hint): the community index may be used and the lists don't keep it out. */
+export function featuredOffered(policy: PackPolicy, id: string): boolean {
+  const community = DEFAULT_PACK_INDEXES[0]?.url
+  if (!community || (policy.indexes && !policy.indexes.includes(community))) return false
+  return featuredRefusal(policy, id) === null
 }
 
 /** The policy's raw named values where this system keeps them, before any part is checked. */

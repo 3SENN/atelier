@@ -9,6 +9,7 @@ import { EventEmitter } from 'node:events'
 import { Menu, WebContentsView, clipboard, shell, type BrowserWindow, type Session, type WebContents } from 'electron'
 import { PAGE, type AgentOverlay, type Bounds, type OrderEntry, type RailState, type TabInfo, type TabsSnapshot } from '@shared/ipc'
 import type { FindResult, LayoutBounds, NavigationEntry, SplitState } from '@shared/services'
+import { packAddLinkId, packsPageUrl } from '@shared/packs'
 import { chatUrl, internalTitle, isBlankUrl, isDestinationUrl, isInternalUrl, parseInternalUrl, resolveInternalUrl, type InternalNames } from '@shared/url'
 import type { HistoryStore } from './history'
 import { detachInput } from './input'
@@ -190,6 +191,8 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
 
   create(url = 'about:blank', options: CreateTabOptions = {}): Tab {
     const { activate = true } = options
+    // PK-24: a pack's Add link from the website opens its review here instead of loading (a page Chromium made is the page's own).
+    if (!options.guest) url = addLinkPage(url)
     const view = options.guest ? this.#adoptView(options.guest) : this.#makeView(options.sandbox?.session) // Artifact tabs
     const internal = isInternalUrl(url) ? (resolveInternalUrl(url) ?? url) : null
     const tab: Tab = {
@@ -252,6 +255,7 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
   /** Opens a URL in a tab: atelier:// pages are drawn by the chrome, the rest load. */
   navigate(id: string, url: string): void {
     const tab = this.get(id)
+    url = addLinkPage(url)
     // Going somewhere new replaces a page that was asleep.
     this.#asleep.delete(id)
     // Going somewhere in the active tab brings that tab back from behind a destination.
@@ -1654,6 +1658,13 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
       if (tab.agentControlled) this.#sendOverlay(tab)
     })
     on('will-navigate', (event) => {
+      // PK-24: a pack's Add link opens its review beside the page, which stays (once per link in a short while, so a page can't stack them).
+      const added = event.isMainFrame ? packAddLinkId(event.url) : null
+      if (added) {
+        event.preventDefault()
+        if (!(tab.sandbox && /^atelier-pack:/i.test(tab.view.webContents.getURL())) && recentAddLink(added)) this.create(packsPageUrl({ add: added }), { afterId: tab.id })
+        return
+      }
       const scheme = safeProtocol(event.url)
       if (scheme && EXTERNAL_SCHEMES.has(scheme)) {
         event.preventDefault()
@@ -1723,4 +1734,19 @@ export function trimHistory(h: SavedHistory): SavedHistory {
   const start = Math.max(0, Math.min(index - Math.floor(SAVED_HISTORY_LIMIT / 2), entries.length - SAVED_HISTORY_LIMIT))
   index -= start
   return { entries: entries.slice(start, start + SAVED_HISTORY_LIMIT), index, favicon: h.favicon ?? null }
+}
+
+/** PK-24: the website's Add link for a pack as the Packs page that reviews it; any other address as it is. */
+function addLinkPage(url: string): string {
+  const id = packAddLinkId(url)
+  return id ? packsPageUrl({ add: id }) : url
+}
+
+const addLinksOpened = new Map<string, number>()
+/** Whether a page's Add link for this pack may open its review now: once per pack every few seconds, whatever the page does. */
+function recentAddLink(id: string, now = Date.now()): boolean {
+  const last = addLinksOpened.get(id) ?? 0
+  if (now - last < 3000) return false
+  addLinksOpened.set(id, now)
+  return true
 }

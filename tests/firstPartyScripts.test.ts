@@ -8,10 +8,9 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-// First-party packs ship their app scripts as text (src/firstParty, bundled
-// into main with ?raw) and nothing compiles them, so a syntax error only
-// shows once the app is opened: Worlds didn't open from 1.2.5 to 1.3.1.
-// Every one of them must parse.
+// Atelier's own packs (packs/, published in the community index) are plain
+// scripts nothing compiles, so a syntax error only shows once the app is
+// opened: Worlds didn't open from 1.2.5 to 1.3.1. Every one of them must parse.
 
 function scripts(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -27,8 +26,8 @@ function syntaxError(source: string): string | null {
   return r.status === 0 ? null : (r.stderr.split('\n').find((l) => l.includes('Error')) ?? r.stderr.trim())
 }
 
-describe('first-party pack scripts', () => {
-  const files = scripts(join(__dirname, '..', 'src', 'firstParty'))
+describe('Atelier’s own pack scripts', () => {
+  const files = scripts(join(__dirname, '..', 'packs'))
 
   it('finds them', () => {
     expect(files.length).toBeGreaterThan(0)

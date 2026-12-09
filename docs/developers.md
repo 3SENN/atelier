@@ -50,8 +50,8 @@ light or dark mode by itself; link the kit's `ui.css` and it looks like the brow
 appears as Open with on downloads, in the file viewer and on pictures in a page, and gets the files through
 `atelier.files.onOpen`. Offer a service to the companion and the person can ask for your tool in words. The kit
 carries the heavy libraries (three.js, ZIP, PDF), so your pack stays small. The checklist is in
-[packs.md](packs.md#feel-native), and the featured packs that come with Atelier
-([`src/firstParty/featured/`](../src/firstParty/featured/)) are working examples to read and remix.
+[packs.md](packs.md#feel-native), and Atelier's own packs ([`packs/`](../packs/), in the community index)
+are working examples to read and remix.
 
 ## Start building
 

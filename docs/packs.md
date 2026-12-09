@@ -29,7 +29,8 @@ Settings › Extensions shows both.
    gallery (ratings, takedowns) is the one part that needs a backend and is
    out of scope.
 6. **Atelier uses the format itself.** The built-in skills are a first-party pack
-   you can turn off, and an example pack ships for companions to learn from.
+   you can turn off, and Atelier's own tools, Worlds and an example for
+   companions to learn from are packs in the community index.
 
 ## Layout on disk
 
@@ -652,8 +653,10 @@ draft and opens it in the Studio.
   and packs… in the menu bar's Extensions menu, Manage packs in Workspace ›
   Apps, and Settings › Extensions and packs.
 - The command bar offers the Packs page and each pack's commands.
-- Browse starts with Featured: the packs that come with the browser, to add
-  with one click (PK-20).
+- Browse starts with Featured: Atelier's own packs from the community index,
+  to add after one review (PK-20).
+- `https://atelierbrowser.eu/add/?pack=<id>` opens that pack's review in
+  Atelier, from a page, a link or the address bar (PK-24).
 - Open with <app> on downloads (the Downloads page's row menu), in the file
   viewer's more menu and on pictures in a page (Open image with), for every
   running pack whose `openWith` takes the file (PK-19).
@@ -669,45 +672,51 @@ draft and opens it in the Studio.
   menu and a companion's menu in Settings › Companions.
 - A companion's `propose_pack` card opens the review.
 
-## First-party packs
+## What comes with Atelier
 
-- `atelier-builtin-skills`: the built-in skills. Turning it off hides them.
-- `atelier-example-reading-time`: a skill, a sidebar panel, a new tab card, a
-  command, a page menu item and a tool that read a Wikipedia article's length.
-  Off by default; the build guide points companions at it, and Remix copies it.
-- `atelier-worlds`: the world viewer and editor ([apps.md](apps.md) › Worlds). Off until
-  someone opens a world.
+Atelier ships what is the browser and nothing more. The only pack inside the
+app is `atelier-builtin-skills`, the built-in skills (turning it off hides
+them). Everything else someone may or may not want, Atelier's own packs
+included, comes from the community index and is added in one step.
 
-## Featured packs
+## Atelier's own packs
 
 Some tools are better as packs than built into the browser: they're bigger
 than a menu item, not everyone wants them, and they show what a pack can be.
-Atelier ships those as **featured packs** ([PK-20](design/feature-spec.md#pk-20)): plain pack folders in
-`src/firstParty/featured/<id>/`, copied into the app at `out/featured/<id>/` by
-the kit build, listed in `FEATURED_PACKS` (`src/shared/packs.ts`).
+Atelier makes those as packs of its own ([PK-20](design/feature-spec.md#pk-20)) and publishes them in the
+community index ([github.com/3SENN/atelier-packs](https://github.com/3SENN/atelier-packs)) like any other pack.
+`FEATURED_PACKS` (`src/shared/packs.ts`) lists them: id, colour, category,
+their apps' names and the files they open. Their sources are the folders in
+[`packs/`](../packs/) (not part of the app), and `seo` is made in
+[github.com/3SENN/atelier-seo](https://github.com/3SENN/atelier-seo), which checks it, runs its tests and builds it.
 
-- **Nothing until added.** Browse shows them under Featured, above the
-  community indexes and offline too. Until someone adds one, Atelier reads only
-  its manifest: no files in memory, no partition, nothing running.
-- **One click.** Add switches it on: it comes inside the app, signed with it.
-  One whose review card warns of something (it goes online, uses the model,
-  may ask for websites you name) shows those lines first and is added only
-  when you agree; from the command bar, such a pack opens on Browse instead of
-  being added there. It then loads like an installed pack (its app's files are
-  read from its folder when served) and appears under Your packs with the
-  browser's badge. Remove takes it out of Your packs and back to Featured,
-  with its storage and files; its folder stays in the app.
-- **Where its files are.** Each featured pack declares `openWith`, so once
-  added it shows up on the files it works on: downloads, the file viewer, Files
-  and pictures in a page.
+- **Featured on Browse.** Browse shows them first, under Featured, offline too
+  (from that list), and not again in the community index's list below.
+- **One review.** Add fetches the pack from the community index (its download
+  must match the index's hash) and shows its review card like any install;
+  Install adds it. Nothing of it is on the computer before.
+- **Signed by Atelier.** Each is signed with Atelier's packs key
+  (`FEATURED_PACKS_KEY`). A pack under one of these ids signed by anyone else is
+  refused, from any source (a folder you link while building one excepted).
+- **Updates from the index.** A pack installed from an index updates from its
+  entry there (url and hash), with or without an `updateUrl`.
+- **Found where they help.** The command bar offers their apps before they're
+  added (Open PDF tools opens its review). open_in_app names the one that would
+  take a file when no installed app does. Opening a world without Worlds opens
+  Worlds' review. The organisation's block and allow lists apply, and Featured
+  hides them when the policy leaves out the community index.
+- **Moved packs.** Atelier 1.10 and earlier carried these packs inside the app.
+  One that was on there and is no longer in the app shows on Your packs as
+  "Add <name>", which opens its review; its storage is kept, so adding it back
+  brings its data back. Dismiss forgets them.
+- **Where its files are.** Each file tool declares `openWith`, so once added it
+  shows up on the files it works on: downloads, the file viewer, Files and
+  pictures in a page.
 - **Readable.** They're `kit` apps of plain modules on the kit's `ui.css`, so
-  Remix copies one and a companion can learn from it.
-- **Made here, or in a repository of their own.** `seo` is made in
-  [github.com/3SENN/atelier-seo](https://github.com/3SENN/atelier-seo), which
-  checks it against these rules, runs its tests and copies it here with
-  `npm run atelier` (its tests too, as `tests/featuredSeo<Area>.test.ts`).
-  Change it there; `npm run atelier -- --from` takes back a change made here
-  first.
+  Remix copies one and a companion can learn from it. The reading-time example
+  (`atelier-example-reading-time`: a skill, a sidebar panel, a new tab card, a
+  command, a page menu item and a tool) is in the index too, for companions to
+  read.
 
 | Pack | What it does | Opens |
 |---|---|---|
@@ -715,15 +724,37 @@ the kit build, listed in `FEATURED_PACKS` (`src/shared/packs.ts`).
 | `data-tools` | Opens CSV, TSV, JSON and JSON Lines as a sortable, filterable table (a tree for other JSON), with column statistics, and converts between them. | `.csv`, `.tsv`, `.json`, `.jsonl` |
 | `pdf-tools` | Puts PDFs and pictures together as pages: turn, move, remove, merge; saves the whole, the selected pages, a split (per page or range) or pages as pictures, without the document's details. | PDFs, PNG and JPEG |
 | `seo` | SEO on the person's own DataForSEO account (adapted from OpenSEO, MIT): keyword research, SERPs, domains, backlinks, rank tracking on a schedule, a site audit with its own crawler and Lighthouse, local SEO, Search Console, Analytics and IndexNow, and how AI answers mention a brand. Everything is kept in the app's storage on this computer; the companion does the research through its services and skills. | – |
+| `atelier-worlds` | The world viewer and editor ([apps.md](apps.md) › Worlds). | – |
 
-Each also offers a service to the companion (`agent: true`, PK-22): `image-tools` (`convert`, `info`), `data-tools` (`convert`, `describe`, `query`) and `pdf-tools` (`merge`, `extract`, `split`, `rotate`, `imagesToPdf`, `info`, `removeInfo`), so "make these smaller" or "merge these PDFs" in a chat runs the same code, on this computer, with the results in the Library.
+Each file tool also offers a service to the companion (`agent: true`, PK-22): `image-tools` (`convert`, `info`), `data-tools` (`convert`, `describe`, `query`) and `pdf-tools` (`merge`, `extract`, `split`, `rotate`, `imagesToPdf`, `info`, `removeInfo`), so "make these smaller" or "merge these PDFs" in a chat runs the same code, on this computer, with the results in the Library.
+
+To change one: edit its folder in `packs/` (or atelier-seo), build and sign it
+with `scripts/packs/pack.mjs` and Atelier's packs key, and open a pull request
+on atelier-packs with the new file and its entry. The key stays outside every
+repository.
 
 A tool belongs **in the browser** when it needs the page itself or the
 browser's own powers and stays small: Save image as, screenshots, the colour
-picker, the QR code ([PT-01 to PT-04](design/feature-spec.md#pt-01)). It belongs in a **featured pack** when it
+picker, the QR code ([PT-01 to PT-04](design/feature-spec.md#pt-01)). It belongs in **a pack of Atelier's own** when it
 works on files, has a UI of its own and only some people want it. Everything
 else (quick conversions, calculators, text clean-up) is a question for the
 companion, which needs no tool at all.
+
+## The website's Add link
+
+`https://atelierbrowser.eu/add/?pack=<id>` is one link for a pack that works
+everywhere ([PK-24](design/feature-spec.md#pk-24)):
+
+- **In Atelier** the link never loads. Clicked on a page, opened from a link
+  (a new window included) or typed in the address bar, it opens
+  `atelier://packs?add=<id>`: the pack's review from the community index, or
+  the pack itself when it's already there (switched on if it was off). A page
+  that clicks it again within three seconds opens nothing more, and a pack's
+  own pages can't use it.
+- **In another browser** the page shows the pack with "Get Atelier" and its
+  `.atelierpack` file to download.
+- The id must be a pack id, the host exactly `atelierbrowser.eu` (or `www.`)
+  over https, and the path `/add/`.
 
 ## Feel native
 

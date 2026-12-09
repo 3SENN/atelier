@@ -129,10 +129,8 @@ const importMap = {
 }
 writeFileSync(join(out, 'importmap.json'), `${JSON.stringify(importMap, null, 2)}\n`)
 
-// The featured packs (docs/packs.md › Featured packs, PK-20): plain pack folders from src/firstParty/featured/,
-// copied as they are into out/featured/, where the app reads them (only once someone adds one).
-const featuredSrc = join(root, 'src', 'firstParty', 'featured')
-const featuredOut = join(root, 'out', 'featured')
-rmSync(featuredOut, { recursive: true, force: true })
-if (existsSync(featuredSrc)) cpSync(featuredSrc, featuredOut, { recursive: true })
+// Atelier's own packs come from the community index now (docs/packs.md › Atelier's own packs, PK-20); builds
+// before that left them in out/featured/, and everything in out/ is packaged, so take that folder away.
+rmSync(join(root, 'out', 'featured'), { recursive: true, force: true })
+
 console.log(`Atelier kit ${MAJOR} built in ${relative(root, out)}: three ${JSON.parse(readFileSync(join(three, 'package.json'), 'utf8')).version}, ${seen.size} addon files, the companion art, atelier-kit (character, guide, props, world, ui.css), fflate, pdf.js and pdf-lib.`)

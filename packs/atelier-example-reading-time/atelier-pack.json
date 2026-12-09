@@ -1,0 +1,70 @@
+{
+  "format": "atelier-pack",
+  "manifestVersion": 1,
+  "id": "atelier-example-reading-time",
+  "name": "Reading time (example)",
+  "version": "1.0.0",
+  "description": "An example pack: a skill, a panel in the sidebar, a new tab card, a command, a page menu item and a tool that count how long a Wikipedia article takes to read. Remix it to make your own.",
+  "author": {
+    "name": "Atelier"
+  },
+  "homepage": "https://github.com/3SENN/atelier",
+  "contributes": {
+    "skills": [
+      "skills/reading-time"
+    ],
+    "panels": [
+      {
+        "id": "main",
+        "title": "Reading time",
+        "html": "panel/index.html",
+        "sidebar": true
+      }
+    ],
+    "cards": [
+      {
+        "id": "recent",
+        "title": "Reading time",
+        "module": "cards/recent.js",
+        "open": "panel:main"
+      }
+    ],
+    "commands": [
+      {
+        "id": "open",
+        "title": "Show reading time",
+        "run": "panel:main"
+      }
+    ],
+    "menus": [
+      {
+        "id": "ask",
+        "title": "How long is this to read?",
+        "context": "page",
+        "run": "skill:reading-time"
+      }
+    ],
+    "tools": [
+      {
+        "name": "reading_time",
+        "description": "Counts the words on the open page and estimates how many minutes it takes to read.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "module": "tools/reading-time.js"
+      }
+    ]
+  },
+  "permissions": {
+    "sites": [
+      "*.wikipedia.org"
+    ],
+    "network": [],
+    "pageScripts": false,
+    "notifications": false,
+    "model": false,
+    "clipboard": false
+  }
+}

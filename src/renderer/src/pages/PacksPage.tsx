@@ -16,7 +16,7 @@
 // ?tab=browse or ?install=<https url>.
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactElement } from 'react'
 import { ChevronDown, Globe, MoreHorizontal, Package, Plus, RefreshCw, Trash2, Wand2 } from 'lucide-react'
-import { DEFAULT_PACK_INDEXES, type PackDraftSummary, type PackIndexEntry, type PackReview, type PackSummary, type PacksState } from '@shared/packs'
+import { DEFAULT_PACK_INDEXES, isFeaturedPackId, type PackDraftSummary, type PackIndexEntry, type PackReview, type PackSummary, type PacksState } from '@shared/packs'
 import { internalQuery } from '@shared/url'
 import { call, errorText } from '../api'
 import { openStudio } from '../studio/useStudio' // docs/studio.md
@@ -58,6 +58,7 @@ export function PacksPage({ url, ai = true }: PacksPageProps): ReactElement {
   const queryDraft = internalQuery(url, 'draft')
   const queryReview = internalQuery(url, 'review') === '1'
   const queryInstall = internalQuery(url, 'install')
+  const queryAdd = internalQuery(url, 'add')
   const queryOpened = internalQuery(url, 'opened')
   const queryKey = internalQuery(url, 'key')
   const queryFind = internalQuery(url, 'find')
@@ -103,6 +104,17 @@ export function PacksPage({ url, ai = true }: PacksPageProps): ReactElement {
       void run('opened', async () => setReview(await call('packs', 'openedReview', queryOpened)))
     } else if (queryInstall) {
       void run('link', async () => setReview(await call('packs', 'reviewLink', queryInstall)))
+    } else if (queryAdd) {
+      // PK-24: a pack's Add link (the website, Featured from the command bar, a world without Worlds): its review from
+      // the community index, or the pack itself when it's here already.
+      void run('add', async () => {
+        const done = await call('packs', 'reviewListed', queryAdd)
+        if (done.kind === 'review') setReview(done.review)
+        else {
+          setView('yours')
+          setOpen(done.pack.id)
+        }
+      })
     } else if (queryTab === 'browse') setView('browse')
     else if (queryTab === 'drafts') setView('yours')
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -222,6 +234,35 @@ export function PacksPage({ url, ai = true }: PacksPageProps): ReactElement {
         <SkeletonRows rows={4} label={t('packs.page.loading')} />
       ) : view === 'yours' ? (
         <div className="pk-view">
+          {state.data.moved.length > 0 && (
+            <Notice
+              tone="info"
+              onDismiss={() => void run('moved:dismiss', async () => Promise.all(state.data!.moved.map((m) => call('packs', 'dismissMoved', m.id))))}
+              action={
+                <>
+                  {state.data.moved.map((m) => (
+                    <Button
+                      key={m.id}
+                      size="sm"
+                      variant="primary"
+                      icon={<Plus />}
+                      loading={busy === `moved:${m.id}`}
+                      onClick={() =>
+                        void run(`moved:${m.id}`, async () => {
+                          const done = await call('packs', 'reviewListed', m.id)
+                          if (done.kind === 'review') setReview(done.review)
+                        })
+                      }
+                    >
+                      {t('packs.moved.add', { name: m.name })}
+                    </Button>
+                  ))}
+                </>
+              }
+            >
+              <strong>{t('packs.moved.title')}</strong> {t('packs.moved.body')}
+            </Notice>
+          )}
           {kindFilter && (
             <div className="pk-chips" role="group" aria-label={t('packs.kind.filter')}>
               <FilterChip label={<>{t('packs.kind.all')}<span className="pk-count">{packs.length}</span></>} pressed={activeKind === 'all'} onClick={() => setKind('all')} />
@@ -723,11 +764,11 @@ function BrowsePanel({ state, onReview, find, search, kind, onKind, onSources }:
     }
   }
 
-  const matches = entries ? filterBrowse(entries, kind, search) : []
+  const matches = entries ? filterBrowse(entries, kind, search).filter((e) => !(isFeaturedPackId(e.id) && e.indexUrl === DEFAULT_PACK_INDEXES[0]?.url)) : []
   return (
     <div className="pk-view">
-      {/* PK-20: what comes with the browser, first and always there, index or not. */}
-      {(kind === 'all' || kind === 'app') && <FeaturedPacks state={state} search={search} />}
+      {/* PK-20: Atelier's own packs first; the community index lists them too, so they're left out below. */}
+      {(kind === 'all' || kind === 'app') && <FeaturedPacks state={state} search={search} onReview={onReview} />}
       {state.policy.indexesLocked && <p className="pk-muted pk-small">{t('packs.policy.indexesLocked')}</p>}
       {state.indexes.map((index) =>
         index.signIn && !index.signIn.signedIn ? (

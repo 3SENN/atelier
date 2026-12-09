@@ -20,7 +20,10 @@ vi.mock('electron', () => ({
 import { NO_PACK_PERMISSIONS, PACK_MANIFEST_FILE, describePackPermissions, isPackArchiveName, type PackManifest } from '@shared/packs'
 import { blankWorld, groundAt, parseWorldRef, placeAt, residentSpot, type WorldDoc } from '@shared/worlds'
 import { createBridge, type BridgeDeps, type PackContext } from '../src/main/packs/bridge'
-import { worldsPack } from '../src/main/packs/firstPartyWorlds'
+import { readPackFolder } from '../src/main/packs/files'
+
+/** The Worlds pack's source (packs/atelier-worlds), as the community index publishes it. */
+const worldsPack = (): { files: Map<string, Buffer> } => ({ files: readPackFolder(join(__dirname, '..', 'packs', 'atelier-worlds')) })
 import { validatePack, type PackFiles } from '../src/main/packs/manifest'
 import { OwnWorlds, checkWorld, fillSpots, guestRef, guestSystem, residentsAt, worldApps } from '../src/main/packs/worlds'
 
@@ -176,7 +179,7 @@ describe('worlds in packs', () => {
     expect(isPackArchiveName('Harbour town.atelierworld')).toBe(true)
   })
 
-  it('ships the first-party Worlds pack valid, with its world', () => {
+  it('keeps Atelier’s Worlds pack valid, with its world', () => {
     const check = validatePack(worldsPack().files)
     expect(check.ok ? '' : check.problems.join('\n')).toBe('')
     if (check.ok) {
@@ -236,10 +239,10 @@ describe('the bridge', () => {
   })
 })
 
-// The sample world's file is the one the first-party pack ships.
+// The sample world's file is the one Atelier's Worlds pack carries.
 it('ships Harbour town as a valid world', () => {
   const files = worldsPack().files
   const world = JSON.parse((files.get('worlds/harbour-town.json') as Buffer).toString('utf8'))
   expect(problems(world)).toBe('')
-  expect(readdirSync(join(__dirname, '..', 'src', 'firstParty', 'worlds', 'app')).sort()).toEqual(['editor.js', 'i18n.js', 'index.html', 'main.js', 'stage.js', 'style.css'])
+  expect(readdirSync(join(__dirname, '..', 'packs', 'atelier-worlds', 'app')).sort()).toEqual(['editor.js', 'i18n.js', 'index.html', 'main.js', 'stage.js', 'style.css'])
 })

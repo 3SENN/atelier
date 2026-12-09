@@ -23,6 +23,7 @@ import type { Rect } from '@shared/overlay'
 import type { Services } from '@shared/services'
 import { formatKeys, shortcutById, type CommandId, type ShortcutId } from '@shared/shortcuts'
 import type { SavedWindow } from '@shared/windows'
+import { packAddLinkId } from '@shared/packs'
 import { privateQuitEnding, privateQuitGate, privateWindowEnding } from './agent/privateClose'
 import type { CommandOptions, CommandRun } from './commands'
 import { commands } from './commands'
@@ -536,6 +537,13 @@ export function startCore(deps: CoreDeps): CoreHandle {
 
   const windowOpen = (contents: WebContents, details: HandlerDetails): WindowOpenHandlerResponse => {
     const { url, disposition } = details
+    // PK-24: a pack's Add link opened as a new tab or window is that pack's review, in a tab of this window.
+    if (packAddLinkId(url)) {
+      const at = windows.fromWebContents(contents.id)
+      const home = at?.kind === 'normal' ? at : (windows.byRecent().find((w) => w.kind === 'normal') ?? null)
+      if (home) home.tabs.create(url, { activate: true, afterId: home === at ? home.tabs.byWebContents(contents)?.id : undefined })
+      return { action: 'deny' }
+    }
     const web = /^https?:/i.test(url)
     // ⌘-click and middle-click arrive as background-tab: open without switching.
     const activate = disposition !== 'background-tab'

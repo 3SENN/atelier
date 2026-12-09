@@ -36,7 +36,7 @@ import { PackEditor } from './editMode'
 import type { CastSource } from './runtime'
 import { registerPackBuilderTools, runDraftChecks } from './builder'
 import { PackFileError } from './files'
-import { organisationPolicy, packPolicyFrom } from './policy'
+import { featuredOffered, organisationPolicy, packPolicyFrom } from './policy'
 import { firstPartyPacks } from './firstParty'
 import { PacksRuntime } from './runtime'
 import { BUILD_CONTEXT, createPacksService } from './service'
@@ -45,7 +45,6 @@ import { AuthorKey, TrustedKeys, type KeyVault } from './signing'
 import type { SecretCipher } from './secrets'
 import { createServerIndicator } from './serverBar'
 import { PACK_SECRETS_FILE, PACK_SIGNINS_FILE, PackStore } from './store'
-import { appRoot } from '../resources'
 
 type Ns = PacksServices['packs']
 type StudioNs = StudioServices['studio']
@@ -126,9 +125,7 @@ export function createPacksFeature(): Feature {
     name: 'packs',
     app(app: AppContext): ServiceParts {
       // The community index comes with Atelier, but never into a smoke run, which reaches nothing outside the machine.
-      // PK-20: the featured packs come in out/featured/<id>/ (scripts/kit/build.mjs copies them there), inside the app.
-      const featured = FEATURED_PACKS.map((f) => ({ id: f.id, dir: join(appRoot(), 'out', 'featured', f.id) }))
-      const store = new PackStore(app.dataDir, { firstParty: firstPartyPacks(), featured, cipher: secretCipher(app.smoke), ...(app.smoke ? {} : { defaultIndexes: DEFAULT_PACK_INDEXES }) })
+      const store = new PackStore(app.dataDir, { firstParty: firstPartyPacks(), cipher: secretCipher(app.smoke), ...(app.smoke ? {} : { defaultIndexes: DEFAULT_PACK_INDEXES }) })
       const author = new AuthorKey(store.root, keyVault(app.smoke))
       const trusted = new TrustedKeys(store.root)
       const serverBar = createServerIndicator(app)
@@ -213,10 +210,7 @@ The draft to work on is "${id}". Start with read_pack_file("${id}", "${PACK_MANI
         return target
       }
       app.featuredFor = (file) =>
-        store
-          .featured()
-          .filter((f) => !f.added && !f.taken && !f.refused && (f.manifest?.contributes?.openWith ?? []).some((o) => acceptsFile(o.accept, file.name, file.type)))
-          .map((f) => f.manifest?.name ?? f.id)
+        FEATURED_PACKS.filter((f) => !store.get(f.id) && featuredOffered(store.policy, f.id) && f.accept.length > 0 && acceptsFile(f.accept, file.name, file.type)).map((f) => f.apps[0]?.name ?? f.id)
       registerPackAgentTools({ store, runtime, handoff: (ctx) => companionHandoff(app, ctx), openIn: (ctx, ref, appName) => openForCompanion(app, ctx, ref, appName) })
       registerPackBuilderTools({
         store,
@@ -319,8 +313,7 @@ The draft to work on is "${id}". Start with read_pack_file("${id}", "${PACK_MANI
           // What storage and the logs still hold back would otherwise be written into the emptied folder.
           if (!secrets) store.dropPending()
           for (const n of names) rmSync(join(store.root, n), { recursive: true, force: true })
-          // Featured packs load as the browser's own but keep their storage like any pack: Reset clears theirs too.
-          for (const p of store.all()) if (!p.firstParty || store.isFeatured(p.manifest.id)) void runtime.sandbox.clear(p.manifest.id)
+          for (const p of store.all()) if (!p.firstParty) void runtime.sandbox.clear(p.manifest.id)
         }
         if (!dryRun && secrets) {
           store.secrets.reload()
@@ -505,8 +498,7 @@ The draft to work on is "${id}". Start with read_pack_file("${id}", "${PACK_MANI
         },
         openWorld(ref) {
           const { service, runtime } = need()
-          service.prepareWorld(ref)
-          runtime.openApp(WORLDS_PACK_ID, 'main', win, `world=${encodeURIComponent(ref)}`)
+          if (service.prepareWorld(ref)) runtime.openApp(WORLDS_PACK_ID, 'main', win, `world=${encodeURIComponent(ref)}`)
         },
         openCard: (id, cardId) => need().runtime.openCard(id, cardId, win),
       }

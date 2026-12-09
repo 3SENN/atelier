@@ -10,11 +10,11 @@ import { describe, expect, it } from 'vitest'
 import { readPackFolder } from '../src/main/packs/files'
 import { validatePack } from '../src/main/packs/manifest'
 // @ts-expect-error: a plain browser module from a first-party pack, without type declarations; typed below.
-import * as logicModule from '../src/firstParty/featured/image-tools/app/logic.js'
+import * as logicModule from '../packs/image-tools/app/logic.js'
 // @ts-expect-error: as above.
-import * as i18nModule from '../src/firstParty/featured/image-tools/app/i18n.js'
+import * as i18nModule from '../packs/image-tools/app/i18n.js'
 
-// Image tools (src/firstParty/featured/image-tools): the featured pack that
+// Image tools (packs/image-tools, published in the community index): the featured pack that
 // converts, resizes and turns pictures in the page. Its rules live in
 // app/logic.js with no page or canvas, so they are tested here; the canvas
 // work itself runs only in Chromium.
@@ -77,7 +77,7 @@ const logic = logicModule as {
 }
 const i18n = i18nModule as { NL: Record<string, string> }
 
-const APP = join(__dirname, '..', 'src', 'firstParty', 'featured', 'image-tools')
+const APP = join(__dirname, '..', 'packs', 'image-tools')
 const settings = (over: Partial<Settings> = {}): Settings => ({ ...logic.DEFAULT_SETTINGS, ...over })
 
 // ---- small file headers, built byte by byte ----
@@ -643,7 +643,7 @@ describe('Image tools: the service in the manifest', () => {
       // The tool host has no import map: only paths in the pack's origin resolve.
       const base = /^\/app\/([\w-]+)\.js$/.exec(from ?? '')?.[1]
       expect({ from, byPath: Boolean(base) }).toEqual({ from, byPath: true })
-      const mod = (await import(`../src/firstParty/featured/image-tools/app/${base}.js`)) as Record<string, unknown>
+      const mod = (await import(`../packs/image-tools/app/${base}.js`)) as Record<string, unknown>
       for (const name of (names ?? '').split(',').map((n) => n.trim()).filter(Boolean)) expect({ from, name, found: name in mod }).toEqual({ from, name, found: true })
     }
   })

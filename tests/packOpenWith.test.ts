@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -14,7 +14,6 @@ vi.mock('electron', () => ({
   session: { fromPartition: () => ({}) },
 }))
 
-import { BRAND_NAME } from '@shared/branding'
 import { PACK_MANIFEST_FILE, acceptLabel, acceptsFile, describePackPermissions, packAppAt, type PackApp, type PackManifest } from '@shared/packs'
 import { validatePack, type PackFiles } from '../src/main/packs/manifest'
 import { OpenedFiles } from '../src/main/packs/opened'
@@ -22,9 +21,9 @@ import { servePack, type PackFileSource } from '../src/main/packs/sandbox'
 import { PackStore } from '../src/main/packs/store'
 import { openWithTargets, registerOpenWith } from '../src/main/openWith'
 
-// Open with (PK-19) and featured packs (PK-20): which files an app takes, how
-// they reach only that app's origin, and packs that come with the browser,
-// added with one click and loaded from their own folder.
+// Open with (PK-19) and Atelier's own packs (PK-20): which files an app takes,
+// how they reach only that app's origin, and the packs earlier versions
+// carried, which now come from the community index.
 
 const dirs: string[] = []
 const tmp = (): string => {
@@ -178,115 +177,82 @@ describe('files handed to an app', () => {
   })
 })
 
-describe('featured packs (PK-20)', () => {
-  const featuredDir = (m: PackManifest = manifest({ author: { name: '{brand}' } })): string => {
-    const dir = join(tmp(), m.id)
-    mkdirSync(join(dir, 'app'), { recursive: true })
-    writeFileSync(join(dir, PACK_MANIFEST_FILE), JSON.stringify(m))
-    writeFileSync(join(dir, 'app', 'index.html'), PAGE)
-    return dir
-  }
-
-  it('reads nothing but the manifest until added, then loads with its app’s files on disk and the brand filled in', () => {
-    const dir = featuredDir()
-    const store = new PackStore(tmp(), { featured: [{ id: 'image-tools', dir }] })
-    expect(store.get('image-tools')).toBeUndefined()
-    expect(store.featured()).toEqual([expect.objectContaining({ id: 'image-tools', added: false })])
-    const added = store.addFeatured('image-tools')
-    expect(added.entry.enabled).toBe(true)
-    expect(added.firstParty).toBe(true)
-    expect(added.manifest.author?.name).toBe(BRAND_NAME)
-    expect(store.file('image-tools', 'app/index.html')).toBeNull()
-    expect(store.diskPath('image-tools', 'app/index.html')).toBe(join(dir, 'app', 'index.html'))
-    expect(store.isFeatured('image-tools')).toBe(true)
-    expect(store.featured()[0]?.added).toBe(true)
-  })
-
-  it('stays added across starts, goes back to Featured when removed, and keeps its id from other packs', () => {
-    const dataDir = tmp()
-    const dir = featuredDir()
-    new PackStore(dataDir, { featured: [{ id: 'image-tools', dir }] }).addFeatured('image-tools')
-    const again = new PackStore(dataDir, { featured: [{ id: 'image-tools', dir }] })
-    expect(again.get('image-tools')?.entry.enabled).toBe(true)
-    expect(again.get('image-tools')?.problems).toEqual([])
-    expect(() => again.install(files(manifest()), { source: { kind: 'file' }, signature: 'unsigned', keyId: null, enable: true })).toThrow(/comes with/)
-    again.remove('image-tools')
-    expect(again.get('image-tools')).toBeUndefined()
-    expect(again.featured()[0]?.added).toBe(false)
-  })
-
-  it('refuses to add one whose folder is missing, without leaving it listed', () => {
-    const store = new PackStore(tmp(), { featured: [{ id: 'image-tools', dir: join(tmp(), 'missing') }] })
-    expect(() => store.addFeatured('image-tools')).toThrow()
-    expect(store.get('image-tools')).toBeUndefined()
-    expect(() => store.addFeatured('not-featured')).toThrow()
-  })
-})
-
-describe('the featured packs that come with the browser', () => {
-  it('each folder is a valid pack named in FEATURED_PACKS, with readable code and an app, opening files or saying first what it may do online', async () => {
+describe('Atelier’s own packs (PK-20)', () => {
+  it('come from the community index: the browser carries none, and FEATURED_PACKS says what their sources do', async () => {
     const { readdirSync, existsSync } = await import('node:fs')
     const { readPackFolder } = await import('../src/main/packs/files')
-    const { FEATURED_PACKS, describePackPermissions, featuredNeedsReview } = await import('@shared/packs')
-    const root = join(__dirname, '..', 'src', 'firstParty', 'featured')
+    const { FEATURED_PACKS } = await import('@shared/packs')
+    const { firstPartyPacks } = await import('../src/main/packs/firstParty')
+    // Only the built-in skills' switch comes with the browser.
+    expect(firstPartyPacks().map((p) => JSON.parse(String(p.files.get(PACK_MANIFEST_FILE))).id)).toEqual(['atelier-builtin-skills'])
+    const root = join(__dirname, '..', 'packs')
     const folders = readdirSync(root).filter((d) => existsSync(join(root, d, PACK_MANIFEST_FILE))).sort()
-    expect(folders).toEqual(FEATURED_PACKS.map((f) => f.id).sort())
+    expect(folders).toEqual(['atelier-example-reading-time', 'atelier-worlds', 'data-tools', 'image-tools', 'pdf-tools'])
     for (const id of folders) {
-      const files = readPackFolder(join(root, id))
-      const check = validatePack(files)
+      const check = validatePack(readPackFolder(join(root, id)))
       expect(check.ok ? [] : check.problems, id).toEqual([])
       if (!check.ok) continue
       const m = check.pack.manifest
       expect(m.id).toBe(id)
-      expect(m.author?.name).toBe('{brand}')
-      expect(m.contributes.apps?.every((a) => a.build === 'kit'), `${id} is a readable kit app`).toBe(true)
-      // A file tool opens files and stays on this computer; one that goes online shows its review before Add.
-      if (m.permissions.network.length === 0) expect((m.contributes.openWith ?? []).length, `${id} opens files`).toBeGreaterThan(0)
-      else expect(featuredNeedsReview(describePackPermissions(m)), `${id} goes online, so Add shows what it may do`).toBe(true)
+      expect(m.author?.name, `${id} names its maker`).toBe('Atelier')
+      expect(JSON.stringify(m), `${id} is published as it is`).not.toContain('{brand}')
+      expect((m.contributes.apps ?? []).every((a) => a.build === 'kit'), `${id}’s apps are readable kit apps`).toBe(true)
+      const info = FEATURED_PACKS.find((f) => f.id === id)
+      if (!info) continue
+      // What the browser shows before Add is what the pack does.
+      expect(info.apps, id).toEqual((m.contributes.apps ?? []).map((a) => ({ id: a.id, name: a.name })))
+      expect(info.accept, id).toEqual((m.contributes.openWith ?? []).flatMap((o) => o.accept))
     }
+    // SEO is made in its own repository (github.com/3SENN/atelier-seo).
+    expect(FEATURED_PACKS.map((f) => f.id).sort()).toEqual(['atelier-worlds', 'data-tools', 'image-tools', 'pdf-tools', 'seo'])
+  })
+
+  it('offers one an earlier version carried and that was on to add again, keeping its data, until it is added or dismissed', async () => {
+    const dataDir = tmp()
+    const carried = (id: string, enabledByDefault: boolean) => ({ files: files(manifest({ id, name: id })), enabledByDefault })
+    const before = new PackStore(dataDir, { firstParty: [carried('seo', true), carried('image-tools', false)] })
+    before.setEnabled('seo', true)
+    before.writeStorage('seo', { projects: [1] })
+    before.flush()
+    const after = new PackStore(dataDir)
+    expect(after.get('seo')).toBeUndefined()
+    // Only the one that was on; the other was never used here.
+    expect(after.moved()).toEqual(['seo'])
+    expect(new PackStore(dataDir).moved()).toEqual(['seo'])
+    // Added again from the index: everything it kept is there.
+    after.install(files(manifest({ id: 'seo', name: 'SEO' })), { source: { kind: 'index', url: 'https://index.test/index.json' }, signature: 'unsigned', keyId: null, enable: true })
+    expect(after.storage('seo')).toEqual({ projects: [1] })
+    expect(after.moved()).toEqual([])
+    const other = new PackStore(tmp(), { firstParty: [carried('pdf-tools', true)] })
+    expect(other.get('pdf-tools')).toBeDefined()
+  })
+
+  it('forgets one dismissed', () => {
+    const dataDir = tmp()
+    new PackStore(dataDir, { firstParty: [{ files: files(manifest({ id: 'pdf-tools', name: 'PDF tools' })), enabledByDefault: true }] }).setEnabled('pdf-tools', true)
+    const store = new PackStore(dataDir)
+    expect(store.moved()).toEqual(['pdf-tools'])
+    store.dismissMoved('pdf-tools')
+    expect(new PackStore(dataDir).moved()).toEqual([])
+  })
+
+  it('installs under a featured id like any pack: the service checks its key (packIndex.test.ts)', () => {
+    const store = new PackStore(tmp())
+    expect(store.install(files(manifest()), { source: { kind: 'index', url: 'https://index.test/index.json' }, signature: 'unsigned', keyId: null, enable: true }).firstParty).toBe(false)
+  })
+
+  it('keeps one off Featured only where the policy says so, by id or by closing the community index', async () => {
+    const { parsePolicy, featuredOffered, featuredRefusal } = await import('../src/main/packs/policy')
+    const { DEFAULT_PACK_INDEXES } = await import('@shared/packs')
+    expect(featuredRefusal(parsePolicy({ Unrelated: 1 }, 't').policy, 'image-tools')).toBeNull()
+    expect(featuredOffered(parsePolicy({ PackBlocklist: ['image-tools'] }, 't').policy, 'image-tools')).toBe(false)
+    expect(featuredOffered(parsePolicy({ PackAllowlist: ['something-else'] }, 't').policy, 'image-tools')).toBe(false)
+    expect(featuredOffered(parsePolicy({ PackIndexes: JSON.stringify([{ url: 'https://apps.contoso.test/index.json', name: 'Contoso' }]) }, 't').policy, 'image-tools')).toBe(false)
+    expect(featuredOffered(parsePolicy({ PackIndexes: JSON.stringify([{ url: DEFAULT_PACK_INDEXES[0]?.url, name: 'Community' }]) }, 't').policy, 'image-tools')).toBe(true)
   })
 })
 
-describe('the review’s fixes: featured ids, policy, drafts and grants', () => {
-  const featuredFolder = (): string => {
-    const m = manifest({ author: { name: '{brand}' } })
-    const dir = join(tmp(), m.id)
-    mkdirSync(join(dir, 'app'), { recursive: true })
-    writeFileSync(join(dir, PACK_MANIFEST_FILE), JSON.stringify(m))
-    writeFileSync(join(dir, 'app', 'index.html'), PAGE)
-    return dir
-  }
-
-  it('lets a pack installed under a featured id before keep updating, and doesn’t take it for the browser’s', () => {
-    const dataDir = tmp()
-    const theirs = manifest({ name: 'Someone’s image tools', version: '1.0.0' })
-    new PackStore(dataDir).install(files(theirs), { source: { kind: 'file' }, signature: 'unsigned', keyId: null, enable: true })
-    const store = new PackStore(dataDir, { featured: [{ id: 'image-tools', dir: featuredFolder() }] })
-    expect(store.isFeatured('image-tools')).toBe(false)
-    expect(store.featured()[0]).toMatchObject({ added: false, taken: true })
-    expect(() => store.addFeatured('image-tools')).toThrow(/already uses this id/)
-    const update = store.install(files(manifest({ name: 'Someone’s image tools', version: '1.1.0' })), { source: { kind: 'file' }, signature: 'unsigned', keyId: null, enable: true })
-    expect(update.manifest.version).toBe('1.1.0')
-    // A fresh install under the id stays refused.
-    const fresh = new PackStore(tmp(), { featured: [{ id: 'image-tools', dir: featuredFolder() }] })
-    expect(() => fresh.install(files(manifest()), { source: { kind: 'file' }, signature: 'unsigned', keyId: null, enable: true })).toThrow(/comes with/)
-  })
-
-  it('holds featured packs to the organisation’s policy when added and while running', async () => {
-    const { parsePolicy, featuredRefusal } = await import('../src/main/packs/policy')
-    const store = new PackStore(tmp(), { featured: [{ id: 'image-tools', dir: featuredFolder() }] })
-    store.addFeatured('image-tools')
-    expect(store.active().map((p) => p.manifest.id)).toContain('image-tools')
-    store.setPolicy(parsePolicy({ PackBlocklist: ['image-tools'] }, 't').policy)
-    expect(store.policyRefusal('image-tools')).toBeTruthy()
-    expect(store.active().map((p) => p.manifest.id)).not.toContain('image-tools')
-    expect(store.featured()[0]?.refused).toBeTruthy()
-    const other = new PackStore(tmp(), { featured: [{ id: 'image-tools', dir: featuredFolder() }] })
-    other.setPolicy(parsePolicy({ PackAllowlist: ['something-else'] }, 't').policy)
-    expect(() => other.addFeatured('image-tools')).toThrow()
-    expect(featuredRefusal(parsePolicy({ Unrelated: 1 }, 't').policy, manifest())).toBeNull()
-  })
-
+describe('the review’s fixes: drafts and grants', () => {
   it('sees a draft edited in its folder by hand', () => {
     const store = new PackStore(tmp())
     store.createDraft({ id: 'scratch', name: 'Scratch', description: 'Draft.' })
@@ -364,7 +330,7 @@ describe('files through services (PK-22)', () => {
     const { unmarkedFileRef } = await import('../src/main/packs/fileRefs')
     type Field = { 'x-atelier-file'?: boolean; items?: { 'x-atelier-file'?: boolean } }
     for (const id of ['pdf-tools', 'data-tools', 'image-tools']) {
-      const manifest = JSON.parse(readFileSync(join(__dirname, '..', 'src', 'firstParty', 'featured', id, 'atelier-pack.json'), 'utf8')) as PackManifest
+      const manifest = JSON.parse(readFileSync(join(__dirname, '..', 'packs', id, 'atelier-pack.json'), 'utf8')) as PackManifest
       let fields = 0
       for (const svc of manifest.provides ?? []) {
         for (const [method, spec] of Object.entries(svc.methods)) {

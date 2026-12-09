@@ -731,11 +731,11 @@ the residents there as the cast.
   `atelier.worlds.speak` writes one short line in main, from the guest's
   personality or the companion's own, within the viewer's model budget.
   Nothing runs while the world isn't open.
-- **The viewer and editor** are a first-party kit app, `atelier-worlds`
-  (`src/firstParty/worlds/`). It comes off, so the browser looks and runs as
-  before: no sidebar row, nothing loaded. It turns on when the person turns
-  it on in Packs, or opens a world (a pack's Open), and then has a sidebar
-  row. It lists
+- **The viewer and editor** are a kit app, `atelier-worlds`, one of Atelier's
+  own packs in the community index (sources in `packs/atelier-worlds/`). It
+  isn't in the app, so the browser looks and runs as before: no sidebar row,
+  nothing loaded. Opening a world (a pack's Open) or Open Worlds without it
+  opens its review; once added it has a sidebar row. It lists
   your worlds and the ones packs bring (Harbour town comes with it); you walk
   with the keys or by clicking, and Enter steps into a place. Edit paints the
   ground (kept as a tile grid while you paint, written back as the fewest
@@ -1494,12 +1494,13 @@ index from a folder and keeps entries hosted elsewhere.
   its pack on when it is off. Only a pack that can't run says no, and it says
   why: its problem, the organisation's policy, or what it waits for (with Find
   it in Browse).
-- Worlds is a built-in Atelier app (`atelier-worlds`, off until wanted): your worlds and
-  the ones packs bring, Visit, Edit, Share… and New world.
+- Worlds is one of Atelier's own packs (`atelier-worlds`, from the community index,
+  added when wanted): your worlds and the ones packs bring, Visit, Edit, Share… and
+  New world. Opening a world without it opens its review.
 - An app opens in a tab; a game can go full screen, and Esc comes back. Apps
   can be pinned in the sidebar like pack panels.
-- The command bar opens apps and worlds by name, also while Worlds is off
-  (Open Worlds), and "apps", "games" and "worlds" find the Packs page.
+- The command bar opens apps and worlds by name, also before Worlds is added
+  (Open Worlds opens its review), and "apps", "games" and "worlds" find the Packs page.
 - Settings › Your data counts the packs folder; packs' model calls are their
   own kind (`pack`) in the usage ledger.
 
@@ -1547,7 +1548,7 @@ index from a folder and keeps entries hosted elsewhere.
 - **Worlds:** the format, the `atelier-worlds` viewer and editor, `.atelierworld`
   files, guests, `atelier.worlds` and `atelier.world.context`, kit props and
   `atelier-kit/world.js`. Harbour town, with a café run by a guest, comes with
-  the app.
+  Worlds.
 - **The community index:** apps and worlds in the index (kind, picture, shelf,
   size, colour, withdrawn ids), Browse with filters and pictures, Get from a
   world's place, and `pack.mjs --entry` and `make-index.mjs` for apps and

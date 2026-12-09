@@ -18,7 +18,6 @@ vi.mock('electron', () => ({
 import {
   ALL_SITES,
   BUILTIN_SKILLS_PACK_ID,
-  EXAMPLE_PACK_ID,
   NO_PACK_PERMISSIONS,
   PACK_MANIFEST_FILE,
   comparePackVersions,
@@ -178,13 +177,16 @@ describe('permission lines and update diffs', () => {
 })
 
 describe('validatePack', () => {
-  it(`accepts the example pack that comes with ${BRAND_NAME}`, () => {
+  it(`accepts the one pack that comes with ${BRAND_NAME}, and its own packs’ sources`, () => {
     for (const fp of firstPartyPacks()) {
       const check = validatePack(fp.files)
       expect(check.ok, check.ok ? '' : check.problems.join('\n')).toBe(true)
     }
     const ids = firstPartyPacks().map((fp) => JSON.parse(fp.files.get(PACK_MANIFEST_FILE)!.toString()).id)
-    expect(ids).toEqual([BUILTIN_SKILLS_PACK_ID, EXAMPLE_PACK_ID, 'atelier-worlds'])
+    expect(ids).toEqual([BUILTIN_SKILLS_PACK_ID])
+    // The example companions read before building one (docs/packs.md), published in the community index.
+    const check = validatePack(readPackFolder(join(__dirname, '..', 'packs', 'atelier-example-reading-time')))
+    expect(check.ok ? '' : check.problems.join('\n')).toBe('')
   })
 
   it('names what is wrong and where', () => {
@@ -415,7 +417,6 @@ describe('the pack store', () => {
     expect(store.all().slice(1).every((p) => p.firstParty)).toBe(true)
     expect(store.isActive('test-pack')).toBe(true)
     expect(store.isActive(BUILTIN_SKILLS_PACK_ID)).toBe(true)
-    expect(store.isActive(EXAMPLE_PACK_ID)).toBe(false)
     store.setEnabled('test-pack', false)
     expect(store.active().some((p) => p.manifest.id === 'test-pack')).toBe(false)
     expect(() => store.remove(BUILTIN_SKILLS_PACK_ID)).toThrow(/turned off, not removed/)
@@ -437,7 +438,7 @@ describe('the pack store', () => {
 
   it('refuses a first-party id', () => {
     const store = new PackStore(tmp(), { firstParty: firstPartyPacks() })
-    const fake = pack(manifest({ id: EXAMPLE_PACK_ID }))
+    const fake = pack(manifest({ id: BUILTIN_SKILLS_PACK_ID }))
     expect(() => store.install(fake, { source: { kind: 'file' }, signature: 'unsigned', keyId: null, enable: true })).toThrow(`comes with ${BRAND_NAME}`)
   })
 

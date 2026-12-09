@@ -648,7 +648,7 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
     name: 'read_pack_file',
     group: 'packs',
     description:
-      'Reads one file of a draft, or of an installed pack when there is no draft with that id (the example pack included). An empty path lists the files. Give offset (the first line, from 1) and limit to read part of a long file: lines then come numbered. A file too long for one read comes in parts, and the result says where the next part starts.',
+      'Reads one file of a draft, or of an installed pack when there is no draft with that id. An empty path lists the files. Give offset (the first line, from 1) and limit to read part of a long file: lines then come numbered. A file too long for one read comes in parts, and the result says where the next part starts.',
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string' }, path: { type: 'string' }, offset: { type: 'number', description: 'The first line to read, from 1.' }, limit: { type: 'number', description: 'How many lines.' } },

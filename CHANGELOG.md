@@ -2,6 +2,12 @@
 
 All notable changes to Atelier. Versions follow [semantic versioning](https://semver.org/); dates are release dates.
 
+## Unreleased
+
+- **Just the browser.** Atelier now comes with only what is the browser. Image tools, Data tools, PDF tools, SEO, Worlds and the reading-time example are packs in the community index, signed by Atelier, and Browse › Featured adds one after its review. If you had one on, Your packs offers to add it back, and its data is still there.
+- **Add from the website.** A pack's link on atelierbrowser.eu (`/add/?pack=<id>`) opens its review in Atelier, from a page, a link or the address bar. In another browser the page offers the pack's file and Atelier itself.
+- **Updates from the index.** A pack added from the community index now updates from it, even when it names no update address.
+
 ## 1.10.1 (2026-12-09) — Sign-ins that close themselves
 
 - **A page that closes itself closes its tab.** A sign-in that ends with "You can close this window", such as connecting a service to Claude Code, could leave its tab behind with no page in it. Atelier then showed "A JavaScript error occurred in the main process" again and again, and couldn't save your open tabs. The tab now closes, as in Chrome.

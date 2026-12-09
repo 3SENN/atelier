@@ -3,19 +3,19 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// Featured on Browse (PK-20): the packs that come with the browser, at the
-// top, before any index is read, so they're there offline and with no index
-// added. Add switches one on in a click (it ships inside the app, signed with
-// it, so there's nothing to review); once added it opens from here, and where
-// its files are (Open with).
+// Featured on Browse (PK-20): Atelier's own packs, at the top. None comes
+// inside the app: Add fetches one from the community index and opens its
+// review, as for any pack, and only a file signed with Atelier's packs key
+// gets in under one of their ids. Once added it opens from here, and where its
+// files are (Open with).
 import { useEffect, useState, type ReactElement } from 'react'
 import { Check, Plus } from 'lucide-react'
-import { featuredNeedsReview, type FeaturedPackView, type PacksState } from '@shared/packs'
+import type { FeaturedPackView, PackReview, PacksState } from '@shared/packs'
 import { call, errorText } from '../api'
 import { t } from '../i18n/useT'
-import { Button, confirm, useToast } from '../ui'
+import { Button, useToast } from '../ui'
 
-export function FeaturedPacks({ state, search }: { state: PacksState; search: string }): ReactElement | null {
+export function FeaturedPacks({ state, search, onReview }: { state: PacksState; search: string; onReview(review: PackReview): void }): ReactElement | null {
   const toast = useToast()
   const [items, setItems] = useState<FeaturedPackView[] | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -46,16 +46,11 @@ export function FeaturedPacks({ state, search }: { state: PacksState; search: st
   }
 
   const add = async (f: FeaturedPackView): Promise<void> => {
-    // One that reaches beyond this computer says what it may do before it is added, as any pack's review does.
-    if (!f.added && featuredNeedsReview(f.permissions)) {
-      const lines = f.permissions.map((l) => `• ${t(l.key, l.vars)}`).join('\n')
-      const yes = await confirm({ title: t('packs.featured.reviewTitle', { name: f.name }), message: `${t('packs.featured.reviewBody')}\n\n${lines}`, confirmLabel: t('packs.featured.add') })
-      if (!yes) return
-    }
     setBusy(f.id)
     try {
-      await call('packs', 'addFeatured', f.id)
-      toast.show({ tone: 'success', message: t('packs.featured.added', { name: f.name }), ...(f.apps[0] ? { action: { label: t('packs.featured.open'), onAction: () => open(f) } } : {}) })
+      const done = await call('packs', 'addFeatured', f.id)
+      if (done.kind === 'review') onReview(done.review)
+      else toast.show({ tone: 'success', message: t('packs.featured.added', { name: f.name }), ...(f.apps[0] ? { action: { label: t('packs.featured.open'), onAction: () => open(f) } } : {}) })
     } catch (err) {
       toast.show({ tone: 'error', message: errorText(err) })
     } finally {
@@ -76,7 +71,7 @@ export function FeaturedPacks({ state, search }: { state: PacksState; search: st
             <div className="pk-browse__body">
               {/* PK-02's card, as BrowseCard draws it: what it is in one line, then what it does. */}
               <span className="pk-browse__name">{f.name}</span>
-              <span className="pk-browse__line">{[t('packs.browse.kindLabel.app'), t('packs.badge.firstParty'), f.added && f.enabled ? t('packs.browse.installed') : null].filter(Boolean).join(' · ')}</span>
+              <span className="pk-browse__line">{[t(f.apps.length > 0 ? 'packs.browse.kindLabel.app' : 'packs.browse.kindLabel.pack'), t('packs.featured.by'), f.added && f.enabled ? t('packs.browse.installed') : null].filter(Boolean).join(' · ')}</span>
               <span className="pk-browse__text">{f.description}</span>
               {f.opens.length > 0 && <span className="pk-browse__line">{t('packs.featured.opens', { types: f.opens.slice(0, 6).join(', ') })}</span>}
               <div className="pk-browse__actions">

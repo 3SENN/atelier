@@ -41,6 +41,11 @@ import {
   packsPageUrl,
   promptsChangedLine,
   FEATURED_PACKS,
+  FEATURED_PACKS_KEY,
+  DEFAULT_PACK_INDEXES,
+  isFeaturedPackId,
+  packAddLinkId,
+  type FeaturedAdd,
   acceptLabel,
   type PackDetail,
   type PackDraftSummary,
@@ -79,11 +84,18 @@ const FEATURED_TEXT: Record<string, { name: MessageKey; description: MessageKey 
   'data-tools': { name: 'packs.featured.dataTools.name', description: 'packs.featured.dataTools.description' },
   'pdf-tools': { name: 'packs.featured.pdfTools.name', description: 'packs.featured.pdfTools.description' },
   seo: { name: 'packs.featured.seo.name', description: 'packs.featured.seo.description' },
+  'atelier-worlds': { name: 'packs.featured.worlds.name', description: 'packs.featured.worlds.description' },
 }
+
+/** Names for packs an earlier version carried that aren't featured now (the Reading time example). */
+const MOVED_NAMES: Record<string, string> = { 'atelier-example-reading-time': 'Reading time' }
+
+/** Where Atelier's own packs come from (PK-20) and the website's add links look (PK-24): the community index. */
+const COMMUNITY_INDEX_URL = DEFAULT_PACK_INDEXES[0]?.url ?? ''
 import { SecretsUnavailable } from './secrets'
 import { INDEX_SIGNINS, indexAuth, type EffectiveAuth } from './signIns'
 import { checkWorldFile } from './worlds'
-import { policyRefusal } from './policy'
+import { featuredOffered, policyRefusal } from './policy'
 import { WORLDS_PACK_ID, packWorldRef, parseWorldRef } from '@shared/worlds'
 
 type Ns = PacksServices['packs']
@@ -163,8 +175,8 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
   applyPolicy(): Promise<string[]>
   /** Before opening a pack's app or panel: turns it on if it is off, or says why it can't run. */
   prepareOpen(id: string): void
-  /** Before opening a world: turns on its pack and Worlds, or says why it can't. */
-  prepareWorld(ref: string): void
+  /** Before opening a world: turns on its pack and Worlds, or says why it can't; false while Worlds isn't added (its review opens instead). */
+  prepareWorld(ref: string): boolean
   checkUpdatesIfDue(): Promise<void>
 } {
   const { store, runtime } = deps
@@ -257,7 +269,7 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
       }),
       withdrawn: pack.entry.withdrawn ?? null,
       managed: store.isForced(m.id),
-      featured: store.isFeatured(m.id),
+      featured: isFeaturedPackId(m.id),
       waitingFor: runtime.waitingPacks(m.id),
       secrets: (m.secrets ?? []).map((k) => ({ id: k.id, name: k.name, description: k.description ?? null, hosts: k.hosts, state: runtime.secretState(m.id, k.id) })),
       signIns: runtime.signInSummary(m.id),
@@ -295,6 +307,7 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
   }
 
   const stateNow = (): PacksState => ({
+    moved: store.moved().map((id) => ({ id, name: featuredText(id, 'name', MOVED_NAMES[id] ?? id) })),
     packs: store.all().map(summary),
     drafts: store.draftIds().map(draftSummary).sort((a, b) => b.updatedAt - a.updatedAt),
     indexes: store.indexes().map((source) => {
@@ -363,6 +376,8 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
     if (id) {
       const refusal = deps.trusted.refusal(id, fingerprint)
       if (refusal) problems.push(fingerprint ? mainT('packs.problem.otherAuthor') : mainT('packs.problem.unsignedNow'))
+      // PK-20: one of Atelier's own packs' ids takes only a file signed with Atelier's packs key, wherever it comes from.
+      else if (isFeaturedPackId(id) && fingerprint !== FEATURED_PACKS_KEY && source.kind !== 'dev') problems.push(mainT('packs.problem.notAtelierSigned'))
     }
     if (installed && manifest && !installed.firstParty && comparePackVersions(manifest.version, installed.manifest.version) < 0) problems.push(mainT('packs.problem.older', { version: installed.manifest.version }))
     const prompts = check.ok ? promptsOf(check.pack.manifest, check.pack.skills, files) : []
@@ -573,15 +588,16 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
 
   /** `listed`: what the indexes read for this check list, so a pack from one of them is downloaded only when it lists a newer version. */
   const checkUpdate = async (pack: LoadedPack, listed: PackIndexEntry[] = []): Promise<void> => {
-    const url = pack.manifest.updateUrl
-    if (!url) return
     const source = pack.entry.source
-    if (source.kind === 'index') {
-      const there = listed.find((e) => e.indexUrl === source.url && e.id === pack.manifest.id)
-      if (there && comparePackVersions(there.version, pack.manifest.version) <= 0) return
-    }
+    // One from an index updates from that index when it lists a newer version (checked against the index's SHA-256);
+    // otherwise from the address its manifest gives, if any.
+    const there = source.kind === 'index' ? listed.find((e) => e.indexUrl === source.url && e.id === pack.manifest.id) : undefined
+    if (there && comparePackVersions(there.version, pack.manifest.version) <= 0) return
+    const url = there?.url ?? pack.manifest.updateUrl
+    if (!url) return
     try {
       const archive = await downloadPack(url, doFetch)
+      if (there && sha256(archive) !== there.sha256) throw new PackFileError(mainT('packs.error.hashMismatch'))
       const { files, signature } = decodeArchive(archive)
       const check = validatePack(files)
       if (!check.ok) throw new PackFileError(check.problems[0] ?? 'invalid')
@@ -613,7 +629,7 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
     // The indexes first, so a pack one of them withdrew gets no update offered; only for people who installed from one,
     // so no one else's Atelier starts fetching an index in the background.
     const listed = store.all().some((p) => p.entry.source.kind === 'index') ? await browse() : []
-    for (const pack of store.all()) if (!pack.firstParty && !pack.entry.withdrawn && pack.manifest.updateUrl) await checkUpdate(pack, listed)
+    for (const pack of store.all()) if (!pack.firstParty && !pack.entry.withdrawn && (pack.manifest.updateUrl || pack.entry.source.kind === 'index')) await checkUpdate(pack, listed)
     store.noteUpdateCheck()
     return store.all().map(summary)
   }
@@ -649,6 +665,15 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
       }
     }
     return problems
+  }
+
+  const reviewIndexEntry = async (indexUrl: string, id: string): Promise<PackReview> => {
+    const index = await fetchIndex(indexUrl, doFetch)
+    const entry = index.packs.find((p) => p.id === id)
+    if (!entry) throw new PackFileError(mainT('packs.error.notInIndex'))
+    const archive = await downloadPack(entry.url, doFetch)
+    if (sha256(archive) !== entry.sha256) throw new PackFileError(mainT('packs.error.hashMismatch'))
+    return reviewArchive(archive, { kind: 'index', url: indexUrl })
   }
 
   /** The indexes as last read, for their pictures. */
@@ -738,16 +763,38 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
     }
   }
 
+  /** A pack's review from the community index (PK-24), on the Packs page in a new tab of the window in front. */
+  const openAdd = (id: string): void => {
+    const win = deps.app.windows.focused() ?? deps.app.windows.all()[0]
+    win?.tabs.openInternal(packsPageUrl({ add: id }), { newTab: true })
+  }
+
+  /** A pack in the community index by its id: its summary when it's here already (switched on), else its review. */
+  const addListed = async (id: string): Promise<FeaturedAdd> => {
+    const have = store.get(id)
+    if (have && !have.firstParty) return { kind: 'added', pack: have.entry.enabled ? summary(have) : summary(store.setEnabled(id, true)) }
+    if (!COMMUNITY_INDEX_URL) throw new PackFileError(mainT('packs.error.notInIndex'))
+    // The organisation decides where packs come from: an index it doesn't list is closed here too.
+    if (store.policy.indexes && !store.policy.indexes.includes(COMMUNITY_INDEX_URL)) throw new PackFileError(mainT('packs.policy.indexesLocked'))
+    return { kind: 'review', review: await reviewIndexEntry(COMMUNITY_INDEX_URL, id) }
+  }
+
   /** A world opens in the Worlds app: both its pack and Worlds turn on if they are off. */
-  const prepareWorld = (ref: string): void => {
+  const prepareWorld = (ref: string): boolean => {
     const at = parseWorldRef(ref)
     if (!at) throw new PackFileError(mainT('packs.error.worldGone'))
     if (at.kind === 'pack') {
       if (!store.get(at.packId)) throw new PackFileError(mainT('packs.error.worldGone'))
       prepareOpen(at.packId)
     }
+    // Worlds is one of Atelier's own packs (PK-20): not added yet, its review opens instead of the world.
+    if (!store.get(WORLDS_PACK_ID)) {
+      openAdd(WORLDS_PACK_ID)
+      return false
+    }
     prepareOpen(WORLDS_PACK_ID)
     if (!runtime.worldDoc(ref)) throw new PackFileError(mainT('packs.error.worldGone'))
+    return true
   }
 
   const need = <T>(value: T | null | undefined, what: string): T => {
@@ -777,6 +824,12 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
     reviewFile: async () => null,
     loadFolder: async () => null,
     async reviewLink(url) {
+      // PK-24: a pack's Add link from the website is that pack in the community index.
+      const listed = packAddLinkId(url)
+      if (listed) {
+        if (store.policy.indexes && !store.policy.indexes.includes(COMMUNITY_INDEX_URL)) throw new PackFileError(mainT('packs.policy.indexesLocked'))
+        return reviewIndexEntry(COMMUNITY_INDEX_URL, listed)
+      }
       try {
         return reviewArchive(await downloadPack(url, doFetch), { kind: 'link', url })
       } catch (err) {
@@ -788,16 +841,7 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
       const d = store.draft(id)
       return makeReview(need(d.files, mainT('packs.error.missingDraft')), { kind: 'draft' }, null, true)
     },
-    async reviewIndexEntry(indexUrl, id) {
-      const index = await fetchIndex(indexUrl, doFetch)
-      const entry = need(
-        index.packs.find((p) => p.id === id),
-        mainT('packs.error.notInIndex'),
-      )
-      const archive = await downloadPack(entry.url, doFetch)
-      if (sha256(archive) !== entry.sha256) throw new PackFileError(mainT('packs.error.hashMismatch'))
-      return reviewArchive(archive, { kind: 'index', url: indexUrl })
-    },
+    reviewIndexEntry,
     async reviewUpdate(id) {
       const pack = store.require(id)
       const url = need(pack.entry.update?.url ?? pack.manifest.updateUrl, mainT('packs.error.noUpdate'))
@@ -863,8 +907,7 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
       runtime.openApp(id, appId, null)
     },
     openWorld(ref) {
-      prepareWorld(ref)
-      runtime.openApp(WORLDS_PACK_ID, 'main', null, `world=${encodeURIComponent(ref)}`)
+      if (prepareWorld(ref)) runtime.openApp(WORLDS_PACK_ID, 'main', null, `world=${encodeURIComponent(ref)}`)
     },
     appStill: (id, appId) => runtime.appStill(id, appId),
     chooseAssets(id, appId, slot, choice) {
@@ -1011,33 +1054,35 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
     },
     browse,
     browseImage,
-    // PK-20: the packs that come with the browser, named in the person's language.
+    // PK-20: Atelier's own packs, named in the person's language. They come from the community index, so the
+    // shelf is there only where that index may be used.
     featured() {
       return FEATURED_PACKS.flatMap((info) => {
-        const found = store.featured().find((f) => f.id === info.id)
-        const m = found?.manifest
-        // Not offered when a pack someone installed has its id, or when the organisation's policy keeps it out.
-        if (!found || !m || found.taken || found.refused) return []
         const loaded = store.get(info.id)
+        // Not offered where the organisation's policy closes the community index or keeps it out by id.
+        if (!featuredOffered(store.policy, info.id)) return []
         return [
           {
             id: info.id,
-            name: featuredText(info.id, 'name', m.name),
-            description: featuredText(info.id, 'description', m.description),
+            name: featuredText(info.id, 'name', info.id),
+            description: featuredText(info.id, 'description', ''),
             color: info.color,
             category: info.category,
-            added: found.added,
+            added: Boolean(loaded),
             enabled: loaded?.entry.enabled ?? false,
-            opens: [...new Set((m.contributes?.openWith ?? []).flatMap((o) => o.accept.map(acceptLabel)))],
-            apps: (m.contributes?.apps ?? []).map((a) => ({ id: a.id, name: a.name })),
-            permissions: describePackPermissions(m),
+            opens: [...new Set(info.accept.map(acceptLabel))],
+            apps: info.apps,
           },
         ]
       })
     },
-    addFeatured(id) {
-      const pack = store.addFeatured(id)
-      return summary(pack)
+    async addFeatured(id) {
+      if (!isFeaturedPackId(id)) throw new PackFileError(mainT('packs.error.notInIndex'))
+      return addListed(id)
+    },
+    reviewListed: (id) => addListed(id),
+    dismissMoved(id) {
+      store.dismissMoved(id)
     },
     async signInIndex(url) {
       const auth = need(privateIndex(url), mainT('packs.error.signInGone'))

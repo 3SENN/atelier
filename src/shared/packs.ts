@@ -128,29 +128,48 @@ export const PACK_VERSION_PATTERN = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-
 /** One path segment: letters, digits, dot, dash and underscore; never only dots. */
 const SEGMENT = /^[A-Za-z0-9._-]{1,100}$/
 
-/** First-party packs (docs/packs.md › First-party packs). */
+/** The one pack that comes with the browser (docs/packs.md › What comes with Atelier): the switch for its built-in skills. */
 export const BUILTIN_SKILLS_PACK_ID = 'atelier-builtin-skills'
-export const EXAMPLE_PACK_ID = 'atelier-example-reading-time'
 
 /**
- * Featured packs (PK-20): tools that come with the browser in a folder of
- * their own, offered at the top of Browse and added with one click. They cost
- * nothing until added: no files read, nothing running. Each opens the person's
- * files through Open with (PK-19), so it shows up where those files are.
+ * Featured packs (PK-20): Atelier's own packs, offered at the top of Browse.
+ * None comes inside the app. Add fetches one from the community index
+ * (DEFAULT_PACK_INDEXES), through the same review as any pack, and only a
+ * file signed with Atelier's packs key installs under one of these ids. All
+ * the browser keeps of them is what it shows before then: the card's colour
+ * and shelf, its apps (for the command bar) and what it opens (for Open with
+ * and the companion's hint).
  */
 export interface FeaturedPackInfo {
   id: string
   /** The Browse card's wash, as an index entry's colour. */
   color: string
   category: PackIndexCategory
+  /** Its apps, by id and name: "Open PDF tools" in the command bar adds it. */
+  apps: Array<{ id: string; name: string }>
+  /** What it opens, as Open with's accept list (media types and extensions). */
+  accept: string[]
 }
 
 export const FEATURED_PACKS: readonly FeaturedPackInfo[] = [
-  { id: 'image-tools', color: '#3f8f7a', category: 'tools' },
-  { id: 'data-tools', color: '#4a6fd1', category: 'tools' },
-  { id: 'pdf-tools', color: '#c0583e', category: 'tools' },
-  { id: 'seo', color: '#7a5bd0', category: 'productivity' },
+  { id: 'image-tools', color: '#3f8f7a', category: 'tools', apps: [{ id: 'main', name: 'Image tools' }], accept: ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'image/bmp', 'image/svg+xml'] },
+  { id: 'data-tools', color: '#4a6fd1', category: 'tools', apps: [{ id: 'main', name: 'Data tools' }], accept: ['text/csv', 'text/tab-separated-values', 'application/json', '.csv', '.tsv', '.json', '.jsonl', '.ndjson'] },
+  { id: 'pdf-tools', color: '#c0583e', category: 'tools', apps: [{ id: 'main', name: 'PDF tools' }], accept: ['application/pdf', '.pdf', 'image/png', 'image/jpeg', '.png', '.jpg', '.jpeg'] },
+  { id: 'seo', color: '#7a5bd0', category: 'productivity', apps: [{ id: 'main', name: 'SEO' }], accept: [] },
+  { id: 'atelier-worlds', color: '#2f86a6', category: 'worlds', apps: [{ id: 'main', name: 'Worlds' }], accept: [] },
 ]
+
+/** Whether an id is one of Atelier's own packs (PK-20). */
+export function isFeaturedPackId(id: string): boolean {
+  return FEATURED_PACKS.some((f) => f.id === id)
+}
+
+/**
+ * The fingerprint (SHA-256 of the public key) of Atelier's packs key: the
+ * featured packs are signed with it, and a file under one of their ids that
+ * isn't is refused, wherever it comes from.
+ */
+export const FEATURED_PACKS_KEY = '04890b4b62074094e9548976e72a437b892c9b5e44a604bc630739395d315494'
 
 /** A featured pack as Browse shows it. */
 export interface FeaturedPackView {
@@ -166,13 +185,29 @@ export interface FeaturedPackView {
   opens: string[]
   /** Its apps, to open from the card once added. */
   apps: Array<{ id: string; name: string }>
-  /** What it may do, as its review card says it. One that reaches beyond this computer is shown before Add. */
-  permissions: PackPermissionLine[]
 }
 
-/** Whether adding a featured pack shows what it may do first: one that warns of something (the network, a model, websites you name). */
-export function featuredNeedsReview(lines: readonly PackPermissionLine[]): boolean {
-  return lines.some((l) => LEVEL_RANK[l.level] >= LEVEL_RANK.warning)
+/** What Add on a featured pack did: switched an added one back on, or fetched it and wants its review. */
+export type FeaturedAdd = { kind: 'added'; pack: PackSummary } | { kind: 'review'; review: PackReview }
+
+/**
+ * The website's one-click link for a pack in the community index (PK-24):
+ * https://atelierbrowser.eu/add/?pack=<id>. Opened in Atelier, from a page,
+ * the address bar or another app, it becomes that pack's review
+ * (atelier://packs?add=<id>) instead of loading; anywhere else the page
+ * offers the file and the browser. The pack's id, or null for any other address.
+ */
+export function packAddLinkId(url: string): string | null {
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return null
+  }
+  if (u.protocol !== 'https:' || (u.hostname !== 'atelierbrowser.eu' && u.hostname !== 'www.atelierbrowser.eu') || u.port) return null
+  if (!/^\/add(\/(index\.html)?)?$/.test(u.pathname)) return null
+  const id = u.searchParams.get('pack')
+  return id && PACK_ID_PATTERN.test(id) ? id : null
 }
 
 /** The bridge's IPC channels (src/preload/pack.ts ↔ src/main/packs/bridge.ts). */
@@ -1763,7 +1798,7 @@ export interface PackSummary {
   uses: Array<{ service: string; from: string | null }>
   /** Installed by the organisation's policy: it stays on and can't be removed. */
   managed: boolean
-  /** One of the featured packs that come with the browser (PK-20): removing it puts it back under Featured. */
+  /** One of Atelier's own packs (PK-20), signed with its packs key: removing it puts it back under Featured. */
   featured: boolean
   /** Packs it waits for that aren't installed or on, by id (for Find in Browse). */
   waitingFor: string[]
@@ -1896,6 +1931,8 @@ export interface PacksState {
   authorKey: string | null
   /** What an organisation's policy changes here (docs/apps.md › Apps for organisations); all false without one. */
   policy: { managed: boolean; sideloading: boolean; indexesLocked: boolean; audit: boolean; aiProvider: boolean }
+  /** Packs an earlier version carried inside the app that were on here: Yours offers to add them again (PK-20). */
+  moved: Array<{ id: string; name: string }>
 }
 
 export type PackShareKind = 'skill' | 'tweak' | 'app' | 'companion'
@@ -1972,10 +2009,14 @@ export interface PacksServices {
     addIndex(url: string): Promise<PackIndexSource>
     removeIndex(url: string): void
     browse(): Promise<PackIndexEntry[]>
-    /** PK-20: the packs that come with the browser, to add with one click. */
+    /** PK-20: Atelier's own packs, to add from the community index. */
     featured(): FeaturedPackView[]
-    /** Adds a featured pack (switched on); answers its summary. */
-    addFeatured(id: string): PackSummary
+    /** Switches an added featured pack on, or fetches it from the community index for its review. */
+    addFeatured(id: string): Promise<FeaturedAdd>
+    /** PK-24: the review of a pack in the community index by its id (the website's add link); its summary when it's installed already. */
+    reviewListed(id: string): Promise<FeaturedAdd>
+    /** Packs that came with an earlier version and were on: "add again" on Yours, their data kept (PK-20). Dismissing one forgets it. */
+    dismissMoved(id: string): void
     /** Signs in to a private index (in a tab of the identity provider), then Browse can read it. */
     signInIndex(url: string): Promise<PacksState>
     /** An index entry's picture as a data URL (fetched by main, capped, PNG or JPEG only), or null. */
@@ -1997,7 +2038,8 @@ export type PackLogEvent = { type: 'pack-log'; packId: string }
 export type PackCardsEvent = { type: 'pack-cards' }
 
 /** atelier://packs[?pack=<id>[&key=<secret>|&open=<app>]|?draft=<id>[&review=1]|?tab=browse[&find=<text>]|?install=<url>]. */
-export function packsPageUrl(target?: { pack?: string; key?: string; open?: string; draft?: string; review?: boolean; tab?: 'installed' | 'drafts' | 'browse'; find?: string; install?: string }): string {
+export function packsPageUrl(target?: { pack?: string; key?: string; open?: string; draft?: string; review?: boolean; tab?: 'installed' | 'drafts' | 'browse'; find?: string; install?: string; add?: string }): string {
+  if (target?.add) return `atelier://packs?add=${encodeURIComponent(target.add)}`
   if (target?.install) return `atelier://packs?install=${encodeURIComponent(target.install)}`
   if (target?.draft) return `atelier://packs?draft=${encodeURIComponent(target.draft)}${target.review ? '&review=1' : ''}`
   if (target?.pack) return `atelier://packs?pack=${encodeURIComponent(target.pack)}${target.key ? `&key=${encodeURIComponent(target.key)}` : ''}${target.open ? `&open=${encodeURIComponent(target.open)}` : ''}`

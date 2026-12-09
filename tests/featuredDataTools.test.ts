@@ -9,11 +9,11 @@ import { describe, expect, it } from 'vitest'
 import { readPackFolder } from '../src/main/packs/files'
 import { validatePack } from '../src/main/packs/manifest'
 // @ts-expect-error: a plain browser module from a first-party pack, without type declarations; typed below.
-import * as logicModule from '../src/firstParty/featured/data-tools/app/logic.js'
+import * as logicModule from '../packs/data-tools/app/logic.js'
 // @ts-expect-error: as above.
-import * as i18nModule from '../src/firstParty/featured/data-tools/app/i18n.js'
+import * as i18nModule from '../packs/data-tools/app/i18n.js'
 
-// Data tools (src/firstParty/featured/data-tools): the featured pack that
+// Data tools (packs/data-tools, published in the community index): the featured pack that
 // opens CSV, TSV, JSON and JSON Lines as a table or a tree and converts
 // between them, all in the page. Its rules live in app/logic.js with no DOM,
 // so they are tested here; the grid, the tree and the dialog run only in
@@ -901,7 +901,7 @@ describe('writing out', () => {
   })
 })
 
-const PACK = join(__dirname, '..', 'src', 'firstParty', 'featured', 'data-tools')
+const PACK = join(__dirname, '..', 'packs', 'data-tools')
 const bytesOf = (text: string): Uint8Array => new TextEncoder().encode(text)
 const dataFile = (name: string, size = 100): ServiceFile => ({ name, type: '', size, url: `atelier-pack://data-tools/__atelier/opened/${'0'.repeat(32)}/${name}` })
 const ORDERS = 'id;name;price;when;paid;note\r\n1;Thee;1,50;2024-01-02;ja;=cmd\r\n2;Koffie;2,25;2024-02-03;nee;\r\n3;Koek;1;2024-03-01;ja;"two\nlines"\r\n'
@@ -1242,7 +1242,7 @@ describe('the service in the manifest', () => {
 })
 
 describe('words', () => {
-  const app = join(__dirname, '..', 'src', 'firstParty', 'featured', 'data-tools', 'app')
+  const app = join(__dirname, '..', 'packs', 'data-tools', 'app')
   const nl = i18n.TABLES.nl ?? {}
   // Format names read the same in Dutch.
   const SAME = new Set(['CSV', 'TSV', 'JSON', 'JSON Lines'])
@@ -1291,7 +1291,7 @@ describe('words', () => {
 })
 
 describe('the pack’s files', () => {
-  const root = join(__dirname, '..', 'src', 'firstParty', 'featured', 'data-tools')
+  const root = join(__dirname, '..', 'packs', 'data-tools')
   const files = (dir: string): string[] =>
     readdirSync(dir).flatMap((name) => {
       const path = join(dir, name)
@@ -1300,7 +1300,7 @@ describe('the pack’s files', () => {
 
   it('has the manifest Atelier ships', () => {
     const manifest = JSON.parse(readFileSync(join(root, 'atelier-pack.json'), 'utf8'))
-    expect(manifest).toMatchObject({ format: 'atelier-pack', manifestVersion: 2, id: 'data-tools', name: 'Data tools', version: '1.0.0', author: { name: '{brand}' } })
+    expect(manifest).toMatchObject({ format: 'atelier-pack', manifestVersion: 2, id: 'data-tools', name: 'Data tools', version: '1.0.0', author: { name: 'Atelier' } })
     expect(manifest.contributes.apps).toEqual([{ id: 'main', name: 'Data tools', root: 'app', entry: 'index.html', build: 'kit', kit: 1, kind: 'tool', icon: 'app/icon.svg' }])
     expect(manifest.contributes.openWith).toEqual([{ id: 'data', app: 'main', accept: ['text/csv', 'text/tab-separated-values', 'application/json', '.csv', '.tsv', '.json', '.jsonl', '.ndjson'] }])
     expect(manifest.permissions).toEqual({ sites: [], network: [], pageScripts: false, notifications: false, model: false, clipboard: true, files: true })

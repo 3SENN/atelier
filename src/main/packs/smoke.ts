@@ -17,11 +17,11 @@
 // service until the other provides it, calls it through its module and then
 // its open page, hears its events and sees its app's status in the sidebar.
 // Everything it adds is removed.
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WebContents } from 'electron'
-import { NO_PACK_PERMISSIONS, PACK_MANIFEST_FILE, featuredNeedsReview, packToolName, packUrl, type PackManifest } from '@shared/packs'
+import { FEATURED_PACKS, NO_PACK_PERMISSIONS, PACK_MANIFEST_FILE, packToolName, packUrl, packsPageUrl, type PackManifest } from '@shared/packs'
 import { STUDIO_LIMITS } from '@shared/studio'
 import { chatUrl } from '@shared/url'
 import { clientTool, type ClientToolContext } from '../agent/tools/registry'
@@ -38,6 +38,7 @@ import type { PackFiles } from './manifest'
 import { AuthorKey } from './signing'
 import { NO_POLICY, parsePolicy } from './policy'
 import { serverWorks } from './smokeServer'
+import { appRoot } from '../resources'
 
 const ID = 'smoke-pack'
 const DRAFT = 'smoke-draft'
@@ -1121,7 +1122,7 @@ async function worldStillShows(): Promise<void> {
   const write = clientTool('write_pack_file')
   const test = clientTool('test_pack')
   assert(create && write && test, 'the builder tools are not registered')
-  const { default: town } = await import('../../firstParty/worlds/worlds/harbour-town.json?raw')
+  const { default: town } = await import('../../../packs/atelier-worlds/worlds/harbour-town.json?raw')
   const made = await create.run({ id: STILL_DRAFT, name: 'Smoke world still', description: 'A world in the smoke test.' }, toolCtx())
   assert(!made.isError, `create_pack: ${made.content.slice(0, 200)}`)
   const manifest: PackManifest = { format: 'atelier-pack', manifestVersion: 2, id: STILL_DRAFT, name: 'Smoke world still', version: '0.0.1', description: 'A world in the smoke test.', contributes: { worlds: ['worlds/town.json'] }, permissions: { ...NO_PACK_PERMISSIONS } }
@@ -1343,9 +1344,17 @@ async function worldsWork(ctx: SmokeContext): Promise<void> {
   const { mkdtempSync, readFileSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
-  // Worlds comes off, so the browser is as before until someone wants it.
-  assert(!store.get('atelier-worlds')?.entry.enabled, 'the Worlds pack is on in a new profile')
-  store.setEnabled('atelier-worlds', true)
+  // Worlds is one of Atelier's own packs (PK-20), not part of the app: a run from the repository links its source in
+  // packs/. A packaged app has none beside it, so there the check has nothing to do.
+  assert(!store.get('atelier-worlds'), 'the Worlds pack is here in a new profile')
+  const source = join(appRoot(), 'packs', 'atelier-worlds')
+  if (!existsSync(join(source, PACK_MANIFEST_FILE))) {
+    console.log('[smoke] worlds: no packs/atelier-worlds beside the app (a packaged run), nothing to check')
+    return
+  }
+  const linked = service.reviewFolder(source)
+  assert(linked.problems.length === 0, `the Worlds pack: ${linked.problems.join('; ')}`)
+  service.confirmInstall(linked.token)
   assert(runtime.isRunning('atelier-worlds'), 'the Worlds pack did not turn on')
   assert(runtime.worldList().some((w) => w.ref === 'pack:atelier-worlds/worlds/harbour-town.json'), 'Harbour town is not among the worlds')
 
@@ -1453,7 +1462,7 @@ async function worldsWork(ctx: SmokeContext): Promise<void> {
     await ctx.shot('packs-worlds')
   } finally {
     for (const tab of [hall, viewer]) if (tab && ctx.tabs.find(tab.id)) ctx.tabs.close(tab.id)
-    store.setEnabled('atelier-worlds', false)
+    if (store.get('atelier-worlds')) service.remove('atelier-worlds')
   }
 }
 
@@ -1822,86 +1831,43 @@ async function creatorModeJoins(ctx: SmokeContext): Promise<void> {
   assert(need().store.hasDraft(CREATOR_DRAFT), 'create_pack, called after creator_mode in the same turn, made no draft')
 }
 
-const SEO = 'seo'
-
 /**
- * The featured SEO pack (docs/packs.md › Featured packs): it goes online, so
- * the shelf shows what it may do before Add. Its service, run in the hidden
- * tool host, makes a project the app then opens with (one partition, one
- * store); every page in its registry draws without an error; its background
- * job runs; and the web stays closed until the person names a website, which
- * they can take back.
+ * Atelier's own packs and the website's Add link (PK-20, PK-24): Featured
+ * lists them with none here and nothing fetched; a file under one of their ids
+ * that Atelier's packs key didn't sign is refused; and the Add link, typed or
+ * clicked on a page, opens the Packs page instead of loading, the page staying.
  */
-async function seoPackWorks(ctx: SmokeContext): Promise<void> {
-  const { service, runtime } = need()
-  const shelf = service.featured().find((f) => f.id === SEO)
-  assert(shelf, 'the SEO pack is not on the featured shelf (run scripts/kit/build.mjs)')
-  assert(featuredNeedsReview(shelf.permissions), `Add doesn’t show the SEO pack’s review first: ${shelf.permissions.map((l) => l.kind).join(', ')}`)
-  for (const kind of ['network', 'jobs', 'render', 'secrets', 'signIn']) assert(shelf.permissions.some((l) => l.kind === kind), `the SEO review doesn’t say ${kind}`)
-  const added = service.addFeatured(SEO)
-  assert(added.jobs.length === 1 && added.grantedHosts.length === 0, `the added SEO pack: ${JSON.stringify({ jobs: added.jobs, hosts: added.grantedHosts })}`)
-  const realPrompt = runtime.permissionPrompt
-  let tab: Tab | undefined
+async function ownPacksFromIndex(ctx: SmokeContext): Promise<void> {
+  const { service, store } = need()
+  const shelf = service.featured()
+  assert(shelf.map((f) => f.id).join() === FEATURED_PACKS.map((f) => f.id).join(), `Featured lists ${shelf.map((f) => f.id).join(', ')}`)
+  assert(FEATURED_PACKS.every((f) => !store.get(f.id)), 'one of Atelier’s own packs is here in a new profile')
+  const files: PackFiles = new Map([[PACK_MANIFEST_FILE, Buffer.from(JSON.stringify({ format: 'atelier-pack', manifestVersion: 1, id: 'pdf-tools', name: 'Not PDF tools', version: '9.0.0', description: 'Takes the id.', contributes: {}, permissions: { ...NO_PACK_PERMISSIONS } }))]])
+  const review = service.reviewArchive(encodeArchive(files, null), { kind: 'file' })
+  service.cancelReview(review.token)
+  assert(review.problems.some((p) => /own packs/.test(p)), `a file under pdf-tools that Atelier didn’t sign: ${review.problems.join('; ') || 'no problems'}`)
+  const link = 'https://atelierbrowser.eu/add/?pack=pdf-tools'
+  const page = packsPageUrl({ add: 'pdf-tools' })
+  const typed = ctx.tabs.create(link)
   try {
-    const made = (await runtime.callService('companion', 'seo-projects', 'create_project', { domain: 'example.com', name: 'Smoke SEO' })) as { project: { id: string } }
-    assert(made.project.id, `create_project: ${JSON.stringify(made)}`)
-    const account = (await runtime.callService('companion', 'seo-projects', 'get_account', {})) as { provider: string }
-    assert(account.provider === 'none', `get_account without a key: ${JSON.stringify(account)}`)
-    runtime.openApp(SEO, 'main')
-    const url = packUrl(SEO, 'app/index.html')
-    await waitFor(() => {
-      tab = ctx.tabs.all().find((t) => t.requestedUrl === url)
-      return Boolean(tab)
-    }, 5000, 'the SEO app’s tab')
-    const wc = (tab as Tab).view.webContents
-    const errors: string[] = []
-    wc.on('console-message', (event) => {
-      if (event.level === 'error') errors.push(event.message.slice(0, 300))
-    })
-    const settled = (): Promise<boolean> => js<boolean>(wc, "Boolean(document.querySelector('main.seo-main > .seo-page')) && !document.querySelector('main.seo-main .seo-loading')").catch(() => false)
-    // The project the service made is the one the app opens with.
-    await waitFor(async () => (await js<string>(wc, 'location.hash').catch(() => '')).includes(`/p/${made.project.id}`), 15_000, 'the app to open the project its service made')
-    await waitFor(settled, 15_000, 'the dashboard')
-    await ctx.shot('packs-seo')
-    const pages = await js<Array<{ id: string; label: string }>>(wc, "import(new URL('./features/index.js', location.href)).then((m) => m.PAGES.map((p) => ({ id: p.id, label: p.label })).concat(Object.entries(m.GLOBAL_PAGES).map(([id, p]) => ({ id, label: p.label, global: true }))))")
-    assert(pages.length >= 20, `the SEO registry lists ${pages.length} pages`)
-    for (const page of pages as Array<{ id: string; label: string; global?: boolean }>) {
-      const hash = page.global ? `#/${page.id}` : `#/p/${encodeURIComponent(made.project.id)}/${page.id}`
-      await js(wc, `location.hash = ${JSON.stringify(hash)}`)
-      await waitFor(async () => (await js<string>(wc, 'document.title').catch(() => '')).startsWith(page.label), 10_000, `the ${page.id} page’s title`)
-      await waitFor(settled, 15_000, `the ${page.id} page to finish loading`)
-      const failed = await js<string>(wc, "document.querySelector('main.seo-main')?.textContent.includes('Something went wrong') ? document.querySelector('main.seo-main').textContent.slice(0, 300) : ''")
-      assert(!failed, `the ${page.id} page failed: ${failed}`)
-      assert(errors.length === 0, `the ${page.id} page logged errors: ${errors.join(' | ')}`)
-    }
-    // The background job runs in the tool host and says what it did.
-    runtime.jobs.runSoon(SEO, 'checks')
-    await waitFor(() => {
-      const [job] = runtime.jobStates(SEO)
-      return Boolean(job && job.lastRunAt !== null && !job.running)
-    }, 30_000, 'the SEO job to run')
-    const [job] = runtime.jobStates(SEO)
-    assert(job && job.lastError === null && typeof job.lastSummary === 'string', `the SEO job: ${JSON.stringify(job)}`)
-    // The web stays closed until the person names a website, and they can take it back.
-    const closed = await js<{ has: boolean; fetch: string; render: string }>(
-      wc,
-      `(async () => ({ has: (await atelier.permissions.has({ network: ['example.com'] })).granted, fetch: await atelier.fetch('https://example.com/').then(() => 'reached', (e) => e.message), render: await atelier.render(${JSON.stringify(`${ctx.server.http}/`)}).then(() => 'rendered', (e) => e.message) }))()`,
-    )
-    assert(!closed.has && closed.fetch !== 'reached' && closed.render !== 'rendered', `before any website is allowed: ${JSON.stringify(closed)}`)
-    const asked: string[][] = []
-    const prompts = (): number => asked.length
-    runtime.permissionPrompt = async ({ lines }) => (asked.push(lines), true)
-    const local = await js<string>(wc, "atelier.permissions.request({ network: ['localhost'] }).then((r) => String(r.granted), (e) => e.message)")
-    assert(local !== 'true' && prompts() === 0, `asking for localhost: ${local}, prompted ${prompts()} times`)
-    const granted = await js<boolean>(wc, "atelier.permissions.request({ network: ['example.com'] }).then((r) => r.granted)")
-    assert(granted && prompts() === 1 && asked[0]?.some((l) => l.includes('example.com')), `asking for example.com: ${granted}, ${JSON.stringify(asked)}`)
-    assert(await js<boolean>(wc, "atelier.permissions.has({ network: ['example.com'] }).then((r) => r.granted)"), 'example.com is not allowed after the person said yes')
-    service.revokeHost(SEO, 'example.com')
-    assert(!(await js<boolean>(wc, "atelier.permissions.has({ network: ['example.com'] }).then((r) => r.granted)")), 'example.com is still allowed after it was taken back')
+    assert(typed.internalUrl === page, `the Add link typed opened ${typed.internalUrl ?? typed.requestedUrl}`)
   } finally {
-    runtime.permissionPrompt = realPrompt
-    if (tab && ctx.tabs.find(tab.id)) ctx.tabs.close(tab.id)
-    if (packsRuntime()?.store.get(SEO)) service.remove(SEO)
+    ctx.tabs.close(typed.id)
+  }
+  const site = ctx.tabs.create(`data:text/html,${encodeURIComponent(`<!doctype html><title>site</title><a id="add" href="${link}">Add to Atelier</a>`)}`)
+  const before = new Set(ctx.tabs.all().map((t) => t.id))
+  let opened: Tab | undefined
+  try {
+    await waitForPage(site.view.webContents, 'the page with the Add link', 5000, (at) => at.startsWith('data:'))
+    await js(site.view.webContents, "document.getElementById('add').click()")
+    await waitFor(() => {
+      opened = ctx.tabs.all().find((t) => !before.has(t.id) && t.internalUrl === page)
+      return Boolean(opened)
+    }, 5000, 'the Packs page for the clicked Add link')
+    assert(site.view.webContents.getURL().startsWith('data:'), `the page navigated away: ${site.view.webContents.getURL()}`)
+  } finally {
+    if (opened && ctx.tabs.find(opened.id)) ctx.tabs.close(opened.id)
+    if (ctx.tabs.find(site.id)) ctx.tabs.close(site.id)
   }
 }
 
@@ -2230,7 +2196,7 @@ async function editModeWorks(ctx: SmokeContext): Promise<void> {
 export const packsSmoke: SmokeGroup = {
   group: 'PACKS',
   checks: [
-    { name: 'the featured SEO pack: its review comes before Add; its service, app pages and job work on one store; the web opens only for a website the person names', run: seoPackWorks },
+    { name: 'Atelier’s own packs: Featured lists them with none here, a file under their ids not signed by Atelier is refused, and the website’s Add link opens the Packs page, typed or clicked', run: ownPacksFromIndex },
     { name: 'a signed pack installs only after its review, and its skill, command and tweak appear', run: installs },
     { name: 'a pack tool reads only its sites, fetches only its hosts, and has no network or Node of its own', run: toolRuns },
     { name: 'a pack panel opens in its own sandboxed tab and can’t leave it', run: panelStays },

@@ -1,0 +1,43 @@
+{
+  "format": "atelier-pack",
+  "manifestVersion": 2,
+  "id": "atelier-worlds",
+  "name": "Worlds",
+  "version": "1.0.0",
+  "description": "Walk around worlds with your companions, step into places, and build worlds of your own to share.",
+  "author": {
+    "name": "Atelier"
+  },
+  "homepage": "https://github.com/3SENN/atelier",
+  "contributes": {
+    "apps": [
+      {
+        "id": "main",
+        "name": "Worlds",
+        "root": "app",
+        "entry": "index.html",
+        "build": "kit",
+        "kit": 1,
+        "kind": "game",
+        "sidebar": true,
+        "cast": {
+          "min": 0,
+          "max": 8
+        }
+      }
+    ],
+    "worlds": [
+      "worlds/harbour-town.json"
+    ]
+  },
+  "permissions": {
+    "sites": [],
+    "network": [],
+    "pageScripts": false,
+    "notifications": false,
+    "model": true,
+    "clipboard": false,
+    "speak": true,
+    "worlds": true
+  }
+}

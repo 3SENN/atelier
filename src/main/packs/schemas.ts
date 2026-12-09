@@ -78,6 +78,8 @@ export const PACKS_SCHEMAS: SchemaMap<PacksServices> = {
     browse: z.tuple([]),
     featured: z.tuple([]),
     addFeatured: z.tuple([id]),
+    reviewListed: z.tuple([id]),
+    dismissMoved: z.tuple([id]),
     browseImage: z.tuple([z.string().min(8).max(2048), id]),
     findInBrowse: z.tuple([id]),
     clearLog: z.tuple([id]),

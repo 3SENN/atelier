@@ -1,0 +1,152 @@
+{
+  "format": "atelier-pack",
+  "manifestVersion": 2,
+  "id": "pdf-tools",
+  "name": "PDF tools",
+  "version": "1.0.0",
+  "description": "Merge, split, reorder and turn PDF pages, take pages out, make a PDF from pictures and save pages as pictures. Everything happens on this computer: nothing is uploaded.",
+  "author": { "name": "Atelier" },
+  "homepage": "https://github.com/3SENN/atelier",
+  "contributes": {
+    "apps": [
+      {
+        "id": "main",
+        "name": "PDF tools",
+        "root": "app",
+        "entry": "index.html",
+        "build": "kit",
+        "kit": 1,
+        "kind": "tool",
+        "icon": "app/icon.svg"
+      }
+    ],
+    "openWith": [
+      {
+        "id": "pdfs",
+        "app": "main",
+        "accept": ["application/pdf", ".pdf"]
+      },
+      {
+        "id": "pictures",
+        "app": "main",
+        "accept": ["image/png", "image/jpeg", ".png", ".jpg", ".jpeg"]
+      }
+    ]
+  },
+  "permissions": {
+    "sites": [],
+    "network": [],
+    "pageScripts": false,
+    "notifications": false,
+    "model": false,
+    "clipboard": false,
+    "files": true
+  },
+  "provides": [
+    {
+      "service": "pdf-tools",
+      "description": "Merges, splits, takes pages out of, turns and tidies PDFs, and makes a PDF from PNG and JPEG pictures, on this computer with nothing uploaded. Up to 100 MB of files per call.",
+      "agent": true,
+      "module": "svc/pdf.js",
+      "methods": {
+        "merge": {
+          "description": "Puts PDFs together into one PDF: every page of each, in the order the files are given; a PNG or JPEG picture becomes a page. The title, author and dates are left out unless keepInfo is true. Up to 100 MB of files per call, which takes at most about 30 seconds. Answers { file, pages }.",
+          "input": {
+            "type": "object",
+            "properties": {
+              "files": {
+                "type": "array",
+                "description": "The files, in the order their pages should come.",
+                "minItems": 1,
+                "maxItems": 50,
+                "items": { "type": "object", "x-atelier-file": true, "description": "A PDF, or a PNG or JPEG picture." }
+              },
+              "keepInfo": { "type": "boolean", "description": "Keep the first PDF's title, author and other document details. Off when left out." }
+            },
+            "required": ["files"],
+            "additionalProperties": false
+          }
+        },
+        "extract": {
+          "description": "Takes some pages out of a PDF as a new PDF, in the order written (\"3-5\", \"1, 4, 9-\"), and leaves the original as it is. Up to 100 MB of files per call, which takes at most about 30 seconds. Answers { file, pages }.",
+          "input": {
+            "type": "object",
+            "properties": {
+              "file": { "type": "object", "x-atelier-file": true, "description": "A PDF." },
+              "pages": { "type": "string", "minLength": 1, "maxLength": 500, "description": "The pages, counting from 1: \"3-5\", \"1-3, 7\", \"8-\" for 8 to the end, \"5-3\" for backwards." },
+              "keepInfo": { "type": "boolean", "description": "Keep the PDF's title, author and other document details. Off when left out." }
+            },
+            "required": ["file", "pages"],
+            "additionalProperties": false
+          }
+        },
+        "split": {
+          "description": "Splits a PDF into several: one PDF per range of \"1-3, 4-8\", or one per page when ranges is left out. At most 50 files. Up to 100 MB of files per call, which takes at most about 30 seconds. Answers { files, ranges }, with notIncluded naming the pages in no range.",
+          "input": {
+            "type": "object",
+            "properties": {
+              "file": { "type": "object", "x-atelier-file": true, "description": "A PDF." },
+              "ranges": { "type": "string", "maxLength": 500, "description": "One PDF per range, counting from 1: \"1-3, 4-8, 9-\". Leave out for one PDF per page." },
+              "keepInfo": { "type": "boolean", "description": "Keep the PDF's title, author and other document details. Off when left out." }
+            },
+            "required": ["file"],
+            "additionalProperties": false
+          }
+        },
+        "rotate": {
+          "description": "Turns pages of a PDF clockwise, every page or the ones given, and keeps everything else in the file (bookmarks, forms, details) as it was. Up to 100 MB of files per call, which takes at most about 30 seconds. Answers { file, pages, turned }.",
+          "input": {
+            "type": "object",
+            "properties": {
+              "file": { "type": "object", "x-atelier-file": true, "description": "A PDF." },
+              "degrees": { "type": "integer", "enum": [90, 180, 270], "description": "How far to turn, clockwise: 90 (a quarter turn right), 180 or 270 (a quarter turn left)." },
+              "pages": { "type": "string", "maxLength": 500, "description": "The pages to turn, counting from 1: \"2, 4\", \"1-3\". Leave out to turn every page." }
+            },
+            "required": ["file", "degrees"],
+            "additionalProperties": false
+          }
+        },
+        "imagesToPdf": {
+          "description": "Makes one PDF from PNG and JPEG pictures, a page each in the order given, each the right way up and at most A4. Photos lose where and when they were taken unless keepInfo is true. Up to 50 pictures and 100 MB of files per call, which takes at most about 30 seconds. Answers { file, pages }.",
+          "input": {
+            "type": "object",
+            "properties": {
+              "files": {
+                "type": "array",
+                "description": "The pictures, in the order the pages should come (at most 50: Atelier hands an app at most 50 files in one call).",
+                "minItems": 1,
+                "maxItems": 50,
+                "items": { "type": "object", "x-atelier-file": true, "description": "A PNG or JPEG picture." }
+              },
+              "keepInfo": { "type": "boolean", "description": "Keep what the photos say about themselves (camera, place, time). Off when left out." }
+            },
+            "required": ["files"],
+            "additionalProperties": false
+          }
+        },
+        "info": {
+          "description": "Reads what a PDF says about itself, without changing it. Dates are ISO 8601 and details it lacks are null; a protected PDF gives only encrypted and, when it can, pages. Up to 100 MB of files per call, which takes at most about 30 seconds. Answers { pages, title, author, subject, producer, created, modified, encrypted }.",
+          "input": {
+            "type": "object",
+            "properties": {
+              "file": { "type": "object", "x-atelier-file": true, "description": "A PDF." }
+            },
+            "required": ["file"],
+            "additionalProperties": false
+          }
+        },
+        "removeInfo": {
+          "description": "Removes a PDF's document details (title, author, subject, keywords, the programs that made it, dates) and its metadata, keeping the pages, bookmarks and forms as they were. Up to 100 MB of files per call, which takes at most about 30 seconds. Answers { file, pages }.",
+          "input": {
+            "type": "object",
+            "properties": {
+              "file": { "type": "object", "x-atelier-file": true, "description": "A PDF." }
+            },
+            "required": ["file"],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  ]
+}

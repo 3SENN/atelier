@@ -9,13 +9,13 @@
 // beyond what shows (PT-02); a pack app that declares openWith is offered for a
 // CSV next to the browser's viewer, gets the file through atelier.files.onOpen,
 // in its tab, and more while it's open, with the browser's accent and mode on
-// its page (PK-19, PK-21); the featured packs add with one click, load from
-// their folder and go back to Featured when removed (PK-20).
-import { mkdtempSync, writeFileSync } from 'node:fs'
+// its page (PK-19, PK-21); Atelier's own file tools, linked from packs/, open
+// their files and serve the companion (PK-20, PK-22).
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { nativeImage, type WebContents } from 'electron'
-import { FEATURED_PACKS, NO_PACK_PERMISSIONS, PACK_MANIFEST_FILE, packUrl, type PackManifest } from '@shared/packs'
+import { NO_PACK_PERMISSIONS, PACK_MANIFEST_FILE, packUrl, type PackManifest } from '@shared/packs'
 import { sniffImageType } from '@shared/pageTools'
 import { hasExif, hasGps } from '../intake/exif'
 import { sharedPreprocessor } from '../intake/preprocess'
@@ -29,6 +29,7 @@ import { assert, waitFor } from '../smokeKit'
 import { waitForPage } from '../smokeLoad'
 import type { Tab } from '../tabs'
 import { captureFullPage } from './capture'
+import { appRoot } from '../resources'
 
 const OPENER_ID = 'smoke-opener'
 const js = <T>(wc: WebContents, code: string): Promise<T> => wc.executeJavaScript(code, true) as Promise<T>
@@ -145,7 +146,7 @@ async function opensWith(ctx: SmokeContext): Promise<void> {
   await waitFor(() => !openWithTargets([{ name: 'scores.csv', type: 'text/csv' }]).some((t) => t.id.startsWith(`pack:${OPENER_ID}/`)), 2000, 'a removed pack to stop being offered')
 }
 
-/** A featured pack's app gets a file through Open with and shows it: a picture converted in its worker, a CSV as a table. */
+/** One of Atelier's file tools gets a file through Open with and shows it: a picture converted in its worker, a CSV as a table. */
 async function opensItsFile(ctx: SmokeContext, id: string): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), `atelier-smoke-${id}-`))
   const isData = id === 'data-tools'
@@ -195,7 +196,7 @@ async function opensItsFile(ctx: SmokeContext, id: string): Promise<void> {
   assert(worker === 'ok', 'a module worker does not load in a pack app’s origin')
 }
 
-/** A featured pack's service, as the companion calls it (PK-22): a file in through a ref, files and answers back. */
+/** One of Atelier's file tools' services, as the companion calls it (PK-22): a file in through a ref, files and answers back. */
 async function servesTheCompanion(id: string): Promise<void> {
   const { runtime } = need()
   const delivered: Array<{ name: string; type: string; bytes: Uint8Array }> = []
@@ -251,29 +252,31 @@ async function servesTheCompanion(id: string): Promise<void> {
   }
 }
 
-async function featuredAdd(ctx: SmokeContext): Promise<void> {
-  const { service, runtime, store } = need()
-  // The file tools; the SEO pack goes online and has its own check (packs/smoke.ts).
-  const tools = new Set(FEATURED_PACKS.filter((p) => p.category === 'tools').map((p) => p.id))
-  const featured = service.featured().filter((f) => tools.has(f.id))
-  assert(featured.length === tools.size, `the featured file tools are missing (out/featured): ${featured.map((f) => f.id).join(', ')}`)
-  for (const f of featured) {
-    assert(!f.added && !store.get(f.id), `${f.id} was added before anyone asked`)
-    const summary = service.addFeatured(f.id)
-    try {
-      assert(summary.featured && summary.enabled && summary.problems.length === 0, `${f.id} didn’t load cleanly: ${summary.problems.join('; ')}`)
-      await waitFor(() => runtime.isRunning(f.id), 5000, `${f.id} to run`)
-      assert(service.featured().find((x) => x.id === f.id)?.added === true, `${f.id} doesn’t read as added`)
-      assert(store.file(f.id, 'app/index.html') === null && store.diskPath(f.id, 'app/index.html') !== null, `${f.id}’s app files are held in memory`)
-      const sample = f.id === 'data-tools' ? { name: 'a.csv', type: 'text/csv' } : f.id === 'pdf-tools' ? { name: 'a.pdf', type: 'application/pdf' } : { name: 'a.png', type: 'image/png' }
-      assert(f.opens.length > 0 && openWithTargets([sample]).some((t) => t.id.startsWith(`pack:${f.id}/`)), `${f.id} isn’t offered for its files`)
-      await opensItsFile(ctx, f.id)
-      await servesTheCompanion(f.id)
-    } finally {
-      for (const t of ctx.tabs.all()) if (t.requestedUrl.startsWith(`atelier-pack://${f.id}/`)) ctx.tabs.close(t.id)
-      service.remove(f.id)
+/**
+ * Atelier's own file tools (PK-20), from their source in packs/: they open their files and serve the companion.
+ * They aren't part of the app, so a packaged run (no packs/ beside it) has nothing to check here.
+ */
+async function ownFileTools(ctx: SmokeContext): Promise<void> {
+  const { service, runtime } = need()
+  for (const id of ['image-tools', 'data-tools', 'pdf-tools']) {
+    const source = join(appRoot(), 'packs', id)
+    if (!existsSync(join(source, PACK_MANIFEST_FILE))) {
+      console.log(`[smoke] page tools: no packs/${id} beside the app (a packaged run), nothing to check`)
+      return
     }
-    assert(service.featured().find((x) => x.id === f.id)?.added === false, `${f.id} didn’t go back to Featured`)
+    const review = service.reviewFolder(source)
+    assert(review.problems.length === 0, `${id}: ${review.problems.join('; ')}`)
+    service.confirmInstall(review.token)
+    try {
+      await waitFor(() => runtime.isRunning(id), 5000, `${id} to run`)
+      const sample = id === 'data-tools' ? { name: 'a.csv', type: 'text/csv' } : id === 'pdf-tools' ? { name: 'a.pdf', type: 'application/pdf' } : { name: 'a.png', type: 'image/png' }
+      assert(openWithTargets([sample]).some((t) => t.id.startsWith(`pack:${id}/`)), `${id} isn’t offered for its files`)
+      await opensItsFile(ctx, id)
+      await servesTheCompanion(id)
+    } finally {
+      for (const t of ctx.tabs.all()) if (t.requestedUrl.startsWith(`atelier-pack://${id}/`)) ctx.tabs.close(t.id)
+      service.remove(id)
+    }
   }
 }
 
@@ -399,7 +402,7 @@ export const pageToolsSmoke: SmokeGroup = {
     { name: 'Save image as converts in the sandboxed renderer to WebP, PNG and JPEG, without the picture’s metadata', run: () => convertsPictures() },
     { name: 'a full-page screenshot reaches past what the tab shows', run: (ctx) => capturesWholePage(ctx) },
     { name: 'Open with: a pack app is offered after the viewer, gets the file in its tab and more while open, with the browser’s look', run: (ctx) => opensWith(ctx) },
-    { name: 'featured packs add with one click, load from their folder, open their files (a picture converted in a worker, a CSV as a table, a PDF’s pages drawn), serve the companion (convert pictures, describe and convert a CSV, merge PDFs) and go back to Featured when removed', run: (ctx) => featuredAdd(ctx) },
+    { name: 'Atelier’s own file tools open their files (a picture converted in a worker, a CSV as a table, a PDF’s pages drawn) and serve the companion (convert pictures, describe and convert a CSV, merge PDFs)', run: (ctx) => ownFileTools(ctx) },
     { name: 'files through services: a service takes a file and hands one back, to the companion and to another pack, and a caller that can’t take files can’t send them', run: () => filesThroughServices() },
   ],
   shots: [],
