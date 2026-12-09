@@ -7,7 +7,7 @@
 // manifest first; a text file opens for editing, a picture shows. An edit
 // by hand is a change like the companion's (by "You"), and the companion
 // hears of it on its next turn.
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactElement } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactElement } from 'react'
 import { FilePlus2, FileText, FileImage, File as FileIcon, MoreHorizontal, Upload } from 'lucide-react'
 import { PACK_MANIFEST_FILE } from '@shared/packs'
 import type { StudioDraftView, StudioFileEntry } from '@shared/studio'
@@ -15,6 +15,7 @@ import { call, errorText, formatBytes } from '../api'
 import { useT } from '../i18n/useT'
 import { Button, EmptyState, IconButton, InlineRename, SkeletonRows, cx, isMac, showMenu, toast, useConfirm } from '../ui'
 import { useStudioData } from './useStudio'
+import { moveUnsavedEdit, setUnsavedEdit, subscribeUnsaved, unsavedEdit, unsavedPaths, unsavedVersion } from './unsaved'
 
 const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif|ico|bmp)$/i
 
@@ -31,12 +32,15 @@ export function StudioFiles({ view, focus }: { view: StudioDraftView; focus: str
   const [selected, setSelected] = useState<string | null>(focus)
   const [creating, setCreating] = useState(false)
   const files = list.data ?? []
+  // Edits not saved yet outlive this view (another file, another section, the sheet closed).
+  useSyncExternalStore(subscribeUnsaved, unsavedVersion)
+  const unsaved = new Set(unsavedPaths(view.id))
 
-  // The picked file went (deleted or moved): show the first one instead.
+  // The picked file went (deleted or moved): show the first one instead, unless what you typed in it isn't saved.
   useEffect(() => {
     if (!list.data) return
-    if (!selected || !list.data.some((f) => f.path === selected)) setSelected(list.data[0]?.path ?? null)
-  }, [list.data, selected])
+    if (!selected || (!list.data.some((f) => f.path === selected) && !unsavedEdit(view.id, selected))) setSelected(list.data[0]?.path ?? null)
+  }, [list.data, selected, view.id])
 
   const add = async (): Promise<void> => {
     try {
@@ -86,6 +90,7 @@ export function StudioFiles({ view, focus }: { view: StudioDraftView; focus: str
                       {folder && <span className="studio-file__folder">{folder}/</span>}
                       {f.path.slice(folder ? folder.length + 1 : 0)}
                     </span>
+                    {unsaved.has(f.path) && <span className="studio-unsaved">{t('studio.files.unsaved')}</span>}
                   </button>
                 </li>
               )
@@ -94,7 +99,15 @@ export function StudioFiles({ view, focus }: { view: StudioDraftView; focus: str
         )}
         {list.data && <p className="studio-foot">{t('studio.files.count', { count: files.length })}</p>}
       </div>
-      <div className="studio-split__main">{selected ? <FileView key={selected} draftId={view.id} path={selected} onMoved={setSelected} /> : <EmptyState compact title={t('studio.files.pick')} />}</div>
+      <div className="studio-split__main">{selected ? <FileView
+            key={selected}
+            draftId={view.id}
+            path={selected}
+            onMoved={(next) => {
+              moveUnsavedEdit(view.id, selected, next)
+              setSelected(next)
+            }}
+          /> : <EmptyState compact title={t('studio.files.pick')} />}</div>
     </div>
   )
 }
@@ -141,21 +154,28 @@ function FileView({ draftId, path, onMoved }: { draftId: string; path: string; o
   const t = useT()
   const confirm = useConfirm()
   const file = useStudioData(draftId, (id) => call('studio', 'readFile', id, path), [path])
-  // What you typed, and the version it started from (to see the file changed meanwhile).
-  const [edit, setEdit] = useState<{ base: string; text: string } | null>(null)
+  // What you typed, and the version it started from (to see the file changed meanwhile), kept outside this view.
+  useSyncExternalStore(subscribeUnsaved, unsavedVersion)
+  const edit = unsavedEdit(draftId, path)
+  const setEdit = (next: { base: string; text: string } | null): void => setUnsavedEdit(draftId, path, next)
   const [saving, setSaving] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const data = file.data
   const dirty = edit !== null && edit.text !== edit.base
-  const stale = dirty && data?.text != null && data.text !== edit.base
+  // Gone from the draft: what you typed still shows, and Save puts it back.
+  const gone = dirty && file.error !== null
+  const stale = dirty && !gone && data !== null && data.text !== edit.base
 
   const save = async (): Promise<void> => {
     if (!edit || saving) return
     setSaving(true)
     try {
-      await call('studio', 'writeFile', draftId, path, edit.text)
+      const sent = edit.text
+      await call('studio', 'writeFile', draftId, path, sent)
       await file.reload()
-      setEdit(null)
+      // Typed on while it saved: that stays, as an edit of the saved version.
+      const now = unsavedEdit(draftId, path)
+      setEdit(now && now.text !== sent ? { base: sent, text: now.text } : null)
       toast.show({ message: t('studio.files.saved') })
     } catch (err) {
       toast.show({ tone: 'error', message: errorText(err) })
@@ -174,7 +194,10 @@ function FileView({ draftId, path, onMoved }: { draftId: string; path: string; o
     )
     if (choice === 'rename') setRenaming(true)
     else if (choice === 'delete' && (await confirm({ title: t('studio.files.deleteTitle', { path }), message: t('studio.files.deleteMessage'), destructive: true }))) {
-      await call('studio', 'deleteFile', draftId, path).catch((err: unknown) => toast.show({ tone: 'error', message: errorText(err) }))
+      await call('studio', 'deleteFile', draftId, path).then(
+        () => setEdit(null),
+        (err: unknown) => toast.show({ tone: 'error', message: errorText(err) }),
+      )
     }
   }
 
@@ -204,6 +227,11 @@ function FileView({ draftId, path, onMoved }: { draftId: string; path: string; o
         <IconButton size="sm" label={t('studio.files.more', { path })} icon={<MoreHorizontal />} aria-haspopup="menu" onClick={(e) => void more(e.currentTarget)} />
       </div>
       {path === PACK_MANIFEST_FILE && <p className="studio-muted studio-small">{t('studio.files.manifestHint')}</p>}
+      {gone && (
+        <div className="studio-note" role="status">
+          <span>{t('studio.files.goneMeanwhile')}</span>
+        </div>
+      )}
       {stale && (
         <div className="studio-note" role="status">
           <span>{t('studio.files.changedMeanwhile')}</span>
@@ -212,21 +240,19 @@ function FileView({ draftId, path, onMoved }: { draftId: string; path: string; o
           </Button>
         </div>
       )}
-      {file.error && !data ? (
+      {file.error && !data && !dirty ? (
         <p className="studio-error">{file.error}</p>
-      ) : !data ? (
+      ) : !data && !dirty ? (
         <SkeletonRows rows={8} />
-      ) : data.text !== null ? (
+      ) : dirty || data?.text != null ? (
         <>
           <CodeEditor
             label={t('studio.files.editor', { path })}
-            value={edit ? edit.text : data.text}
-            onChange={(text) =>
-              setEdit((e) => {
-                const base = e?.base ?? data.text ?? ''
-                return text === base ? null : { base, text }
-              })
-            }
+            value={edit ? edit.text : (data?.text ?? '')}
+            onChange={(text) => {
+              const base = edit?.base ?? data?.text ?? ''
+              setEdit(text === base ? null : { base, text })
+            }}
             onSave={() => void save()}
           />
           <div className="studio-file-view__foot">
@@ -238,12 +264,12 @@ function FileView({ draftId, path, onMoved }: { draftId: string; path: string; o
             </Button>
           </div>
         </>
-      ) : data.image ? (
+      ) : data?.image ? (
         <div className="studio-image">
           <img src={data.image} alt={path} />
         </div>
       ) : (
-        <EmptyState compact title={data.bytes > 1024 * 1024 ? t('studio.files.tooBig') : t('studio.files.notText')} description={formatBytes(data.bytes)} />
+        <EmptyState compact title={(data?.bytes ?? 0) > 1024 * 1024 ? t('studio.files.tooBig') : t('studio.files.notText')} description={formatBytes(data?.bytes ?? 0)} />
       )}
     </div>
   )

@@ -54,6 +54,7 @@ export const studio = {
   'studio.files.saved': 'Saved. The app reloads with it.',
   'studio.files.unsaved': 'Not saved',
   'studio.files.changedMeanwhile': 'This file changed while you were editing it. Saving replaces that version with yours.',
+  'studio.files.goneMeanwhile': 'This file is no longer in the draft. Save puts your version back.',
   'studio.files.loadNew': 'Load the new version',
   'studio.files.notText': 'This file isn’t text, so it can’t be edited here.',
   'studio.files.tooBig': 'This file is too big to edit here.',

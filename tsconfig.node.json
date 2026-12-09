@@ -27,6 +27,7 @@
     "src/renderer/src/agentLog.ts",
     "src/renderer/src/pageInset.ts",
     "src/renderer/src/packs/logic.ts",
+    "src/renderer/src/studio/unsaved.ts",
     "src/renderer/src/apps/launcherLogic.ts",
     "src/renderer/src/meetings/logic.ts",
     "src/renderer/src/companion/animator.ts",

@@ -93,7 +93,10 @@ required connections that aren't set (see *Connections*).
   (⌘S or Ctrl+S) and **Discard edits**. A save is a change in the history, marked *You*. A
   manifest that isn't JSON is refused before it is saved.
 - When the file changes while you edit it (the companion wrote it), a note says so and offers
-  **Load the new version**; saving replaces that version with yours.
+  **Load the new version**; saving replaces that version with yours. When it is gone from the
+  draft, a note says so, and saving puts your version back.
+- What you typed and haven't saved stays when you pick another file or section, or close the
+  sheet: the file is marked *Not saved* in the list and opens again with your edit.
 - Pictures show as themselves. Other files say they can't be edited here.
 - **New file** (a path, such as `app/help.html`), **Add files…** (pictures, sound and fonts, into
   the picked file's folder, with names a pack can hold and never over a file that's there),

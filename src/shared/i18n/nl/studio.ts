@@ -52,6 +52,7 @@ export const studio = {
   'studio.files.saved': 'Opgeslagen. De app laadt opnieuw.',
   'studio.files.unsaved': 'Niet opgeslagen',
   'studio.files.changedMeanwhile': 'Dit bestand is gewijzigd terwijl je het bewerkte. Opslaan vervangt die versie door de jouwe.',
+  'studio.files.goneMeanwhile': 'Dit bestand staat niet meer in het concept. Opslaan zet jouw versie terug.',
   'studio.files.loadNew': 'Nieuwe versie laden',
   'studio.files.notText': 'Dit bestand is geen tekst, dus je kunt het hier niet bewerken.',
   'studio.files.tooBig': 'Dit bestand is te groot om hier te bewerken.',
