@@ -351,6 +351,8 @@ export class PacksRuntime {
       source: {
         file: (packId, path, mode) => (isTrial(mode) ? (this.#trialRun(packId, mode)?.files.get(path) ?? null) : this.isRunning(packId) ? this.#store.file(packId, path) : null),
         disk: (packId, path, mode) => (mode === 'installed' && this.isRunning(packId) ? this.#store.diskPath(packId, path) : null),
+        // Every file's path, for the class names a React app's Tailwind is built from (compile.ts).
+        list: (packId, mode) => (isTrial(mode) ? [...(this.#trialRun(packId, mode)?.files.keys() ?? [])] : this.isRunning(packId) ? this.#store.fileSizes(packId).map((f) => f.path) : []),
         // Its own files, and those of the asset packs filling its slots, which are served inside its origin.
         verified: (packId) => {
           const ids = [packId, ...Object.values(this.#store.get(packId)?.entry.assets ?? {}).map((choice) => choice.split('/')[0] ?? '')]
@@ -425,6 +427,17 @@ export class PacksRuntime {
       hasFolder: (packId, mode, root) => {
         const paths = isTrial(mode) ? [...(this.#trialRun(packId, mode)?.files.keys() ?? [])] : this.#store.fileSizes(packId).map((f) => f.path)
         return paths.some((p) => p.startsWith(`${root}/`))
+      },
+      // A React app's phone pages are compiled as its own pages are (compile.ts).
+      react: {
+        list: (packId, mode) => (isTrial(mode) ? [...(this.#trialRun(packId, mode)?.files.keys() ?? [])] : this.isRunning(packId) ? this.#store.fileSizes(packId).map((f) => f.path) : []),
+        kit: (path) => {
+          const rel = safeRelativePath(path)
+          if (!rel) return null
+          const full = resolve(kitRoot(), ...rel.split('/'))
+          return full.startsWith(resolve(kitRoot()) + sep) ? full : null
+        },
+        importMap: (major) => kitImportMap(major),
       },
       kitFile: (rel) => {
         const safe = safeRelativePath(rel)

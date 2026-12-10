@@ -9,11 +9,12 @@
 // Save. It never waits on you, so it works in any chat but a private one
 // (an app outlives the chat). APP-UI: the model builds with Atelier UI (the
 // design notes ride in the description), and the result shows it the draft
-// in light and dark with the design problems the check found.
+// in light and dark with the design problems the check found in the rendered
+// page and in its own CSS, each with where it is and the fix.
 import { BRAND_NAME } from '@shared/branding'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { APP_DESIGN_NOTES, lintAppDesign } from '@shared/appDesign'
+import { APP_DESIGN_NOTES, designFindingsOut, lintAppSource, mergeDesignFindings } from '@shared/appDesign'
 import { APP_HTML_MAX, validateAppHtml, type AppSummary } from '@shared/apps'
 import { isFlagOn } from '@shared/flags'
 import { registerClientTool, type ClientTool } from '../agent/tools/registry'
@@ -70,8 +71,10 @@ export function registerAppTools(deps: AppToolDeps): void {
       }
       ctx.emit({ type: 'app-built', requestId: randomUUID(), appId: app.id, versionId, name: app.name })
       deps.changed()
-      const design = lintAppDesign(args.html)
       const preview = deps.preview ? await deps.preview(app.id, versionId).catch((): DraftPreview => ({ images: [], errors: [] })) : null
+      // What rendered first (it sees what scripts drew), then the page's own CSS for the rest.
+      const design = mergeDesignFindings(preview?.design ?? [], lintAppSource({ pages: [{ path: '', html: args.html }], styles: [] }))
+      const fixDesign = design.some((f) => !f.hint)
       const looked = (preview?.images.length ?? 0) > 0
       return {
         content: JSON.stringify({
@@ -81,10 +84,10 @@ export function registerAppTools(deps: AppToolDeps): void {
           status: 'draft',
           note: 'The draft is in a card in this chat. The person can preview it and press Save; until then the previous version (if any) keeps running.',
           ...(looked ? { screenshots: 'The images are the draft in light, then dark, as the person will see it.' } : {}),
-          ...(design.length > 0 ? { design } : {}),
+          ...(design.length > 0 ? { design: designFindingsOut(design) } : {}),
           ...(preview && preview.errors.length > 0 ? { errors: preview.errors } : {}),
           next:
-            design.length > 0 || (preview?.errors.length ?? 0) > 0
+            fixDesign || (preview?.errors.length ?? 0) > 0
               ? 'Fix the design problems and errors, then call build_app again with this appId before telling the person it is ready.'
               : looked
                 ? 'Look at the screenshots: if anything is off (spacing, contrast, alignment, something cut off), fix it with build_app and this appId; otherwise tell the person it is ready.'

@@ -39,6 +39,7 @@ import { log } from '../log'
 import { permissionPolicy } from '../permissionPolicy'
 import type { SessionInfo } from '../features/types'
 import { webRequest } from '../webRequest'
+import { REACT_KIT_MAJOR, compiledInReactApp, serveReactFile, setCheckKit } from './compile'
 
 export const PACK_CSP = [
   "default-src 'none'",
@@ -138,6 +139,11 @@ const TYPES: Record<string, string> = {
   htm: 'text/html; charset=utf-8',
   js: 'text/javascript; charset=utf-8',
   mjs: 'text/javascript; charset=utf-8',
+  // A React app's sources, compiled as they are served (compile.ts).
+  tsx: 'text/javascript; charset=utf-8',
+  ts: 'text/javascript; charset=utf-8',
+  jsx: 'text/javascript; charset=utf-8',
+  mts: 'text/javascript; charset=utf-8',
   css: 'text/css; charset=utf-8',
   json: 'application/json; charset=utf-8',
   md: 'text/plain; charset=utf-8',
@@ -252,6 +258,8 @@ export function packPartition(packId: string, mode: PackMode): string {
 export interface PackFileSource {
   /** One of a running pack's files held in memory, or null. */
   file(packId: string, path: string, mode: PackMode): Buffer | null
+  /** Every file of a running pack, in memory or on disk: where a React app's class names are found (compile.ts). */
+  list?(packId: string, mode: PackMode): string[]
   /** Where one of a running pack's files is on disk, for an app's files that aren't kept in memory; null otherwise. */
   disk?(packId: string, path: string, mode: PackMode): string | null
   /** What a running pack's files are now (its hash), so what is made from them can be kept; null keeps nothing (a test run, a linked folder). */
@@ -370,6 +378,11 @@ async function serveDisk(file: string, baseHeaders: Record<string, string>, rang
 
 const isHtml = (path: string): boolean => /\.html?$/i.test(path)
 
+/** The kit major an app's pages get the import map of: its own, or the React kit's for a React app; none for others. */
+export function appKitMajor(app: Pick<PackApp, 'build' | 'kit'>): number | undefined {
+  return app.kit ?? (app.build === 'react' ? REACT_KIT_MAJOR : undefined)
+}
+
 /**
  * App pages as they are served (the kit's import map in, inline scripts
  * hashed), by pack version and path: a page is loaded again far more often
@@ -471,6 +484,32 @@ export async function servePack(source: PackFileSource, packId: string, url: str
   const data = source.file(packId, path, mode)
   const file = data ? null : (source.disk?.(packId, path, mode) ?? null)
   if (!data && !file) return notFound()
+  // A React app's sources and stylesheets are compiled as they're served; the pack keeps only what was written.
+  if (app?.build === 'react' && compiledInReactApp(path)) {
+    let bytes: Buffer
+    try {
+      bytes = data ?? (await readFile(file as string))
+    } catch {
+      return notFound()
+    }
+    const major = appKitMajor(app) ?? REACT_KIT_MAJOR
+    const version = source.version?.(packId, mode) ?? null
+    const served = await serveReactFile(path, bytes, {
+      root: app.root,
+      kitBase: `/${PACK_KIT_DIR}/${major}`,
+      exists,
+      read: async (p) => {
+        const held = source.file(packId, p, mode)
+        if (held) return held
+        const disk = source.disk?.(packId, p, mode) ?? null
+        return disk ? readFile(disk).catch(() => null) : null
+      },
+      list: () => source.list?.(packId, mode) ?? [],
+      kitFile: (rel) => source.kit?.(rel ? `${major}/${rel}` : String(major)) ?? null,
+      stamp: version === null ? null : `${mode}\u0000${packId}\u0000${version}`,
+    })
+    return new Response(served.body, { headers: { ...packResponseHeaders(path, app, [], hosts), 'content-type': served.type } })
+  }
   // An app's pages are read whole, so their inline scripts can be allowed by hash.
   if (app && isHtml(path)) {
     const version = source.version?.(packId, mode) ?? null
@@ -487,7 +526,8 @@ export async function servePack(source: PackFileSource, packId: string, url: str
       } catch {
         return notFound()
       }
-      const html = app.kit ? withImportMap(page.toString('utf8'), source.kitImportMap?.(app.kit) ?? null) : page.toString('utf8')
+      const major = appKitMajor(app)
+      const html = major ? withImportMap(page.toString('utf8'), source.kitImportMap?.(major) ?? null) : page.toString('utf8')
       kept = { html, hashes: inlineScriptHashes(html) }
       if (key !== null && html.length <= PAGE_KEEP_CHARS) {
         if (keptPages.size >= PAGES_KEPT) keptPages.delete(keptPages.keys().next().value as string)
@@ -558,6 +598,8 @@ export function createPackSandbox(deps: {
   installSession: () => ((session: Session, info: SessionInfo) => void) | null
 }): PackSandbox {
   const sessions = new Map<string, SessionEntry>()
+  // compileProblemsAsync checks a React app's stylesheets against the kit packs are served with.
+  setCheckKit(deps.source.kit ? (rel) => deps.source.kit?.(rel ? `${REACT_KIT_MAJOR}/${rel}` : String(REACT_KIT_MAJOR)) ?? null : null)
   const refuseNetwork = (): Response => new Response('Packs reach the network only through atelier.fetch, or an app’s own hosts.', { status: 403 })
 
   /** The session's way out: with no hosts, every scheme refuses and every socket goes to a proxy that isn't there; with hosts, those (and only those) connect. */

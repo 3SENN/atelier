@@ -195,4 +195,16 @@ describe('engine note', () => {
     expect(engineNote(false, false, false)).toContain('You have no tools in this chat.')
     expect(engineNote(false, false, false, { documents: true })).toContain('a private workspace folder for files and code')
   })
+
+  it('tells a Creator chat it builds through the pack tools, not that it has no files', () => {
+    const prompt = value(launchPolicy(input({ caps: caps({ clientTools: ['create_pack', 'propose_pack', 'test_pack', 'write_pack_files'] }) })).args, '--append-system-prompt') ?? ''
+    expect(prompt).toContain('This is a Creator chat')
+    expect(prompt).toContain('write_pack_files')
+    expect(prompt).toMatch(/Your tools are the browser tools, memory and \w+'s pack tools/)
+    expect(prompt).not.toContain('no access to files')
+    expect(engineNote(false, false, false, { creator: true })).not.toContain('You have no tools')
+    // Outside a Creator chat, and in a project folder, the note is as it was.
+    expect(value(launchPolicy(input({ caps: caps({ clientTools: ['creator_mode'] }) })).args, '--append-system-prompt')).toContain('no access to files, a terminal or code')
+    expect(engineNote(false, false, false, { creator: true, project: 'shell' })).not.toContain('Creator chat')
+  })
 })

@@ -28,7 +28,7 @@ This design makes Atelier the best place to build a pack. It has three parts:
 2. **A draft runs with the test's limits.** A draft runs in its own sandbox, in the `draft` mode.
    It has the same limits as `test_pack`:
    - its storage is in memory and gone when the Studio closes;
-   - it can't send notifications or open new tabs;
+   - it can't send notifications or open new tabs (`atelier.open` opens nothing);
    - it gets the model only when an installed version may use it;
    - it reaches only this computer, the hosts an installed version already reaches, and the
      connections the person set for the draft.
@@ -67,7 +67,8 @@ This design makes Atelier the best place to build a pack. It has three parts:
   the Studio (BS-08). A folder with an `atelier-pack.json` keeps its manifest, under a new id when
   its own is taken. Any other folder with an `index.html` becomes an app of its own, held to an
   app's limits (5,000 files, 50 MB a file, 300 MB in all): its files go under `app/`, and the inline scripts of its pages move to files beside them
-  (`index.inline-1.js`), since a pack page runs no inline script.
+  (`index.inline-1.js`), since a pack page runs no inline script. Like *Load a folder…*, it leaves out
+  `node_modules`, and `dist/` unless an app runs from it.
 
 ### The Studio pill and sheet
 
@@ -130,12 +131,18 @@ required connections that aren't set (see *Connections*).
 
 ### Checks
 
-- **Run checks** validates the draft, lists the permission lines the person will see, loads each
-  panel, and plays the first app with a picture at the start and after two seconds, with
+- **Run checks** validates the draft, compiles its TypeScript, JSX and Tailwind, lists the
+  permission lines the person will see, loads each panel, and plays the first app with a picture
+  at the start and after two seconds, then in light, in dark and on a 390×844 phone, with
   `test_pack`'s machinery (BS-05).
 - The result shows whether everything passed, who ran it and when, the problems (validation,
-  panel and app errors, failed tools), the pictures, the app's frame times, each panel and tool,
-  what it asks for and the log.
+  compile problems, panel and app errors, failed tools), the pictures, the app's frame times, each
+  panel and tool, what it asks for and the log. Compile problems fail the checks.
+- **Design** lists what the design check found on the rendered app and in its own CSS, each as
+  what, where and the fix, hints muted after the problems (at most 10): among them a table that
+  scrolls sideways on the phone (`phone-table`) and grid cards too narrow for their title or
+  figure (`tight-cards`); the rules are in [apps.md](apps.md#atelier-ui). The companion gets the
+  same list from `test_pack` and fixes it before it proposes the pack.
 - **Ask to fix it** sends the problems to the draft's chat as a message.
 - The last `test_pack` the companion ran shows here too, so the person sees the frames the
   companion looked at.
@@ -153,8 +160,10 @@ required connections that aren't set (see *Connections*).
   `atelier.ask` and the model answer only when an installed version may use them; a server stays
   on this computer. Unlike a test, the person is there, so `atelier.files.open` and `save` ask
   them; a folder of theirs (`files.folder`, `list`, `read`, `write`, `own`) is not given.
-- The draft tab reloads 250 ms after the last change: a companion write, a save by hand, going
-  back, or an edit in the folder itself (an editor, Show in folder).
+- The draft tab reloads once a change has settled: 800 ms after the companion's writes go quiet
+  (never in the middle of a `write_pack_files`, which reloads once after its last file), and
+  250 ms after a change of the person's own (a save by hand, going back, an edit in the folder
+  itself).
 - A change that gives the draft problems isn't run: the tab keeps the last version without them,
   and the pill says so.
 - When a required connection isn't set, the Connect sheet opens over the app as it starts and asks
@@ -164,11 +173,19 @@ required connections that aren't set (see *Connections*).
 
 These close the gap with a coding agent in a repository (BS-06):
 
+- `write_pack_files(id, files)` writes up to 40 files in one call, the manifest first if it's
+  among them: the way to lay out an app or make a change that spans files. Every file is checked
+  before anything is written; one that then fails is listed and the rest are still written. The
+  draft reloads once, after the last.
 - `edit_pack_file(id, path, old, new, all?)` replaces exact text. It fails, saying why, when the
   text isn't there (naming the line its first line is on, when it is) or appears more than once
-  (unless `all` is set).
+  (unless `all` is set). `edits` (up to 50 of `{ old, new, all }`) makes several changes to one
+  file in one call, in order; if any can't apply, nothing changes.
 - `write_pack_file(…, encoding?)` takes `"base64"` for binary files: pictures, sound, fonts. A file
   may be as large as an app's file.
+- Every write's result lists the compile problems of the TypeScript, JSX and Tailwind files it
+  wrote (`file:line: message`), local imports that point at no file and names the file they
+  point at doesn't export, so the companion fixes them before it tests.
 - `delete_pack_file(id, path)` and `move_pack_file(id, from, to)`; never the manifest.
 - `search_pack_files(id, pattern, path?, ignoreCase?)` is a regular-expression search that returns
   `path:line: text`, at most 200 hits, in a draft or an installed pack. It runs off the main thread,
@@ -177,9 +194,26 @@ These close the gap with a coding agent in a repository (BS-06):
 - `read_pack_file(…, offset?, limit?)` returns numbered lines. A file too long for one result
   comes in parts, and the result says where the next part starts. A binary file says so.
 - Tool rows read as sentences: *Change app/main.js*, *Look at app/main.js*, *Test notes*.
+- `test_pack`'s playtest clicks by what a control says (`{ click: "Add habit" }`), by selector or
+  by the pixels of the pictures it returns, hovers, scrolls and types, and ends with the app in
+  light, dark and on a phone (`views` asks for fewer).
 - When the person edited files by hand since the companion last looked, the next result names
   those files, and `write_pack_file`, `move_pack_file` and `delete_pack_file` refuse one of them
   until `read_pack_file` has read it again.
+
+### Project drafts
+
+An app built in a project folder ([apps.md](apps.md) › Ways to build an app) runs as a draft too.
+The folder is the source: Atelier copies it into the draft (`packs/dev/<id>`) by the pack rules,
+leaving out `node_modules`, dotfiles and, unless an app runs from it, `dist/`, and copies it again
+a moment after a file in it changes.
+
+- The Studio's **Files** are read-only for such a draft, with one line: *This app lives in a
+  folder: edit it there, or ask the companion.*
+- **Pack it…** copies the folder's files into the draft by the pack rules, then offers Install and
+  Share as for any draft. A Vite project packs its manifest, icons and `dist/`; an Atelier React
+  project packs its sources.
+- **Show folder** opens the folder in Finder or Explorer.
 
 ## Connections
 

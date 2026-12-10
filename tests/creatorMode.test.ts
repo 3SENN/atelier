@@ -14,7 +14,7 @@ vi.mock('electron', () => ({
   ipcMain: { handle: () => undefined, on: () => undefined, removeHandler: () => undefined, off: () => undefined },
 }))
 
-import { CREATOR_TOOL, clientToolNames, registerClientTool, resetClientToolsForTests, runClientTool, type ClientTool, type ClientToolContext, type ToolSetup } from '../src/main/agent/tools/registry'
+import { CREATOR_TOOL, clientToolNames, clientToolParams, registerClientTool, resetClientToolsForTests, runClientTool, type ClientTool, type ClientToolContext, type ToolSetup } from '../src/main/agent/tools/registry'
 import { SessionAgentTools, type SessionAgentToolsHost } from '../src/main/agent/sessionAgentTools'
 import { BUILDER_TOOL_NAMES, registerPackAgentTools } from '../src/main/packs/agentTools'
 import { registerPackBuilderTools } from '../src/main/packs/builder'
@@ -67,6 +67,16 @@ describe('which chats get the builder', () => {
       expect(clientToolNames(setup)).not.toContain('creator_mode')
     }
     expect(clientToolNames({ ...SETUP, child: true })).not.toContain('creator_mode')
+  })
+
+  it('creator_mode points to New app › Build in a project folder only while project folders are offered', () => {
+    let offered = false
+    registerPackAgentTools({ ...fakeDeps, projectsOffered: () => offered } as never)
+    const description = (): string => clientToolParams(['creator_mode'])[0]?.description ?? ''
+    expect(description()).toMatch(/^Turns this chat into a Creator chat/)
+    expect(description()).not.toMatch(/project folder/)
+    offered = true
+    expect(description()).toMatch(/New app › Build in a project folder/)
   })
 
   it('creator_mode answers with the build guide and asks to change the chat’s setup', async () => {

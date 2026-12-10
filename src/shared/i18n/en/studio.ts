@@ -98,6 +98,8 @@ export const studio = {
   'studio.checks.works': 'Works',
   'studio.checks.frames': 'A frame took {average} ms on average, {p95} ms at worst',
   'studio.checks.pictures': 'Pictures',
+  'studio.checks.design': 'Design',
+  'studio.checks.hint': 'Hint',
   'studio.checks.asks': 'What it asks for',
   'studio.checks.log': 'Log',
   'studio.checks.fix': 'Ask to fix it',

@@ -8,15 +8,16 @@
 // CLI picker; the welcome flow's optional step; and the error cards' Update
 // Claude Code step. Reached through src/engines/renderer.tsx.
 import { useEffect, useRef, useState, type ReactElement } from 'react'
-import { BookOpen, Check, Download, FolderSearch, LogIn, RefreshCw, ShieldCheck, SquareTerminal } from 'lucide-react'
+import { AlertTriangle, BookOpen, Check, CircleDashed, Download, FolderSearch, LogIn, PackageOpen, RefreshCw, ShieldCheck, SquareTerminal } from 'lucide-react'
 import type { EngineId, EngineStatus } from '@shared/engine'
+import type { ProjectToolchain } from '@shared/projects'
 import { atelier, call, errorText, useAppEvent } from '../../../../src/renderer/src/api'
 import type { EngineErrorStep, EngineErrorStepArgs, EngineSectionsProps, WelcomeEngineProps } from '../../../../src/renderer/src/engines/seam'
 import { useEngineStatus } from '../../../../src/renderer/src/engines/useEngineStatus'
 import { useT } from '../../../../src/renderer/src/i18n/useT'
-import { Card, Notice, Row, Section } from '../../../../src/renderer/src/settings/kit'
+import { Card, Notice, Row, Section, SwitchRow } from '../../../../src/renderer/src/settings/kit'
 import { Badge, Button, Spinner, cx, toast, useToast } from '../../../../src/renderer/src/ui'
-import { updateBusy, type CliUpdateStatus } from '../shared/status'
+import { claudeCodeReady, updateBusy, type CliUpdateStatus } from '../shared/status'
 import { accountLine, claudeBadge, cliLine, installLine, limitLine, shouldRecheckOnFocus, tooOldLine, updateLine, updateStatusLine } from './logic'
 import './claudeCode.css'
 
@@ -58,8 +59,75 @@ export function ClaudeCodeSections({ status, settings, update }: EngineSectionsP
   useRecheckOnFocus(status)
   if (status && !status.claudeCodeAvailable) return null
   return (
-    <Section title={t('engines.settings.modelAndKey.claudeCodeOnThis')}>
-      <ClaudeCodeCard status={status} settings={settings} update={update} />
+    <>
+      <Section title={t('engines.settings.modelAndKey.claudeCodeOnThis')}>
+        <ClaudeCodeCard status={status} settings={settings} update={update} />
+      </Section>
+      <ClaudeCodeProjects status={status} settings={settings} update={update} />
+    </>
+  )
+}
+
+/** One line of the project folders card: an icon and what it says. */
+function ProjectLine({ ok, children }: { ok: boolean | null; children: string }): ReactElement {
+  return (
+    <p className="mk-foot">
+      {ok === null ? <CircleDashed aria-hidden /> : ok ? <Check aria-hidden /> : <AlertTriangle aria-hidden />}
+      <span>{children}</span>
+    </p>
+  )
+}
+
+/**
+ * Project folders (developer mode, src/shared/projects.ts): off by default.
+ * On, it says whether Claude Code is ready and whether Node and npm were
+ * found, and what the folder's commands can reach. On Windows the shell is a
+ * second switch, with its warning.
+ */
+function ClaudeCodeProjects({ status, settings, update }: EngineSectionsProps): ReactElement {
+  const t = useT()
+  const on = settings.claudeCodeProjects === true
+  const windows = atelier.platform === 'win32'
+  const claude = status?.claudeCode ?? null
+  const [tools, setTools] = useState<ProjectToolchain | null>(null)
+  useEffect(() => {
+    if (!on) return
+    let live = true
+    setTools(null)
+    call('claudeCode', 'toolchain').then(
+      (found) => live && setTools(found),
+      () => live && setTools({ node: null, npm: null }),
+    )
+    return () => {
+      live = false
+    }
+  }, [on])
+  const engine = settings.engine !== 'claude-code' ? { ok: false, text: t('engines.settings.projects.engineNotChosen') } : claude && claudeCodeReady(claude) ? { ok: true, text: t('engines.settings.projects.engineReady') } : { ok: false, text: t('engines.settings.projects.engineNotReady', { detail: claude?.detail ?? '' }) }
+  return (
+    <Section title={t('engines.settings.projects.title')}>
+      <Card>
+        <SwitchRow anchor="claude-code-projects" checked={on} onChange={(value) => update({ claudeCodeProjects: value })} label={t('engines.settings.projects.switch')} description={t('engines.settings.projects.description')} />
+        {on && (
+          <>
+            <ProjectLine ok={engine.ok}>{engine.text}</ProjectLine>
+            {tools === null ? (
+              <ProjectLine ok={null}>{t('engines.settings.projects.checking')}</ProjectLine>
+            ) : (
+              <>
+                <ProjectLine ok={tools.node !== null}>{tools.node ? t('engines.settings.projects.node', { version: tools.node.version ?? '' }) : t('engines.settings.projects.nodeMissing')}</ProjectLine>
+                <ProjectLine ok={tools.npm !== null}>{tools.npm ? t('engines.settings.projects.npmFound', { version: tools.npm.version ?? '' }) : t('engines.settings.projects.npmMissing')}</ProjectLine>
+              </>
+            )}
+            <p className="mk-foot">
+              <PackageOpen aria-hidden />
+              <span>
+                {t('engines.settings.projects.how')} {windows ? (settings.claudeCodeProjectsShell ? '' : t('engines.settings.projects.shellOffWindows')) : t('engines.settings.projects.sandbox')} {t('engines.settings.projects.npm')}
+              </span>
+            </p>
+            {windows && <SwitchRow anchor="claude-code-projects-shell" checked={settings.claudeCodeProjectsShell === true} onChange={(value) => update({ claudeCodeProjectsShell: value })} label={t('engines.settings.projects.shellWindows')} description={t('engines.settings.projects.shellWindowsWarning')} />}
+          </>
+        )}
+      </Card>
     </Section>
   )
 }

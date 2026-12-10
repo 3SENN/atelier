@@ -9,6 +9,7 @@
 import { z } from 'zod'
 import { t } from '@shared/i18n/core'
 import type { ClaudeCodeStatus, CliUpdateResult } from './claude-code/shared/status'
+import type { ProjectToolchain } from '@shared/projects'
 
 export const EXTRA_ENGINE_IDS = ['claude-code'] as const
 export type ExtraEngineId = (typeof EXTRA_ENGINE_IDS)[number]
@@ -44,6 +45,8 @@ export interface ExtraEngineServices {
      * new enough for `model`.
      */
     updateCli(options?: { chatId?: string; model?: string }): Promise<CliUpdateResult>
+    /** Node and npm as Claude Code's shell finds them, for Settings › Project folders. Runs only their --version. */
+    toolchain(): Promise<ProjectToolchain>
   }
 }
 
@@ -62,6 +65,15 @@ export const EXTRA_CHAT_ERROR_CODES = [
 export interface ExtraEngineSettings {
   /** Settings › Model and key: where the claude program is, when Atelier shouldn't look for it. */
   claudeCodePath: string | null
+  /**
+   * Settings › Model and key › Project folders (developer mode, src/shared/projects.ts):
+   * Creator chats on Claude Code may build in a real folder, with its file
+   * tools and a sandboxed shell there. Off by default (optional here so
+   * EngineSettings built before it still type).
+   */
+  claudeCodeProjects?: boolean
+  /** Windows only, where Claude Code has no sandbox Atelier can rely on: the shell in project folders, off unless turned on here. */
+  claudeCodeProjectsShell?: boolean
 }
 
 const absolutePath = z.string().trim().min(1).max(1024).regex(/^\//).refine((p) => !p.includes('\0')).nullable()
@@ -69,4 +81,6 @@ const absolutePath = z.string().trim().min(1).max(1024).regex(/^\//).refine((p) 
 /** Registered with the other settings (src/shared/settingsRegistry.ts). */
 export const EXTRA_ENGINE_SETTINGS = {
   claudeCodePath: { scope: 'app' as const, schema: absolutePath, default: null },
+  claudeCodeProjects: { scope: 'app' as const, schema: z.boolean(), default: false },
+  claudeCodeProjectsShell: { scope: 'app' as const, schema: z.boolean(), default: false },
 } as const

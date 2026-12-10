@@ -96,8 +96,17 @@ Rules, all checked by `validatePack` (`src/main/packs/manifest.ts`):
   with an app (manifest version 2, [apps.md](apps.md)) may hold 5,000 files, 50
   MB per file and 300 MB in all.
 - `.js` and `.mjs` files must be readable: a line over 2,000 characters fails
-  as minified. The files of a `bundled` app are the exception: they don't count
+  as minified. A `react` app's `.tsx`, `.ts`, `.jsx` and `.mts` files count as
+  scripts the same way. The files of a `bundled` app are the exception: they don't count
   toward the 1 MB either, and the review says it can't show them.
+- A `react` app ([apps.md](apps.md) › Ways to build an app) ships only the
+  sources a person wrote or a companion wrote for them: TypeScript, JSX and
+  CSS that the review shows like any pack code. Atelier compiles them as it
+  serves the app (`src/main/packs/compile.ts`), file by file, and keeps the
+  output in memory by the source's hash; nothing compiled is ever signed,
+  stored in the pack or shared. Imports reach only the app's own files and the
+  kit's import map, so the code that runs is the reviewed sources plus the
+  kit's libraries, the same for everyone with that kit major.
 - A `run` is `skill:<name>` (one of the pack's own skills), `panel:<id>`,
   `app:<id>` or `tool:<name>` (the agent is asked to use it).
 - Tweak `match` hosts, and every host a tool or panel reads, are in
@@ -542,21 +551,27 @@ the experiment `pack-builder`, on by default, turns them off) that only
 Creator chats have: chats started from New pack, New app, Edit or Remix, or a
 chat whose companion called `creator_mode` when the person asked it to make
 something ([apps.md](apps.md) › Creator mode). Every other chat carries only
-that one small tool. Their descriptions stay short; `create_pack`'s result
-carries the full format guide:
+that one small tool. Their descriptions stay short; the build guide's core
+comes once, as the Creator chat's context (or in `creator_mode`'s result), and
+its parts load on demand with `atelier_inspect({ guide })`:
 
-- `create_pack(id, name, description)`: a draft in `dev/<id>/` with a minimal
-  manifest (or, for the id of an installed pack of yours, its files one patch
-  version up; someone else's id is refused with a `-remix` id to use instead).
-  The companion then writes files with `write_pack_file`. A draft's manifest id
-  must match its folder.
-- `write_pack_file(id, path, content, encoding?)`, `edit_pack_file(id, path,
-  old, new, all?)`, `move_pack_file`, `delete_pack_file`, `search_pack_files`
-  and `read_pack_file(id, path, offset?, limit?)`: files in a draft only; never
+- `create_pack(id, name, description, starter?)`: a draft in `dev/<id>/` with a
+  minimal manifest, or a working app from a starter (or, for the id of an
+  installed pack of yours, its files one patch version up; someone else's id
+  is refused with a `-remix` id to use instead). Its result lists the files,
+  points at the guide's parts and says what to do next. The companion then
+  writes files with `write_pack_files`. A draft's manifest id must match its
+  folder.
+- `write_pack_files(id, files)` (up to 40 in one call, the Studio reloading
+  once after the last), `write_pack_file(id, path, content, encoding?)`,
+  `edit_pack_file(id, path, old, new, all?)` or `edit_pack_file(id, path,
+  edits)`, `move_pack_file`, `delete_pack_file`, `search_pack_files` and
+  `read_pack_file(id, path, offset?, limit?)`: files in a draft only; never
   in an installed pack (reading and searching also work on an installed one).
-  Each write is kept in the draft's history first, one change per reply, and
-  the person's edits by hand are named in the next result
-  ([studio.md](studio.md)).
+  A write's result lists the compile problems in the TypeScript, JSX and
+  Tailwind files it wrote. Each write is kept in the draft's history first,
+  one change per reply, and the person's edits by hand are named in the next
+  result ([studio.md](studio.md)).
 - `test_pack(id, tests?)`: validates the draft, lists the permission lines,
   loads each panel off-screen and reports its console errors, and runs tool
   calls (`{ tool, input, url? }`) in a throwaway in-memory sandbox
@@ -567,7 +582,10 @@ carries the full format guide:
   returns a stand-in answer unless the installed version may ask the model. A
   `url` (http or https) opens in a background tab of a normal window, in a fresh
   partition with no cookies or sign-ins, so a draft never reads your signed-in
-  pages. Returns problems, results and the run's log lines.
+  pages. With a `playtest` it plays an app and returns it in light, dark and
+  on a phone, with design findings ([apps.md](apps.md) › Companions as
+  builders). Returns problems, compile problems, results and the run's log
+  lines.
 - `propose_pack(id, note)`: a card in the chat with the permission lines and
   Review and install.
 - `list_packs()`: installed packs and drafts, with versions and errors.
@@ -776,9 +794,16 @@ do to fit in:
   Open with entries. No pack code runs in the chrome, and each looks like
   the browser's own.
 - **The libraries.** The kit serves shared libraries inside every pack's
-  origin, so a pack carries none of its own: three.js, `fflate` (ZIP and gzip)
-  and `pdfjs-dist` (reading and drawing PDFs, with its worker at
-  `pdfjs-dist/worker`). An app imports them by name.
+  origin, so a pack carries none of its own: three.js, `fflate` (ZIP and gzip),
+  `pdfjs-dist` (reading and drawing PDFs, with its worker at
+  `pdfjs-dist/worker`), `pdf-lib` (making them), and for React apps React,
+  Radix, lucide, recharts, TanStack Table, react-hook-form with zod, sonner,
+  motion and the rest ([apps.md](apps.md) › The kit). An app imports them by
+  name.
+- **The design system.** A React app that imports Tailwind gets Atelier's
+  theme with it; a kit app links `ui.css` and gets the shell, components,
+  icons and charts. Either way it follows the person's mode and accent, and
+  wears the app's own brand colour where it sets one.
 
 **A pack does:**
 
@@ -816,8 +841,9 @@ do to fit in:
 ## Out of scope
 
 - A hosted gallery with ratings, install counts and takedowns: needs a backend.
-- npm packages, TypeScript or Python in packs: pack code is plain JavaScript
-  modules. Heavy work goes through server-side code execution or a local MCP
-  server.
+- npm packages beyond the kit, or Python, in packs: pack code is plain
+  JavaScript modules, and a React app's TypeScript is compiled by Atelier
+  from its readable sources. Heavy work goes through server-side code
+  execution or a local MCP server.
 - Custom 3D companion parts in packs: companions in packs use Atelier's part
   library.

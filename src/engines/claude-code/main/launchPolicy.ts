@@ -9,6 +9,7 @@ import type { Effort } from '@shared/ipc'
 import type { ChatCapabilities, EngineSession } from '../../../../src/main/chats'
 import type { ResolvedConnector } from '../../../../src/main/stores'
 import { launchArgs, type LaunchOptions } from './process'
+import type { ProjectLaunch } from './projectWorkspace'
 
 // What a chat may do on the Claude subscription engine, decided in one place from
 // its fixed capabilities: the same switches as the API-key engine, written
@@ -101,6 +102,8 @@ export interface LaunchPolicyInput {
   addDirs?: readonly string[]
   /** What a documents chat's prompt adds about its folder (documentsNote(workspace)). */
   documentsNote?: string
+  /** A project chat's launch (projectFor): its folder, file and shell tools, sandbox and note. It takes the place of the documents workspace. */
+  project?: ProjectLaunch | null
 }
 
 export interface LaunchPlan {
@@ -108,6 +111,8 @@ export interface LaunchPlan {
   cwd: string
   /** The chat works in its documents workspace with the file and shell tools. */
   documents: boolean
+  /** The chat works in its project folder (developer mode). */
+  project: boolean
   /** Claude Code keeps its own copy of the conversation (false for a private chat). */
   persist: boolean
   /** The model a declined request falls back to, or null. */
@@ -120,7 +125,11 @@ export interface LaunchPlan {
 /** The per-chat `claude` launch: arguments and working directory. */
 export function launchPolicy(input: LaunchPolicyInput): LaunchPlan {
   const { caps } = input
-  const documents = caps.documents === true && typeof input.documentsFolder === 'string' && input.documentsFolder.length > 0
+  const project = input.project ?? null
+  // A project chat works in its folder only: the documents workspace stays out.
+  const documents = !project && caps.documents === true && typeof input.documentsFolder === 'string' && input.documentsFolder.length > 0
+  // A Creator chat (create_pack among its frozen tools: docs/apps.md › Creator mode) writes its pack through Atelier's pack tools.
+  const creator = !project && (caps.clientTools ?? []).includes('create_pack')
   const persist = caps.private !== true
   const fallbackModel = fallbackModelFor(caps.model)
   const offTools = offConnectorTools(caps, input.connectors)
@@ -130,26 +139,27 @@ export function launchPolicy(input: LaunchPolicyInput): LaunchPlan {
     model: caps.model,
     effort: caps.effort ?? input.settings?.effort ?? 'high',
     mcpConfigPath: input.mcpConfigPath,
-    appendSystemPrompt: `${input.system}${engineNote(caps.browser, caps.memory, caps.webTools, { documents })}${documents ? (input.documentsNote ?? '') : ''}`,
+    appendSystemPrompt: `${input.system}${engineNote(caps.browser, caps.memory, caps.webTools, { documents, creator, project: project ? (project.shell === 'off' ? 'files' : 'shell') : undefined })}${documents ? (input.documentsNote ?? '') : ''}${project ? project.note : ''}`,
     allowedTools: [...atelier, ...connectorRules],
     webSearch: caps.webTools,
     webFetch: caps.webTools,
-    builtInTools: documents ? [...DOCUMENT_BUILT_INS] : [],
-    builtInRules: documents ? [...DOCUMENT_RULES] : [],
-    disallowedTools: offTools,
+    builtInTools: project ? [...project.builtInTools] : documents ? [...DOCUMENT_BUILT_INS] : [],
+    builtInRules: project ? [...project.rules] : documents ? [...DOCUMENT_RULES] : [],
+    disallowedTools: project ? [...offTools, ...project.disallowed] : offTools,
     fallbackModel,
     persistSession: persist,
     addDirs: documents ? [...new Set([input.documentsFolder as string, ...(input.addDirs ?? [])])] : [],
     pluginDirs: documents ? [...(input.pluginDirs ?? [])] : [],
-    settings: documents ? JSON.stringify(DOCUMENTS_SETTINGS) : null,
+    settings: project ? project.settings : documents ? JSON.stringify(DOCUMENTS_SETTINGS) : null,
     // A private chat has no stored conversation to go back to.
     resume: persist ? (input.session?.id ?? null) : null,
     fork: persist && input.session?.fork === true,
   }
   return {
     args: launchArgs(options),
-    cwd: documents ? (input.documentsFolder as string) : input.companionFolder,
+    cwd: project ? project.cwd : documents ? (input.documentsFolder as string) : input.companionFolder,
     documents,
+    project: project !== null,
     persist,
     fallbackModel,
     offTools,
@@ -160,15 +170,26 @@ export function launchPolicy(input: LaunchPolicyInput): LaunchPlan {
 /**
  * Claude Code's own prompt is about code. This tells the model what it has
  * here, so it never offers file edits or commands it can't run (or, in a
- * documents chat, works only in its own folder).
+ * documents chat, works only in its own folder; in a Creator chat, builds
+ * through the pack tools rather than looking for files of its own).
  */
-export function engineNote(browser: boolean, memory: boolean, web: boolean, extra: { documents?: boolean } = {}): string {
-  const tools = [browser ? 'the browser tools' : '', memory ? 'memory' : '', web ? 'web search and reading web pages' : '', extra.documents ? 'a private workspace folder for files and code' : ''].filter(Boolean)
+export function engineNote(browser: boolean, memory: boolean, web: boolean, extra: { documents?: boolean; /** A Creator chat: its pack's files go through the pack tools. */ creator?: boolean; /** A project chat: file tools, with or without a shell. */ project?: 'shell' | 'files' } = {}): string {
+  const folder = extra.project === 'shell' ? 'file tools and a shell in the project folder' : extra.project === 'files' ? 'file tools in the project folder' : extra.documents ? 'a private workspace folder for files and code' : ''
+  const creator = extra.creator === true && !extra.project
+  const tools = [browser ? 'the browser tools' : '', memory ? 'memory' : '', web ? 'web search and reading web pages' : '', folder, creator ? `${BRAND_NAME}'s pack tools` : ''].filter(Boolean)
   const list = tools.length > 0 ? `Your tools are ${tools.join(', ').replace(/, ([^,]*)$/, ' and $1')} (${BRAND_NAME}'s tools are named mcp__atelier__…).` : 'You have no tools in this chat.'
-  const scope = extra.documents
-    ? "Your working directory is this chat's private workspace folder. Read, write and run code only inside it; never touch files outside it."
-    : "You have no access to files, a terminal or code here: don't offer to edit files or run commands."
+  const scope = extra.project
+    ? 'Your working directory is the project folder. Read, write and run things only inside it; never touch files outside it.'
+    : extra.documents
+      ? "Your working directory is this chat's private workspace folder. Read, write and run code only inside it; never touch files outside it."
+      : creator
+        ? "You have no file system or terminal of your own here: a pack's files are read and written only through the pack tools."
+        : "You have no access to files, a terminal or code here: don't offer to edit files or run commands."
+  // Without this a Creator chat reads "no access to files" and doubts it can build at all.
+  const building = creator
+    ? ' This is a Creator chat: you build apps and packs with the pack tools (create_pack, write_pack_files, edit_pack_file, read_pack_file, test_pack, propose_pack). They write the draft that runs in the Studio beside this chat, compile its TypeScript and Tailwind, and show you the app in light, dark and on a phone.'
+    : ''
   return `
 
-This chat runs through Claude Code on the user's computer, inside ${BRAND_NAME}. ${list} ${scope}`
+This chat runs through Claude Code on the user's computer, inside ${BRAND_NAME}. ${list} ${scope}${building}`
 }

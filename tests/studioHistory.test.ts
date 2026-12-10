@@ -210,6 +210,47 @@ describe('DraftHistory', () => {
     expect(h.goBack('p', 9999, you)).toBeNull()
   })
 
+  it('restores the manifest last, and a file only the older manifest allows once that manifest is back', () => {
+    const files = memoryFiles()
+    // Like the store: a name with a space is allowed only inside an app's folder, which the manifest names.
+    const allowed = (path: string): boolean => !path.includes(' ') || (files.text('atelier-pack.json') ?? '').includes('"app"')
+    const order: string[] = []
+    const guarded: DraftFilesAccess = {
+      read: files.read,
+      write: (id, path, data) => {
+        if (!allowed(path)) throw new Error(`${path} is not allowed`)
+        order.push(`write ${path}`)
+        files.write(id, path, data)
+      },
+      remove: (id, path) => {
+        if (!allowed(path)) throw new Error(`${path} can't be deleted`)
+        order.push(`remove ${path}`)
+        files.remove(id, path)
+      },
+    }
+    const h = new DraftHistory(tmp(), guarded)
+    files.set('atelier-pack.json', '{}')
+    // One turn adds an app (its manifest first) and an asset with a space in its name.
+    const add = h.begin('p', nova, 't1')
+    h.before('p', add, 'atelier-pack.json')
+    h.before('p', add, 'app/my art.png')
+    files.set('atelier-pack.json', '{"apps":["app"]}')
+    files.set('app/my art.png', 'png')
+    h.finish('p')
+
+    // Going back removes the asset while the manifest still names its folder.
+    const back = h.goBack('p', add, you) as number
+    expect(order).toEqual(['remove app/my art.png', 'write atelier-pack.json'])
+    expect(files.text('app/my art.png')).toBeNull()
+    expect(files.text('atelier-pack.json')).toBe('{}')
+
+    // And forward again: the asset's folder comes back with the manifest, so the asset follows it.
+    order.length = 0
+    h.goBack('p', back, you)
+    expect(order).toEqual(['write atelier-pack.json', 'write app/my art.png'])
+    expect(files.text('app/my art.png')).toBe('png')
+  })
+
   it('reads its history again from disk', () => {
     const root = tmp()
     const files = memoryFiles()

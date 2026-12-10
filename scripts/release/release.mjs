@@ -37,8 +37,9 @@ import { join } from 'node:path'
 import { describeBranding, loadBranding } from '../branding.mjs'
 import { ofVersion, refreshFeed, uploadsFrom } from './checks.mjs'
 import { writeChecksums } from './checksums.mjs'
-import { builderConfig } from './builderConfig.mjs'
+import { baseConfig, builderConfig } from './builderConfig.mjs'
 import { buildEnv, loadReleaseEnv, publishSigningProblem, releaseBrandingProblem, releaseFeedProblem, releaseSettings, targetPlatform, versionProblem, whatsNewVersions, windowsFeedProblem } from './config.mjs'
+import { ensureOxcBindings, packedArches } from './oxcBinding.mjs'
 import { DIST, REPO, packageJson } from './paths.mjs'
 import { writeSupportFeed } from './support-feed.mjs'
 import { signWindowsFeeds } from './updateSignature.mjs'
@@ -248,6 +249,14 @@ async function main() {
   // Atelier's own decision model (docs/decisions.md › On this computer), pinned and checked by size and SHA-256.
   step('Fetching the on-device decision model')
   node('scripts/fetch-decision-model.mjs', env)
+  // The Rust compiler's binding for each arch this platform ships (oxcBinding.mjs), before the licence
+  // list so it names them; beforePack.mjs checks again for each build.
+  step('Fetching the React app compiler’s bindings')
+  try {
+    for (const arch of packedArches(baseConfig(), opts.platform)) ensureOxcBindings({ platform: opts.platform, arch, log: (m) => console.log(`  ${m}`) })
+  } catch (err) {
+    fail(`the oxc-transform bindings: ${err instanceof Error ? err.message : String(err)}`)
+  }
   step('Writing the licence list')
   node('scripts/licenses.mjs', env)
   // A release refuses a list that misses a shipped package or carries a licence Atelier can't ship.

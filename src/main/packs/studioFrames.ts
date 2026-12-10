@@ -27,8 +27,10 @@ const runFile = z.object({
   by: z.enum(['you', 'companion']),
   ok: z.boolean(),
   app: z.string().nullable(),
-  /** How many of the frames are the app's (the rest are world stills). */
+  /** How many of the frames are the app's (the rest are panels and world stills). */
   played: z.number().int().min(0),
+  /** Which of the app's frames is its picture for the cards (its light view); the last of them when absent. */
+  still: z.number().int().min(0).optional(),
   frames: z.array(z.object({ label: z.string(), file: z.string().regex(/^\d{1,2}\.(jpg|png)$/) })),
 })
 
@@ -48,8 +50,8 @@ export class StudioFrames {
     return join(this.#root, id, 'frames')
   }
 
-  /** Keeps a check's pictures; the run's id, or null when it took none. `played` is how many of them are the app's frames. */
-  save(id: string, images: readonly CheckImage[], meta: { by: 'you' | 'companion'; ok: boolean; app: string | null; played: number }): string | null {
+  /** Keeps a check's pictures; the run's id, or null when it took none. `played` is how many of them are the app's frames, `still` the one for the cards. */
+  save(id: string, images: readonly CheckImage[], meta: { by: 'you' | 'companion'; ok: boolean; app: string | null; played: number; still?: number }): string | null {
     if (images.length === 0) return null
     const at = this.#now()
     const run = `${at}-${randomBytes(3).toString('hex')}`
@@ -62,7 +64,9 @@ export class StudioFrames {
         return { label: image.label.slice(0, 200), file }
       })
       // Written last: a run without it is one that didn't finish, and is never shown.
-      writeFileSync(join(dir, 'run.json'), `${JSON.stringify({ version: 1, at, by: meta.by, ok: meta.ok, app: meta.app, played: Math.min(meta.played, frames.length), frames })}\n`)
+      const played = Math.min(meta.played, frames.length)
+      const still = meta.still !== undefined && meta.still < played ? { still: meta.still } : {}
+      writeFileSync(join(dir, 'run.json'), `${JSON.stringify({ version: 1, at, by: meta.by, ok: meta.ok, app: meta.app, played, ...still, frames })}\n`)
     } catch (err) {
       log.warn('packs', 'A check’s pictures could not be kept', { draft: id, error: err instanceof Error ? err.message : String(err) })
       rmSync(dir, { recursive: true, force: true })
@@ -85,12 +89,12 @@ export class StudioFrames {
     return { run, at: meta.at, by: meta.by, ok: meta.ok, app: meta.app, frames }
   }
 
-  /** The app's last picture: the last frame of the newest run that played it, as a data URL. */
+  /** The app's picture: its light view (else its last frame) in the newest run that played it, as a data URL. */
   still(id: string): string | null {
     for (const run of this.#runs(id).reverse()) {
       const meta = this.#meta(id, run)
       if (!meta || meta.played === 0) continue
-      const last = meta.frames[meta.played - 1]
+      const last = meta.frames[meta.still !== undefined && meta.still < meta.played ? meta.still : meta.played - 1]
       const data = last ? this.#file(id, run, last.file) : null
       if (data) return data
     }

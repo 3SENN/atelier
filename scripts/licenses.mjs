@@ -10,8 +10,9 @@
 // package-lock.json the shipped set is the lock's
 // production tree, as installed on this machine; without one it walks
 // `dependencies` from package.json. Either way it adds the packages the
-// renderer bundles from devDependencies (React) and Electron itself (which
-// carries Chromium). Offline: reads the lock and node_modules only.
+// renderer bundles from devDependencies (React), the libraries the kit
+// bundles for React apps (KIT_ROOTS) and Electron itself (which carries
+// Chromium). Offline: reads the lock and node_modules only.
 //
 //   node scripts/licenses.mjs [--out <file>]   write the list
 //   node scripts/licenses.mjs --check          fail when the written list is
@@ -20,8 +21,47 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-/** Bundled into the renderer or the app, though listed as devDependencies. */
-export const EXTRA_ROOTS = ['react', 'react-dom', 'electron', '@huggingface/tokenizers']
+/**
+ * Bundled into the kit React apps load (out/kit: scripts/kit/vendor.mjs and
+ * build.mjs), though listed as devDependencies: the libraries with what they
+ * bundle, the type families an app may pick, and the icons the kit draws from.
+ */
+export const KIT_ROOTS = [
+  'radix-ui',
+  '@base-ui/react',
+  'recharts',
+  'motion',
+  'sonner',
+  'cmdk',
+  'vaul',
+  '@tanstack/react-table',
+  'react-day-picker',
+  'react-hook-form',
+  '@hookform/resolvers',
+  'zustand',
+  'react-router',
+  'clsx',
+  'tailwind-merge',
+  'class-variance-authority',
+  'date-fns',
+  'tw-animate-css',
+  'lucide-static',
+  '@fontsource-variable/geist',
+  '@fontsource-variable/geist-mono',
+  '@fontsource-variable/plus-jakarta-sans',
+  '@fontsource-variable/dm-sans',
+  '@fontsource-variable/manrope',
+  '@fontsource-variable/outfit',
+  '@fontsource-variable/space-grotesk',
+  '@fontsource-variable/fraunces',
+  '@fontsource-variable/ibm-plex-sans',
+  '@fontsource-variable/jetbrains-mono',
+  '@fontsource-variable/source-serif-4',
+  '@fontsource/instrument-serif',
+]
+
+/** Bundled into the renderer, the app or the kit, though listed as devDependencies. */
+export const EXTRA_ROOTS = ['react', 'react-dom', 'electron', '@huggingface/tokenizers', ...KIT_ROOTS]
 
 const MIT_TERMS = `Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 

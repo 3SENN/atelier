@@ -60,6 +60,7 @@ import { tts } from './tts'
 import { studio } from './studio'
 import { connections } from './connections'
 import { content } from './content'
+import { projects } from './projects'
 // The engines a build adds besides the API key (empty from the public stubs).
 import { engines } from '@engines/i18n/en'
 
@@ -116,6 +117,7 @@ export const EN_FRAGMENTS = {
   studio,
   connections,
   content,
+  projects,
   decisions,
   phoneLink,
   tts,

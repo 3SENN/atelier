@@ -5,13 +5,19 @@
 
 // The New app flow: describe the app, and Atelier opens a chat with
 // its own build brief so the companion builds it with build_app; the draft
-// comes back as a preview card to save.
+// comes back as a preview card to save. With project folders on and new
+// chats on Claude Code (src/shared/projects.ts), it may build in a project
+// folder instead: Atelier makes the folder from a template, and the app runs
+// in the Studio beside the chat while Claude Code works in the folder.
 import { useEffect, useId, useRef, useState, type ReactElement } from 'react'
-import { Sparkles } from 'lucide-react'
+import { FolderOpen, Sparkles } from 'lucide-react'
+import { projectsOffered, type ProjectTemplate } from '@shared/projects'
 import { call, errorText } from '../api'
+import { useSettingsView } from '../chat/hooks'
 import { t } from '../i18n/useT'
-import { Field } from '../settings/kit'
-import { Button, Sheet } from '../ui'
+import { Field, TextInput } from '../settings/kit'
+import { openStudio } from '../studio/useStudio'
+import { Button, SegmentedControl, Sheet } from '../ui'
 import '../settings/settings.css'
 import './platform.css'
 
@@ -23,13 +29,54 @@ export function NewAppSheet({ open, onClose }: { open: boolean; onClose(chatId: 
   const [error, setError] = useState<string | null>(null)
   const field = useRef<HTMLTextAreaElement>(null)
   const id = useId()
+  const settings = useSettingsView()
+  const offered = projectsOffered(settings)
+  const [where, setWhere] = useState<'app' | 'folder'>('app')
+  const [template, setTemplate] = useState<ProjectTemplate>('react')
+  const [name, setName] = useState('')
+  const [chosen, setChosen] = useState<string | null>(null)
+  const [fallback, setFallback] = useState('')
+  const [npmMissing, setNpmMissing] = useState(false)
+  const inFolder = offered && where === 'folder'
 
   useEffect(() => {
     if (!open) return
     setText('')
     setError(null)
     setBusy(false)
+    setWhere('app')
+    setName('')
+    setChosen(null)
   }, [open])
+
+  // The folder it gets unless one is chosen: ~/Atelier Projects/<name>.
+  useEffect(() => {
+    if (!inFolder) return
+    let live = true
+    call('projectFolders', 'defaultFolder', name.trim()).then((dir) => live && setFallback(dir), () => undefined)
+    return () => {
+      live = false
+    }
+  }, [inFolder, name])
+
+  // A Vite project needs npm on this computer: say so before it starts, without stopping it.
+  useEffect(() => {
+    if (!inFolder || template !== 'vite') return setNpmMissing(false)
+    let live = true
+    call('claudeCode', 'toolchain').then((found) => live && setNpmMissing(found.npm === null), () => undefined)
+    return () => {
+      live = false
+    }
+  }, [inFolder, template])
+
+  const chooseFolder = async (): Promise<void> => {
+    try {
+      const dir = await call('projectFolders', 'chooseFolder')
+      if (dir) setChosen(dir)
+    } catch (err) {
+      setError(errorText(err))
+    }
+  }
 
   const start = async (): Promise<void> => {
     const description = text.trim()
@@ -41,6 +88,13 @@ export function NewAppSheet({ open, onClose }: { open: boolean; onClose(chatId: 
     setBusy(true)
     setError(null)
     try {
+      if (inFolder) {
+        const started = await call('projectFolders', 'start', { description, template, ...(name.trim() ? { name: name.trim() } : {}), folder: chosen })
+        // The app runs beside its chat in the Studio (or the chat opens alone while there is nothing to show yet).
+        await openStudio(started.packId)
+        onClose(started.chatId)
+        return
+      }
       const chatId = await call('apps', 'startBuild', description)
       onClose(chatId)
     } catch (err) {
@@ -66,6 +120,50 @@ export function NewAppSheet({ open, onClose }: { open: boolean; onClose(chatId: 
       }
     >
       <div className="pl-stack">
+        {offered && (
+          <Field label={t('projects.new.where')} hint={where === 'folder' ? t('projects.new.inFolderHint') : t('projects.new.inAppHint')}>
+            <SegmentedControl<'app' | 'folder'>
+              label={t('projects.new.where')}
+              value={where}
+              onChange={setWhere}
+              options={[
+                { value: 'app', label: t('projects.new.inApp') },
+                { value: 'folder', label: t('projects.new.inFolder'), icon: <FolderOpen size={14} /> },
+              ]}
+            />
+          </Field>
+        )}
+        {inFolder && (
+          <>
+            <Field label={t('projects.new.template')} hint={template === 'vite' ? `${t('projects.new.viteHint')} ${t('projects.new.npmScripts')}` : t('projects.new.reactHint')} error={npmMissing ? t('projects.new.npmMissing') : null}>
+              <SegmentedControl<ProjectTemplate>
+                label={t('projects.new.template')}
+                value={template}
+                onChange={setTemplate}
+                options={[
+                  { value: 'react', label: t('projects.new.react') },
+                  { value: 'vite', label: t('projects.new.vite') },
+                ]}
+              />
+            </Field>
+            <Field label={t('projects.new.name')} htmlFor={`${id}-name`}>
+              <TextInput id={`${id}-name`} value={name} maxLength={80} placeholder={t('projects.new.namePlaceholder')} onChange={(e) => setName(e.target.value)} />
+            </Field>
+            <Field label={t('projects.new.folder')} hint={t('projects.new.folderHint')}>
+              <div className="sp-field__row">
+                <code className="pl-path">{chosen ?? fallback}</code>
+                <Button size="sm" variant="secondary" onClick={() => void chooseFolder()}>
+                  {t('projects.new.choose')}
+                </Button>
+                {chosen && (
+                  <Button size="sm" variant="ghost" onClick={() => setChosen(null)}>
+                    {t('projects.new.useDefault')}
+                  </Button>
+                )}
+              </div>
+            </Field>
+          </>
+        )}
         <Field label={t('platform.apps.new.field')} hint={t('platform.apps.new.hint')} error={error} htmlFor={id}>
           <textarea
             id={id}

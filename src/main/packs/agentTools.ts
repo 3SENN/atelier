@@ -43,6 +43,8 @@ export interface AgentToolDeps {
   handoff?(ctx: ClientToolContext): FileHandoff
   /** PK-22: opens one of the companion's files in an app that takes it; the line to answer with. */
   openIn?(ctx: ClientToolContext, ref: string, app: string | undefined): Promise<string>
+  /** Whether New app offers "Build in a project folder" now (src/shared/projects.ts projectsOffered). */
+  projectsOffered?(): boolean
 }
 
 const PARTS = ['api', 'surfaces', 'services', 'events', 'limits'] as const
@@ -150,14 +152,14 @@ const building = (setup: ToolSetup): boolean => !setup.private && !setup.routine
 const creating = (setup: ToolSetup): boolean => building(setup) && setup.creator === true
 
 /** What the builder tools are, for creator_mode's description. */
-export const BUILDER_TOOL_NAMES = ['create_pack', 'write_pack_file', 'edit_pack_file', 'read_pack_file', 'search_pack_files', 'move_pack_file', 'delete_pack_file', 'test_pack', 'propose_pack', 'list_packs', 'atelier_inspect'] as const
+export const BUILDER_TOOL_NAMES = ['create_pack', 'write_pack_file', 'write_pack_files', 'edit_pack_file', 'read_pack_file', 'search_pack_files', 'move_pack_file', 'delete_pack_file', 'test_pack', 'propose_pack', 'list_packs', 'atelier_inspect'] as const
 
 export function registerPackAgentTools(deps: AgentToolDeps): void {
   registerClientTool({
     name: 'atelier_inspect',
     group: 'packs',
     description:
-      `Reads what ${BRAND_NAME} offers packs and apps right now: every window.atelier call and what it needs (available or planned), the surfaces packs fill, ${BRAND_NAME}’s own services, the services and events of the packs that are running, and the limits. Call it before writing pack or app code, and build only on what it lists as available. Two steps keep it short: list: true gives a directory of names, then query (words such as "auth" or "connectors call") gives the exact entries. what gives whole parts. With guide, it returns one part of the build guide instead (apps, kit, cast, ai, servers, local-server, worlds, services, files, assets, notifications, sharing): read the parts the request needs.`,
+      `Reads what ${BRAND_NAME} offers packs and apps right now: every window.atelier call and what it needs (available or planned), the surfaces packs fill, ${BRAND_NAME}’s own services, the services and events of the packs that are running, and the limits. Call it before writing pack or app code, and build only on what it lists as available. Two steps keep it short: list: true gives a directory of names, then query (words such as "auth" or "connectors call") gives the exact entries. what gives whole parts. With guide, it returns one part of the build guide instead (${GUIDE_TOPICS.join(', ')}): read the parts the request needs.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -182,7 +184,13 @@ export function registerPackAgentTools(deps: AgentToolDeps): void {
   registerClientTool({
     name: 'creator_mode',
     group: 'packs',
-    description: `Turns this chat into a Creator chat: the tools to make and change things for ${BRAND_NAME} join it (${BUILDER_TOOL_NAMES.join(', ')}), with the build guide. Call it when the person asks you to make or change an app, a game, a tool, a panel, a pack of skills, themes or companions, or anything else to add to ${BRAND_NAME}. For a quick one-page tool, build_app is enough. Not for using the apps they already have: use_app does that. Not for giving yourself a skill or changing one of yours: draft_skill does that, and only you get it, while a pack's skills go to every companion.`,
+    // Read each time the tools are listed, so the project folders line follows the setting.
+    get description() {
+      const folders = deps.projectsOffered?.()
+        ? ` To build it in a folder on their computer instead, with Claude Code's own file tools and a shell there, the person starts it from New app › Build in a project folder: this chat can't move into a folder.`
+        : ''
+      return `Turns this chat into a Creator chat: the tools to make and change things for ${BRAND_NAME} join it (${BUILDER_TOOL_NAMES.join(', ')}), with the build guide. Call it when the person asks you to make or change an app, a game, a tool, a panel, a pack of skills, themes or companions, or anything else to add to ${BRAND_NAME}. For a quick one-page tool, build_app is enough. Not for using the apps they already have: use_app does that. Not for giving yourself a skill or changing one of yours: draft_skill does that, and only you get it, while a pack's skills go to every companion.${folders}`
+    },
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     parse: z.object({}).strict(),
     enabled: (setup) => building(setup) && setup.creator !== true && setup.child !== true,

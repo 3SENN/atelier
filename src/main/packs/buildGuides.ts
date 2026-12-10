@@ -6,14 +6,15 @@
 // The build guide in parts (docs/apps.md › Creator mode): atelier_inspect({ guide })
 // returns one focused recipe at a time, so a chat that builds an app pays
 // for the parts it needs and a chat that doesn't pays nothing. This is the
-// harness's progressive disclosure: a short core in create_pack's result,
-// references loaded on demand. Each stays well under the size at which
-// tool results are trimmed; a test checks.
+// harness's progressive disclosure: a short core (BUILD_CONTEXT) comes once,
+// with Creator mode, and create_pack's result only points here; references
+// load on demand. Each stays well under the size at which tool results are
+// trimmed; a test checks.
 
 import { BRAND_NAME } from '@shared/branding'
-import { PACK_DESIGN_NOTES } from '@shared/appDesign'
+import { BRAND_RECIPE, PACK_DESIGN_NOTES } from '@shared/appDesign'
 
-export const GUIDE_TOPICS = ['apps', 'design', 'content', 'kit', 'cast', 'ai', 'servers', 'connections', 'local-server', 'worlds', 'services', 'files', 'assets', 'notifications', 'sharing'] as const
+export const GUIDE_TOPICS = ['apps', 'react', 'ui', 'design', 'content', 'kit', 'cast', 'ai', 'servers', 'connections', 'local-server', 'worlds', 'services', 'files', 'assets', 'notifications', 'sharing'] as const
 export type GuideTopic = (typeof GUIDE_TOPICS)[number]
 
 /** The largest a part may be: under the point where a long tool result is cut. */
@@ -21,16 +22,43 @@ export const GUIDE_MAX_CHARS = 3_500
 
 export const BUILD_GUIDES: Record<GuideTopic, string> = {
   apps: `APPS (manifestVersion 2)
-contributes.apps: [{ id, name, root (folder, default "app"), entry (page in root, default "index.html"), build: "kit" | "bundled", kind: "game" | "tool", icon?, sidebar?: true, kit?: 1, cast?: { min, max }, assets?: [slots], isolated?: true, eval?: true }]
-- Start from a starter: create_pack({ id, name, description, starter: "game-3d" | "game-2d" | "tool" | "story" | "phone-controller" | "sorter" }). Read app/main.js, change it, keep the test hook.
-- "kit": readable modules, no build step; with kit: 1 the page gets an import map (see guide "kit"). "bundled": any build tool's output (minified is fine; the review says it can't show it).
-- Everything under root gets the app sandbox: module scripts, workers, WebAssembly, its own iframes, inline <script> in its own HTML (allowed by hash; scripts injected later are blocked). It reaches only the hosts in permissions.network (see the servers part); no Node; it can't navigate away.
-- Addresses work like a static host: in a pack with one app, /assets/x.js is the app's; about serves about.html, blog/ serves blog/index.html; a page address the app lacks serves the entry (client routes).
-- kind "game" may go full screen and lock the pointer. isolated: true gives SharedArrayBuffer (threaded WebAssembly). eval: true allows eval/new Function (shown on the review).
-- atelier.status.set({ text, badge, progress }) shows on the app's sidebar row; atelier.status.clear().
-- Test hook: call atelier.test?.ready(state) with what matters (score, position, step); every frame is fine.
-- Verify before proposing: test_pack({ id, playtest: { steps: [{ capture: "start" }, { key: "ArrowRight", holdMs: 500 }, { click: [x, y] }, { type: "text" }, { wait: ms }, { capture: "after" }] } }). Look at the frames you get back, read errors, frames (frame times) and state. Fix, play again, then propose_pack.
-- Files in root may have spaces and & ' ( ) + , ! @ [ ] ~ = in their names. Limits for a pack with an app: 5,000 files, 50 MB each, 300 MB.`,
+contributes.apps: [{ id, name, root (folder, default "app"), entry (default "index.html"), build: "react" | "kit" | "bundled", kind: "tool" | "game", icon?, sidebar?: true, kit?: 1, cast?: { min, max }, assets?: [slots], content?: [fields], isolated?: true, eval?: true }]
+- Choose the build. "react", the default for any app with real UI: TSX and Tailwind that ${BRAND_NAME} compiles as it serves them, with React, Radix, recharts and more in the kit (guide "react"). "kit": plain JavaScript modules, no build step, for games, 3D and worlds, tiny tools or no framework (guides "ui" and "kit"). "bundled": the person's own build output (minified is fine; the review says it can't show it). The person's own toolchain is New app › Build in a project folder.
+- Start from a starter: create_pack({ id, name, description, starter }). React: "app" (the default, and the one for an app with several sections: the shell with its sidebar, a page with a list, search, an add dialog and storage; add a page per section), "dashboard" (one page: stats, a chart, a table), "list-detail", "tool" (input beside the result). Kit: "kit-app", "game-3d", "game-2d", "story", "phone-controller", "sorter". Each has a design.md, its states, sample data and the test hook.
+- Brief first: rewrite design.md for this app (guide "design"), tell the person the direction in two sentences, then build.
+- The loop: write_pack_files writes many files in one call and the Studio reloads once they settle; edit_pack_file takes edits: [{ old, new }] for several changes to a file. Each write lists compile problems: fix them first. Then test_pack({ id, playtest: { steps } }) returns the app in light, dark and a 390×844 phone (views: [] for none), design findings with fixes, console errors and the app's state. Steps: { click: "Add expense" } (visible words or a label), { click: { selector } }, { click: [x, y] } (pixels of the pictures), { type: "text" } (into the focused field), { key: "Enter" }, { hover }, { scroll: { y } | { to } }, { wait: ms }, { capture: "name" }. Look at every picture, fix what's off, test again, then propose_pack.
+- The sandbox: module scripts, workers, WebAssembly, its own iframes, inline <script> in its own HTML (allowed by hash; scripts added later are blocked). It reaches only the hosts in permissions.network (guide "servers"); no Node; it can't navigate away.
+- Links out: <a target="_blank">, window.open and leaving the page do nothing. atelier.open(url), called from a click, opens an http(s) address in a tab when its host is in permissions.network (or granted from optionalPermissions.network), 5 a minute; in test_pack it opens nothing. An address on a host the pack doesn't list can't be opened: show it, selectable, with a copy button. kind "game" may go full screen and lock the pointer; isolated: true gives SharedArrayBuffer; eval: true allows eval (shown on the review).
+- Addresses work like a static host: in a pack with one app, /assets/x.js is the app's; about serves about.html; an address the app lacks serves the entry (client routes; React apps use HashRouter).
+- atelier.status.set({ text, badge, progress }) shows on the app's sidebar row. Test hook: atelier.test?.ready(state) with what matters (score, step, count).
+- Files in root may have spaces and & ' ( ) + , ! @ [ ] ~ = in their names. Limits: 5,000 files, 50 MB each, 300 MB.`,
+
+  react: `REACT APPS (build: "react", kit: 1)
+${BRAND_NAME} compiles each file as it serves it: TSX, TS and JSX (React's automatic runtime) and Tailwind v4 from the class names in your files. No npm, bundler or dev server: write the files and the Studio reloads.
+- Files: app/index.html (<div id="root"> and <script type="module" src="./src/main.tsx">), src/main.tsx, src/App.tsx, src/app.css; "@/" is app/src/. The starters carry src/components/ui, shadcn-style on Radix: app-shell, page-header, stat-card, sample-notice, button, card, badge, input, field, select, checkbox, switch, tabs, dialog, sheet, dropdown-menu, popover, tooltip, command, table, chart, sonner, skeleton, empty; cn() in src/lib/utils.ts, src/lib/storage.ts (atelier.storage). Build pages on AppShell, PageHeader and StatCard, not copies of them; read a component before you use it.
+- app.css: @import "tailwindcss"; then @import "atelier-kit/tailwind.css"; (the theme). A brand of its own is this block: the colour in light, then dark, where it stays calm (lighter and less saturated, never candy):
+${BRAND_RECIPE}
+- Fonts: @import "atelier-kit/fonts/<name>.css"; then --font-display (titles) and --font-body (the rest; Inter, the default, is always there): geist, plus-jakarta-sans, dm-sans, manrope, outfit, space-grotesk, fraunces, ibm-plex-sans, source-serif-4, geist-mono, jetbrains-mono (family "<Name> Variable", all with 400 to 700), instrument-serif ("Instrument Serif", 400 only: titles in font-normal).
+- Density: <html data-density="comfortable"> makes text-xs to text-4xl 1 px larger, the spacing scale (p-, m-, gap-, w-, h-, size-) 10% larger and controls 36 px high.
+- Theme names: background, foreground, card, popover, muted (muted-foreground), secondary, accent (a hover surface), primary (the brand; primary-foreground, primary-soft), companion (selection, its own actions), destructive, success, warning, info (each with -soft), border, input, ring, sidebar-*, chart-1…5, tone-green, -blue, -amber, -red, -violet, -teal, -pink, -gray (each with -soft). rounded-md 9 px, -lg 12, -xl 14; shadow-xs, -sm, -md; font-display. Dark follows the system.
+- AppShell's page is an @container: size grids and panes with @md: … @6xl:, not md: and lg:, which follow the window.
+- Libraries: react 19, react-dom/client; radix-ui (import { Dialog } from "radix-ui"), @base-ui/react; lucide-react; recharts 3 (in ChartContainer); @tanstack/react-table v8; react-day-picker v9; react-hook-form with zod and @hookform/resolvers/zod; sonner; cmdk; vaul; motion/react; zustand; react-router 8 (HashRouter); date-fns; clsx, tailwind-merge, class-variance-authority; tw-animate-css.
+- Dates and numbers: Intl with navigator.language, the person's locale. Links out: atelier.open(url) from a click (guide "apps").
+- Refused: npm packages outside the kit, CSS modules, ?raw and ?url imports, @plugin and @config, Tailwind v3's @tailwind. A compile problem shows in the write's result and in the page.`,
+
+  ui: `${BRAND_NAME} UI IN KIT APPS (kit: 1)
+- Link it first: <link rel="stylesheet" href="/__atelier/kit/1/atelier-kit/ui.css">, then your CSS (it sits in cascade layers, so yours wins). Import its behaviour once: import { toast, dialog, confirm, h, render } from 'atelier-kit/ui.js'.
+- Layout: .ax-shell > .ax-sidebar (__brand; .ax-nav with __section, __label, __item[aria-current="page"], __count; __foot), .ax-topbar (an .ax-shell__menu button opens the sidebar on a phone) and .ax-main > .ax-page. One column: .ax-app (--wide, --full). .ax-page-header (__text, __title, __subtitle, __actions), .ax-breadcrumb, .ax-tabs (--line).
+- Data: .ax-stats > .ax-stat (__label, __value, __meta; .ax-delta--up, --down), .ax-card (__header, __title, __desc, __body, __footer; --flush), .ax-table in .ax-table-wrap (table[data-sortable] sorts by its headers; th[data-nosort]), .ax-pagination, .ax-list > .ax-row, .ax-pairs, .ax-filter-bar with .ax-chip.
+- Overlays: a menu is <button popovertarget="m"> with <div id="m" popover class="ax-menu" role="menu"> holding role="menuitem" buttons; .ax-popover; data-tooltip="Settings" on any element; dialog.ax-dialog and .ax-sheet (--left, --bottom), opened with commandfor and command="show-modal", or ui.js's dialog({ title, body, actions }); toast("Saved", { tone: "success", action: { label: "Undo", onClick } }).
+- Forms: .ax-field > .ax-label, .ax-input, .ax-select, .ax-textarea, .ax-hint, .ax-error; .ax-search, .ax-segmented, input.ax-switch, .ax-checkbox, .ax-radio, .ax-range, .ax-dropzone.
+- Status: .ax-skeleton (--text, --circle), .ax-spinner, .ax-empty (__icon, __title, __actions), .ax-badge (--success, --warning, --danger, --outline), .ax-notice, .ax-progress, .ax-avatar, .ax-tile (--brand), .ax-dot; data-tone="teal" (any tone) colours a badge, dot, avatar or tile; .ax-enter brings a new item in.
+- Icons: <span data-icon="plus"></span> becomes that lucide icon once ui.js runs; in code, icon("plus", { size: 20 }) from 'atelier-kit/icons.js'.
+- Charts: import { bar, line, area, donut, sparkline } from 'atelier-kit/chart.js'; line("#revenue", { labels, series: [{ name, values }] }, { format: (v) => eur.format(v) }) draws in --chart-1…5, follows its box's size and returns { update(data), destroy() }.
+- Brand: this block in your CSS, the dark colour calm (lighter, less saturated):
+${BRAND_RECIPE}
+  Fonts: <link rel="stylesheet" href="/__atelier/kit/1/atelier-kit/fonts/fraunces.css"> with --font-display: "Fraunces Variable", serif (--font-body is Inter until you set it). <html data-density="comfortable"> for bigger type and controls.
+- A canvas or three.js scene takes its colours from the tokens: getComputedStyle(document.body).backgroundColor for the page, a hidden probe with color: var(--accent) for a token; read them again when prefers-color-scheme changes.`,
 
   design: PACK_DESIGN_NOTES,
 
@@ -55,10 +83,10 @@ Import map names: "three" (0.186.1), "three/addons/…" (loaders/GLTFLoader.js, 
   const bench = prop('bench', { palette: 'meadow', tint: { accent: '#ff8a5c' } })  // a Group standing on y = 0; PROPS lists ids, names and footprints
 - import { createWorldView, SKIES } from 'atelier-kit/world.js'
   const view = createWorldView(worldFile); scene.add(view.root, view.lights); scene.background = view.sky; view.ground is the mesh to raycast; view.rebuild(changed); view.dispose().
-- Not in kit 1 yet: Phaser, Preact, Rapier, walk/run/jump clips. Use plain canvas or DOM for 2D, or bundle a library yourself in a "bundled" app.
-- ${BRAND_NAME} UI, the browser's look for apps: /__atelier/kit/1/atelier-kit/ui.css (tokens, Inter, ax-* components; see guide "design").
+- Not in kit 1 yet: Phaser, Rapier, jump clips. Use plain canvas or DOM for 2D, or bundle a library yourself in a "bundled" app.
+- ${BRAND_NAME} UI, the browser's look for apps: /__atelier/kit/1/atelier-kit/ui.css with ui.js, icons.js and chart.js (guide "ui"). React, Radix, recharts and the other React libraries are in kit 1 too (guide "react").
 - Kit files are served at /__atelier/kit/1/ in the app's own origin; companion art is under /__atelier/kit/1/companion/.
-- Files: import { zipSync, unzipSync, strToU8 } from 'fflate' (ZIP and gzip). import * as pdfjs from 'pdfjs-dist', then pdfjs.GlobalWorkerOptions.workerSrc = '/__atelier/kit/1/pdfjs/pdf.worker.min.mjs' (read and draw PDFs). Don't bundle your own copies.
+- Files: import { zipSync, unzipSync, strToU8 } from 'fflate' (ZIP and gzip). import * as pdfjs from 'pdfjs-dist', then pdfjs.GlobalWorkerOptions.workerSrc = '/__atelier/kit/1/pdfjs/pdf.worker.min.mjs' (read and draw PDFs). import { PDFDocument } from 'pdf-lib' (make and change PDFs). Don't bundle your own copies.
 - The look is automatic: every pack page gets the person's accent and light or dark mode on <html> (the variables ui.css reads, --atelier-accent, data-atelier-theme), live. Use the tokens; never hard-code colours.`,
 
   cast: `THE CAST (the person's companions as characters)
@@ -106,7 +134,7 @@ For a server the pack shouldn't carry the address of: the person's own, one on t
   'local-server': `A WEB SERVER OF THE APP'S OWN (permissions.server: {} for this computer, { "lan": true } for phones and computers on the same Wi-Fi)
 For phones as controllers, a second screen, local multiplayer, a tool other devices open. ${BRAND_NAME} runs the server; it lives as long as the app's page that started it (closing, reloading or leaving the page stops it, so does Stop on ${BRAND_NAME}'s bar over the app, and 15 minutes with nobody using it).
 - const s = await atelier.server.start({ lan: true, root: 'phone', token: true, maxConnections: 16 })  // { url, lanUrl, port, qr, token, connections }. Show s.qr (an image data URL of lanUrl) in an <img> and lanUrl as text. Without lan: http://127.0.0.1 only. On the Wi-Fi: https with ${BRAND_NAME}'s own certificate (phones warn once; say "choose to go on"), which phones need for motion sensors. The address carries an unguessable token (token: false drops it); it stays the same while ${BRAND_NAME} runs, so phones reconnect after the app reloads.
-- root: a folder of the pack served as it is (index.html for folders, no listing, nothing outside it). Served pages may load __atelier/client.js and __atelier/kit/1/atelier-kit/ui.css (${BRAND_NAME} UI), with relative addresses.
+- root: a folder of the pack served as it is (index.html for folders, no listing, nothing outside it). Served pages may load __atelier/client.js and __atelier/kit/1/atelier-kit/ui.css (${BRAND_NAME} UI), with relative addresses. In a React app they are compiled too (TSX, Tailwind), importing only files inside root.
 - Sockets: in a served page, <script src="__atelier/client.js"></script> then const link = atelierServer.connect({ query: { name } }); link.send({ t: 'tap' }); link.onMessage((value, text) => …); link.onOpen(fn); link.onClose(fn). It reconnects by itself. In the app: atelier.server.onConnection((socket) => { socket.id; socket.query.name; socket.onMessage((value, text) => …); socket.onClose((code) => …); socket.send({ t: 'buzz' }) }); atelier.server.broadcast(data); atelier.server.sockets(). Text only (objects go as JSON): 16 KB a message in, 64 KB out, 120 a second per socket (60 Hz motion fits).
 - Requests no file answers: atelier.server.onRequest(async (req) => …) gets { method, path, query, headers, body, json } and returns text, { status, headers, body } (a non-text body goes as JSON) or a value sent as JSON; 10 seconds, 64 KB in, 2 MB out.
 - atelier.server.onStop((reason) => …): 'stopped', 'person' (Stop on ${BRAND_NAME}'s bar), 'idle' or 'closed'. atelier.server.status(); atelier.server.stop().
@@ -161,8 +189,11 @@ An asset pack: contributes.assets: [{ id: "winter", name: "Winter", for: { pack:
 - Developer mode for hand-built packs: Packs page › Load a folder… runs a folder in place and reloads when its files change.`,
 }
 
+/** Where the parts are, for results that point at the guide instead of repeating it. */
+export const GUIDE_PARTS_LINE = `Build guide parts: ${GUIDE_TOPICS.join(', ')}. Ask for one with atelier_inspect({ guide: "<part>" }).`
+
 /** One part of the build guide, or the list of parts. */
 export function buildGuide(topic: GuideTopic | undefined): string {
-  if (!topic) return `Build guide parts: ${GUIDE_TOPICS.join(', ')}. Ask for one with atelier_inspect({ guide: "<part>" }).`
+  if (!topic) return GUIDE_PARTS_LINE
   return BUILD_GUIDES[topic]
 }

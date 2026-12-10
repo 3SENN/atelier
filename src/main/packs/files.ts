@@ -42,6 +42,32 @@ import { isEnvFile, keyIn } from './secrets'
 /** Finder and archivers leave these behind; they're never part of a pack. */
 const IGNORED = new Set(['.DS_Store', 'Thumbs.db', '__MACOSX', '.git'])
 
+/** A project's installed packages: never part of a pack, wherever they are (apps load libraries from the kit). */
+const FOLDER_IGNORED = new Set(['node_modules'])
+
+/** Whether a manifest names `dist` or anything in it (an app's root, a script, an icon), anywhere. */
+function namesDist(value: unknown, depth = 0): boolean {
+  if (depth > 12) return false
+  if (typeof value === 'string') return value === 'dist' || value.startsWith('dist/') || value.startsWith('./dist/')
+  if (Array.isArray(value)) return value.some((v) => namesDist(v, depth + 1))
+  if (value && typeof value === 'object') return Object.values(value).some((v) => namesDist(v, depth + 1))
+  return false
+}
+
+/**
+ * Top-level folders a folder read leaves out. A project's build output (dist/)
+ * isn't part of a pack whose apps run from their sources (kit, react); a
+ * bundled app runs from its build, and a manifest that names anything in
+ * dist/ keeps it.
+ */
+export function folderSkipsTop(manifest: unknown): string[] {
+  if (!manifest || typeof manifest !== 'object') return []
+  const apps = (manifest as { contributes?: { apps?: unknown } }).contributes?.apps
+  if (!Array.isArray(apps) || apps.length === 0) return []
+  if (apps.some((a) => a && typeof a === 'object' && (a as { build?: unknown }).build === 'bundled')) return []
+  return namesDist(manifest) ? [] : ['dist']
+}
+
 export class PackFileError extends Error {}
 
 export function sha256(data: Buffer | string): string {
@@ -75,18 +101,21 @@ export const STUB = Buffer.alloc(0)
  * Reads a pack folder into memory, refusing anything past the limits (by
  * default, the ones its manifest picks). With `stub`, the files it names get
  * an empty stand-in and their sizes go into `sizes`, so start-up never reads
- * a game's assets; verifyOnDisk checks them later.
+ * a game's assets; verifyOnDisk checks them later. node_modules and, by
+ * folderSkipsTop, a project's dist/ are left out, so a project folder loads.
  */
 export function readPackFolder(root: string, limits: PackFileLimits = limitsForFolder(root), options: { stub?(path: string): boolean; sizes?: Map<string, number> } = {}): PackFiles {
   const files: PackFiles = new Map()
   let total = 0
+  if (!existsSync(root)) throw new PackFileError('The pack folder is missing.')
+  const skipTop = folderSkipsTop(folderManifest(root))
   const walk = (dir: string): void => {
     for (const name of readdirSync(dir).sort()) {
       // A .env (a developer's keys) and .npmrc (a registry token) never become part of a pack.
-      if (IGNORED.has(name) || isEnvFile(name) || name === '.npmrc') continue
+      if (IGNORED.has(name) || FOLDER_IGNORED.has(name) || isEnvFile(name) || name === '.npmrc') continue
       const full = join(dir, name)
       const rel = relative(root, full).split(sep).join('/')
-      if (rel === PACK_RESERVED_DIR) continue
+      if (rel === PACK_RESERVED_DIR || skipTop.includes(rel)) continue
       // lstat, so a link (to a file outside the pack, say) is skipped, never followed.
       const st = lstatSync(full)
       if (st.isSymbolicLink()) continue
@@ -107,7 +136,6 @@ export function readPackFolder(root: string, limits: PackFileLimits = limitsForF
       files.set(rel, readFileSync(full))
     }
   }
-  if (!existsSync(root)) throw new PackFileError('The pack folder is missing.')
   walk(root)
   return files
 }
@@ -369,7 +397,7 @@ export function decodeArchive(archive: Buffer, limits?: PackFileLimits): { files
 // ---- secrets ----
 
 /** Files that are text, and so could hold a key; images, sound, fonts and WebAssembly can't be read that way. */
-const TEXT_FILE = /\.(m?js|cjs|jsx|tsx?|json|map|html?|css|svg|txt|md|xml|ya?ml|toml|ini|cfg|conf|csv|properties)$/i
+const TEXT_FILE = /\.(m?js|cjs|jsx|[mc]?tsx?|json|map|html?|css|svg|txt|md|xml|ya?ml|toml|ini|cfg|conf|csv|properties)$/i
 const hasExtension = (path: string): boolean => (path.split('/').pop() ?? '').includes('.')
 
 /** Files that look like they hold a key, checked before a pack leaves this computer (docs/apps.md › Keys). */

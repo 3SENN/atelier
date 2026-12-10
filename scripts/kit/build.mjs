@@ -14,6 +14,9 @@
 //   atelier-kit/props.js            the kit's props in the companions' style (src/kit/props.ts)
 //   atelier-kit/world.js            a world file as a three.js scene (src/kit/world.ts)
 //   atelier-kit/ui.css              Atelier UI for apps: the browser's tokens and components (src/kit/ui.css), Inter inline
+//   atelier-kit/ui.js               Atelier UI's behaviour: toasts, menus and tabs by keyboard, sorting, h() and render() (src/kit/ui.ts)
+//   atelier-kit/chart.js            small SVG charts in Atelier UI's colours (src/kit/chart.ts)
+//   atelier-kit/icons.js            lucide icons as <svg class="ax-icon"> (src/kit/icons.ts), from the sprite icons.svg (lucide-static, ISC)
 //   companion/                   the companion art the runtime loads
 //   fflate/browser.js            ZIP and gzip (fflate, MIT), for packs that make or open archives
 //   pdfjs/                       pdf.js (Apache-2.0): reading and drawing PDFs, with its worker
@@ -79,7 +82,11 @@ await build({
     minify: false,
     sourcemap: false,
     target: 'es2022',
-    lib: { entry: { character: join(root, 'src', 'kit', 'character.ts'), guide: join(root, 'src', 'kit', 'guide.ts'), props: join(root, 'src', 'kit', 'props.ts'), world: join(root, 'src', 'kit', 'world.ts') }, formats: ['es'], fileName: (_format, name) => `${name}.js` },
+    lib: {
+      entry: Object.fromEntries(['character', 'guide', 'props', 'world', 'ui', 'chart', 'icons'].map((name) => [name, join(root, 'src', 'kit', `${name}.ts`)])),
+      formats: ['es'],
+      fileName: (_format, name) => `${name}.js`,
+    },
     rolldownOptions: { external: [/^three($|\/)/] },
     rollupOptions: { external: [/^three($|\/)/] },
   },
@@ -98,6 +105,21 @@ const interFace = `@font-face {
 `
 writeFileSync(join(out, 'atelier-kit', 'ui.css'), `${interFace}\n${readFileSync(join(root, 'src', 'kit', 'ui.css'), 'utf8')}`)
 cpSync(join(root, 'node_modules', '@fontsource-variable', 'inter', 'LICENSE'), join(out, 'atelier-kit', 'INTER-LICENSE'))
+
+// atelier-kit/icons.svg: lucide's icons (ISC) as one sprite of <symbol>s that icons.js <use>s. Its other names
+// for an icon point at the first, and the drawing stays lucide's own (stroke and size come from .ax-icon).
+const lucide = join(root, 'node_modules', 'lucide-static')
+const lucideVersion = JSON.parse(readFileSync(join(lucide, 'package.json'), 'utf8')).version
+const firstWith = new Map()
+const symbols = []
+for (const [, id, body] of readFileSync(join(lucide, 'sprite.svg'), 'utf8').matchAll(/<symbol id="([a-z0-9-]+)" viewBox="0 0 24 24">([\s\S]*?)<\/symbol>/g)) {
+  const shape = body.replace(/\s*\n\s*/g, '').replace(/\s+\/>/g, '/>')
+  const same = firstWith.get(shape)
+  if (!same) firstWith.set(shape, id)
+  symbols.push(`<symbol id="${id}" viewBox="0 0 24 24">${same ? `<use href="#${same}"/>` : shape}</symbol>`)
+}
+writeFileSync(join(out, 'atelier-kit', 'icons.svg'), `<svg xmlns="http://www.w3.org/2000/svg"><!-- lucide-static ${lucideVersion}, ISC License: see LUCIDE-LICENSE -->\n${symbols.join('\n')}\n</svg>\n`)
+cpSync(join(lucide, 'LICENSE'), join(out, 'atelier-kit', 'LUCIDE-LICENSE'))
 
 // Libraries for tools that work on files, shared by every pack that imports them so no pack
 // carries its own copy (docs/apps.md › The kit): fflate (ZIP and gzip, MIT) and pdf.js
@@ -127,10 +149,12 @@ const importMap = {
     'pdf-lib': `${base}/pdf-lib/pdf-lib.esm.min.js`,
   },
 }
+// The libraries React apps import (scripts/kit/vendor.mjs).
+Object.assign(importMap.imports, await (await import('./vendor.mjs')).default({ root, out, base }))
 writeFileSync(join(out, 'importmap.json'), `${JSON.stringify(importMap, null, 2)}\n`)
 
 // Atelier's own packs come from the community index now (docs/packs.md › Atelier's own packs, PK-20); builds
 // before that left them in out/featured/, and everything in out/ is packaged, so take that folder away.
 rmSync(join(root, 'out', 'featured'), { recursive: true, force: true })
 
-console.log(`Atelier kit ${MAJOR} built in ${relative(root, out)}: three ${JSON.parse(readFileSync(join(three, 'package.json'), 'utf8')).version}, ${seen.size} addon files, the companion art, atelier-kit (character, guide, props, world, ui.css), fflate, pdf.js and pdf-lib.`)
+console.log(`Atelier kit ${MAJOR} built in ${relative(root, out)}: three ${JSON.parse(readFileSync(join(three, 'package.json'), 'utf8')).version}, ${seen.size} addon files, the companion art, atelier-kit (character, guide, props, world, ui.css, ui, chart, ${symbols.length} icons), fflate, pdf.js and pdf-lib.`)

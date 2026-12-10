@@ -34,6 +34,7 @@ import { webSearchSources } from './webSearch'
 import { clientToolSpecs, MCP_TOOL_TIMEOUT_MS } from '../../../../src/main/agent/tools/registry'
 import { replyMcpTools } from '../../../../src/main/agent/sessionRichChat'
 import { copyDocumentsWorkspace, copyIntoWorkspace, documentsLaunch, inWorkspace, removeDocumentsWorkspace, type DocumentsLaunch } from './documentsWorkspace'
+import type { ProjectLaunch } from './projectWorkspace'
 import { mainT } from '../../../../src/main/i18n/mainT'
 import type { Effort } from '@shared/ipc' // DC-15
 
@@ -68,6 +69,12 @@ export interface ClaudeCodeDeps {
   documents?(chatId: string): Pick<DocumentsLaunch, 'cwd' | 'addDirs' | 'pluginDirs' | 'note'>
   /** The app's effort setting, for chats from before per-chat effort. */
   effort?(): import('@shared/ipc').Effort
+  /** Project folders (developer mode, projectWorkspace.ts): a chat's launch in its folder (projectFor), and its link kept with the chat's copies and dropped with the chat. */
+  projects?: {
+    launch(chatId: string): ProjectLaunch | null
+    removed(chatId: string): void
+    duplicated(fromChatId: string, toChatId: string): void
+  }
   idleMs?: number
   maxProcesses?: number
 }
@@ -103,6 +110,8 @@ interface ChatProcess {
   tools: McpTool[]
   /** The chat's client tools when it launched; a chat whose list grew since (Creator mode, a pack installed) relaunches. */
   clientTools: string
+  /** The project folder it runs in, or null; a chat whose folder changed (or project folders went off) relaunches. */
+  projectDir: string | null
   configPath: string
   /** MCP server names of the chat's connectors, for the steps' connector icons. */
   connectorServers: Map<string, { id: string; name: string }>
@@ -183,14 +192,16 @@ export class ClaudeCodeBackend implements AgentBackend {
     return claudeCodeErrorCode(message)
   }
 
-  /** The copy's forked session finds its files. */
+  /** The copy's forked session finds its files, and builds in the same project folder. */
   duplicated(fromChatId: string, toChatId: string): void {
     copyDocumentsWorkspace(fromChatId, toChatId)
+    this.#deps.projects?.duplicated(fromChatId, toChatId)
   }
 
-  /** The chat's documents folder goes with it. */
+  /** The chat's documents folder goes with it; a project folder stays (it is the person's), only the link goes. */
   removed(chatId: string): void {
     removeDocumentsWorkspace(chatId)
+    this.#deps.projects?.removed(chatId)
   }
 
   async #run(turn: BackendTurn): Promise<BackendResult> {
@@ -249,14 +260,15 @@ export class ClaudeCodeBackend implements AgentBackend {
     }
     if (entry?.draining) await entry.draining.promise
     if (entry && !entry.proc.alive) entry = undefined
-    // Claude Code takes its tools at launch: tools that joined the chat need a fresh process, which resumes the conversation.
-    if (entry && entry.clientTools !== (turn.capabilities.clientTools ?? []).join(' ')) {
+    // Claude Code takes its tools and folder at launch: tools that joined the chat, or a project folder that changed, need a fresh process, which resumes the conversation.
+    const project = this.#deps.projects?.launch(turn.chatId) ?? null
+    if (entry && (entry.clientTools !== (turn.capabilities.clientTools ?? []).join(' ') || entry.projectDir !== (project?.cwd ?? null))) {
       await this.#drop(turn.chatId)
       entry = undefined
     }
     turn.signal.throwIfAborted()
     const fresh = !entry
-    if (!entry) entry = await this.#launch(turn, cli, session)
+    if (!entry) entry = await this.#launch(turn, cli, session, project)
     if (entry.idleTimer) clearTimeout(entry.idleTimer)
     entry.idleTimer = null
     entry.lastUsed = Date.now()
@@ -330,7 +342,7 @@ export class ClaudeCodeBackend implements AgentBackend {
     return outcome
   }
 
-  async #launch(turn: BackendTurn, cli: CliLookup, session: BackendTurn['session']): Promise<ChatProcess> {
+  async #launch(turn: BackendTurn, cli: CliLookup, session: BackendTurn['session'], project: ProjectLaunch | null): Promise<ChatProcess> {
     await this.#makeRoom()
     const caps = turn.capabilities
     const clientSpecs = clientToolSpecs(caps.clientTools ?? [])
@@ -342,8 +354,8 @@ export class ClaudeCodeBackend implements AgentBackend {
     const servers = mcpServers({ url, token }, turn.connectors)
     const configPath = join(this.#deps.configDir, `${turn.chatId}.json`)
     writeAtomic(configPath, JSON.stringify({ mcpServers: servers }, null, 2))
-    // What the chat may do, from its capabilities (web reading, connector tools that are off, private, documents).
-    const documents = caps.documents === true ? (this.#deps.documents ?? documentsLaunch)(turn.chatId) : null
+    // What the chat may do, from its capabilities (web reading, connector tools that are off, private, documents) and its project folder.
+    const documents = caps.documents === true && !project ? (this.#deps.documents ?? documentsLaunch)(turn.chatId) : null
     const plan = launchPolicy({
       caps,
       settings: { effort: this.#deps.effort?.() },
@@ -357,17 +369,19 @@ export class ClaudeCodeBackend implements AgentBackend {
       addDirs: documents?.addDirs ?? [],
       pluginDirs: documents?.pluginDirs ?? [],
       documentsNote: documents?.note ?? '',
+      project,
     })
-    mkdirSync(plan.cwd, { recursive: true })
+    // A project folder is the person's: it is never made here (projectFor only offers one that exists).
+    if (!plan.project) mkdirSync(plan.cwd, { recursive: true })
     const spec: SpawnSpec = {
       path: cli.path,
       cwd: plan.cwd,
       // Questions and approvals can wait on the person far longer than Claude Code's default tool timeout.
-      env: { ...(await this.#deps.env()), MCP_TOOL_TIMEOUT: String(MCP_TOOL_TIMEOUT_MS) },
+      env: { ...(await this.#deps.env()), ...(project?.env ?? {}), MCP_TOOL_TIMEOUT: String(MCP_TOOL_TIMEOUT_MS) },
       args: plan.args,
     }
     const proc = this.#deps.spawn ? this.#deps.spawn(spec) : new ClaudeProcess(spec)
-    const entry: ChatProcess = { chatId: turn.chatId, proc, tools, clientTools: (caps.clientTools ?? []).join(' '), configPath, connectorServers: connectorServerNames(turn.connectors), turn: null, draining: null, idleTimer: null, lastUsed: Date.now(), sessionId: plan.persist ? (session?.id ?? null) : null, persist: plan.persist, cliVersion: cli.version ?? null, chatEffort: plan.options.effort, effort: plan.options.effort, effortRequest: null, effortRefused: false }
+    const entry: ChatProcess = { chatId: turn.chatId, proc, tools, clientTools: (caps.clientTools ?? []).join(' '), projectDir: plan.project ? plan.cwd : null, configPath, connectorServers: connectorServerNames(turn.connectors), turn: null, draining: null, idleTimer: null, lastUsed: Date.now(), sessionId: plan.persist ? (session?.id ?? null) : null, persist: plan.persist, cliVersion: cli.version ?? null, chatEffort: plan.options.effort, effort: plan.options.effort, effortRequest: null, effortRefused: false }
     this.#chats.set(turn.chatId, entry)
     proc.on('event', (event) => this.#onEvent(entry, event))
     proc.on('exit', () => {

@@ -16,14 +16,16 @@
 // person's Stop throws the token away.
 import { createHash, X509Certificate } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import type { WebContents } from 'electron'
-import { PACK_IPC, safeRelativePath, type PackEventMessage } from '@shared/packs'
-import { SERVER_EVENT_BATCH, SERVER_LIMITS, STOPPED_SERVER, isPrivateAddress, lanAddressRank, staticFile, type PackServerStatus, type ServerEvent, type ServerRequestInfo, type ServerStopReason } from '@shared/localServer'
+import { PACK_IPC, safeRelativePath, type PackApp, type PackEventMessage } from '@shared/packs'
+import { SERVER_EVENT_BATCH, SERVER_KIT_PATH, SERVER_LIMITS, STOPPED_SERVER, isPrivateAddress, lanAddressRank, staticFile, type PackServerStatus, type ServerEvent, type ServerRequestInfo, type ServerStopReason } from '@shared/localServer'
 import { qrDataUrl } from '@shared/qr'
 import type { PackContext } from './bridge'
-import { isTrial } from './sandbox'
+import { REACT_KIT_MAJOR, compiledInReactApp, serveReactFile } from './compile'
+import { appKitMajor, isTrial, packContentType, withImportMap } from './sandbox'
 import { LocalServer, newServerToken, type AppResponse, type ServedFile } from './localServer'
 import { localHostName, serverCertificate, type ServerCertificate } from './localServerCert'
 import { announceLanServer, withdrawLanServer } from './serverAnnounce'
@@ -60,6 +62,8 @@ export interface LocalServersDeps {
   /** Whether the pack has files under this folder. */
   hasFolder(packId: string, mode: PackContext['mode'], root: string): boolean
   kitFile?(rel: string): string | null
+  /** What a React app's pages need to be compiled as servePack compiles them; without it they're sent as they are. */
+  react?: ReactServing
   indicator?: ServerIndicator
   log(ctx: Pick<PackContext, 'packId' | 'mode'>, level: 'info' | 'warn', message: string): void
   /** This computer's LAN addresses, best first (tests pass their own). */
@@ -93,6 +97,75 @@ interface Running {
   /** The SHA-256 of the certificate it serves with (base64url), on the Wi-Fi only. */
   fingerprint: string | null
   detach(): void
+}
+
+/** What serving a React app's files from its server reads (the same as servePack's). */
+export interface ReactServing {
+  /** Every file's path in the pack (or the draft under test). */
+  list(packId: string, mode: PackContext['mode']): string[]
+  /** Where a kit file would be on disk (`<major>/<path>`), whether or not it is there; null for one it can't have. */
+  kit(path: string): string | null
+  /** The kit major's import map (JSON), or null when the kit isn't built. */
+  importMap(major: number): string | null
+}
+
+/** The kit's import map with its addresses under the server's own path (the token's folder). */
+export function serverImportMap(map: string, prefix: string): string {
+  const kit = `/${SERVER_KIT_PATH}`
+  const move = (value: unknown): unknown => (typeof value === 'string' && value.startsWith(kit) ? `${prefix}${value.slice(1)}` : value)
+  const parsed = JSON.parse(map) as { imports?: Record<string, unknown>; scopes?: Record<string, Record<string, unknown>> }
+  const out: Record<string, unknown> = {}
+  if (parsed.imports) out.imports = Object.fromEntries(Object.entries(parsed.imports).map(([k, v]) => [k, move(v)]))
+  if (parsed.scopes) out.scopes = Object.fromEntries(Object.entries(parsed.scopes).map(([scope, map]) => [move(scope) as string, Object.fromEntries(Object.entries(map).map(([k, v]) => [k, move(v)]))]))
+  return JSON.stringify(out)
+}
+
+/**
+ * A React app's files as its server's pages get them (docs/apps.md › React
+ * apps): its sources and Tailwind compiled the way servePack compiles them,
+ * and its pages given the kit's import map, at the server's own addresses.
+ * Files outside the app's folder are sent as they are.
+ */
+export function reactServerRenderer(opts: {
+  app: Pick<PackApp, 'root' | 'build' | 'kit'>
+  /** The pack folder the server serves. */
+  root: string
+  /** The server's own path: /<token>/, or /. */
+  prefix: string
+  list(): string[]
+  read(file: ServedFile): Promise<Buffer | null>
+  file(path: string): ServedFile | null
+  react: ReactServing
+}): (rel: string, file: ServedFile) => Promise<{ type: string; body: string } | null> {
+  const major = appKitMajor(opts.app) ?? REACT_KIT_MAJOR
+  const inApp = (path: string): boolean => path.startsWith(`${opts.app.root}/`)
+  return async (rel, file) => {
+    const path = staticFile(opts.root, rel)
+    if (!inApp(path)) return null
+    const html = /\.html?$/i.test(path)
+    if (!html && !compiledInReactApp(path)) return null
+    const data = await opts.read(file)
+    if (!data) return null
+    if (html) {
+      const map = opts.react.importMap(major)
+      return { type: packContentType(path), body: withImportMap(data.toString('utf8'), map ? serverImportMap(map, opts.prefix) : null) }
+    }
+    const paths = new Set(opts.list())
+    return serveReactFile(path, data, {
+      root: opts.app.root,
+      kitBase: `${opts.prefix}${SERVER_KIT_PATH}${major}`,
+      exists: (p) => paths.has(p),
+      read: async (p) => {
+        const found = opts.file(p)
+        return found ? opts.read(found) : null
+      },
+      list: () => [...paths],
+      kitFile: (r) => opts.react.kit(r ? `${major}/${r}` : String(major)),
+      stamp: null,
+      // The server serves one folder: the pack's other files aren't reachable from its pages.
+      href: (p) => (p.startsWith(`${opts.root}/`) ? `${opts.prefix}${encodeURI(p.slice(opts.root.length + 1))}` : null),
+    })
+  }
 }
 
 /** How long messages wait to travel together. */
@@ -180,6 +253,21 @@ export class LocalServers {
     const kept = this.#kept()
     const preferred = kept.ports[key] ?? this.#freshPort(kept)
     const record = {} as Running
+    // A React app's phone pages are compiled the way its own pages are.
+    const packApp = ctx.manifest.contributes.apps?.find((a) => a.id === app.id)
+    const react = this.#deps.react
+    const render =
+      root && react && packApp?.build === 'react'
+        ? reactServerRenderer({
+            app: packApp,
+            root,
+            prefix: token ? `/${token}/` : '/',
+            list: () => react.list(ctx.packId, ctx.mode),
+            file: (path) => this.#deps.file(ctx.packId, ctx.mode, path),
+            read: async (f) => ('data' in f ? f.data : await readFile(f.path).catch(() => null)),
+            react,
+          })
+        : null
     const server = new LocalServer({
       lan,
       token,
@@ -188,6 +276,7 @@ export class LocalServers {
       tls,
       file: (rel) => (root ? this.#deps.file(ctx.packId, ctx.mode, staticFile(root, rel)) : null),
       kitFile: this.#deps.kitFile ? (rel) => this.#deps.kitFile?.(rel) ?? null : undefined,
+      ...(render ? { render } : {}),
       hostNames: () => ['127.0.0.1', 'localhost', '[::1]', ...(lan ? [...this.#lan(), ...(localHostName() ? [localHostName() as string] : [])] : [])],
       now: this.#now,
       ...(ctx.mode === 'installed' && !lan && this.#deps.callers ? { origins: () => this.#deps.callers?.(ctx.packId) ?? [] } : {}),

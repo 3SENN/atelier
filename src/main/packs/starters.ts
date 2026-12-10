@@ -5,18 +5,84 @@
 
 // Starters for apps a companion builds (docs/apps.md › Companions as
 // builders): create_pack({ starter }) begins a draft from one of these, so
-// the first version already follows the rules: readable modules on the kit,
-// light and dark, keyboard use, and the test hook (atelier.test.ready) that
-// test_pack's playtest reads. Each is small enough to read in one go. Pages
-// link Atelier UI (the kit's ui.css, APP-UI) first, so they look like Atelier.
-const KIT_UI = '/__atelier/kit/1/atelier-kit/ui.css'
+// the first version already follows the rules and the design guidance:
+// light and dark, phones, keyboard use, real-looking sample data, empty,
+// loading and error states, and the test hook (atelier.test.ready) that
+// test_pack's playtest reads. Each comes with a filled-in design.md, the
+// brief the companion changes first when the app becomes something else.
+//
+// app, dashboard, list-detail and tool are React apps (build: 'react') on the
+// shared component set (templates/shared.ts); their own files are in
+// templates/.starters/ (the stylesheets are text, in shared.ts and here). kit-app, the games, story, phone-controller and sorter
+// are readable modules on the kit, linking Atelier UI (ui.css, APP-UI) first.
 import { BRAND_NAME } from '@shared/branding'
 import type { PackApp, PackManifest } from '@shared/packs'
 import { NO_PACK_PERMISSIONS } from '@shared/packs'
 import { PHONE_APP, PHONE_APP_STYLE, PHONE_PAGE, PHONE_SCRIPT, PHONE_STYLE } from './starterPhone'
+import { REACT_APP_CSS, reactUiFiles, withBrand } from './templates/shared'
+import appApp from './templates/.starters/app/src/App.tsx?raw'
+import dashboardApp from './templates/.starters/dashboard/src/App.tsx?raw'
+import dashboardData from './templates/.starters/dashboard/src/data.ts?raw'
+import designApp from './templates/.starters/design/app.md?raw'
+import designDashboard from './templates/.starters/design/dashboard.md?raw'
+import designGame2d from './templates/.starters/design/game-2d.md?raw'
+import designGame3d from './templates/.starters/design/game-3d.md?raw'
+import designKitApp from './templates/.starters/design/kit-app.md?raw'
+import designListDetail from './templates/.starters/design/list-detail.md?raw'
+import designPhone from './templates/.starters/design/phone-controller.md?raw'
+import designSorter from './templates/.starters/design/sorter.md?raw'
+import designStory from './templates/.starters/design/story.md?raw'
+import designTool from './templates/.starters/design/tool.md?raw'
+import kitAppPage from './templates/.starters/kit-app/index.html?raw'
+import kitAppMain from './templates/.starters/kit-app/main.js?raw'
+import listDetailApp from './templates/.starters/list-detail/src/App.tsx?raw'
+import listDetailData from './templates/.starters/list-detail/src/data.ts?raw'
+import reactPage from './templates/.starters/react/index.html?raw'
+import reactMain from './templates/.starters/react/main.tsx?raw'
+import toolApp from './templates/.starters/tool/src/App.tsx?raw'
 
-export const STARTERS = ['game-3d', 'game-2d', 'tool', 'story', 'phone-controller', 'sorter'] as const
+const KIT_UI = '/__atelier/kit/1/atelier-kit/ui.css'
+
+/** Every starter; app is the default for an app with real UI. */
+/** kit-app's style.css (text here: Vitest reads .css imports as empty). */
+const KIT_APP_STYLE = `/* ${BRAND_NAME} UI (linked first) brings the tokens, Inter and the ax-* components; this file adds only what this app needs. */
+.ax-stats { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.ax-card--flush > .ax-card__header .ax-search { width: min(100%, 320px); }
+.book-progress { width: 120px; }
+/* The sample notice: its words take the room, Clear samples sits at the end. */
+.sample-notice { align-items: center; }
+.sample-notice > p { flex: 1; margin: 0; }
+/* The count on the current shelf sits on the brand tint: the secondary text colour keeps it readable. */
+.ax-nav__item[aria-current='page'] .ax-nav__count { color: var(--text-secondary); }
+@media (max-width: 759.98px) { .book-progress, .book-pages { display: none; } }
+`
+
+export const STARTERS = ['app', 'dashboard', 'list-detail', 'tool', 'kit-app', 'game-3d', 'game-2d', 'story', 'phone-controller', 'sorter'] as const
 export type Starter = (typeof STARTERS)[number]
+
+/** The starters that are React apps (build: 'react'). */
+export const REACT_STARTERS: readonly Starter[] = ['app', 'dashboard', 'list-detail', 'tool']
+
+/** What each starter is, in a line, for create_pack's description and the guides. */
+export const STARTER_SUMMARIES: Record<Starter, string> = {
+  app: 'React, the default for an app: an app shell, a list with search, an add dialog with a form, empty, loading and error states, saved with atelier.storage',
+  dashboard: 'React: stat cards, a recharts chart and a TanStack table with sorting, a filter and pages, on sample data',
+  'list-detail': 'React: a list beside the open item (an inbox); on a phone the panes stack',
+  tool: 'React, an AI tool: the input beside the result, written by atelier.ai.stream (asks for the model)',
+  'kit-app': 'no framework: Atelier UI’s app shell, ui.js and icons, saved with atelier.storage',
+  'game-3d': 'three.js with the person’s companion',
+  'game-2d': 'canvas',
+  story: 'atelier.ai.session with a tool, and the companion’s lines',
+  'phone-controller': 'atelier.server on the Wi-Fi: phones scan a QR code and send motion and buttons over a socket',
+  sorter: 'atelier.ai.decide: typed quick decisions with probabilities, acting only when sure',
+}
+
+/** The file to read first when changing a starter into the app that was asked for. */
+export function starterEntry(starter: Starter): string {
+  return REACT_STARTERS.includes(starter) ? 'app/src/App.tsx' : 'app/main.js'
+}
+
+const escapeHtml = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 const PAGE = (title: string): string => `<!doctype html>
 <html lang="en">
@@ -24,7 +90,7 @@ const PAGE = (title: string): string => `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>${title.replace(/</g, '&lt;')}</title>
+<title>${escapeHtml(title)}</title>
 <link rel="stylesheet" href="${KIT_UI}">
 <link rel="stylesheet" href="./style.css">
 <script type="module" src="./main.js"></script>
@@ -38,10 +104,15 @@ const PAGE = (title: string): string => `<!doctype html>
 const STYLE = `/* ${BRAND_NAME} UI (linked first) brings the tokens, Inter and the ax-* components; this file adds only what this app needs. */
 html, body { height: 100%; }
 .hud { position: fixed; top: var(--space-3); left: var(--space-3); padding: var(--space-1) var(--space-3); border-radius: var(--radius-pill); background: var(--bg-raised); box-shadow: 0 0 0 var(--hairline) var(--border-card), var(--shadow-sm); font-size: var(--text-md); font-weight: 600; font-variant-numeric: tabular-nums; }
-.answer, .log { white-space: pre-wrap; }
-.log:empty { display: none; }
-.sorted { margin: 0; padding-left: var(--space-5); line-height: 1.6; overflow-wrap: anywhere; }
-.sorted:empty { display: none; }
+.log { display: grid; gap: var(--space-3); min-height: 160px; line-height: 1.65; font-size: var(--text-ui); }
+.log > p { margin: 0; white-space: pre-wrap; }
+.log .you { color: var(--text-secondary); font-weight: 600; }
+.log .line { display: flex; gap: var(--space-2); align-items: flex-start; color: var(--text-secondary); }
+.panes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+.sorted { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.sorted > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2-5) var(--space-3); border-radius: var(--radius-md); background: var(--bg-subtle); overflow-wrap: anywhere; }
+.sorted > li > .text { flex: 1 1 200px; min-width: 0; }
+@media (max-width: 759.98px) { .panes { grid-template-columns: minmax(0, 1fr); } }
 `
 
 const GAME_3D = `// A companion on a stage: the arrow keys (or WASD) move it, and it cheers
@@ -205,54 +276,40 @@ function frame(now) {
 requestAnimationFrame(frame)
 `
 
-const TOOL = `// A tool on ${BRAND_NAME}'s AI: the person writes, the model answers as it writes.
-const app = document.getElementById('app')
-app.className = 'ax-app'
-app.innerHTML = '<div class="ax-stack"><div class="ax-field"><label class="ax-label" for="in">What should I help with?</label><textarea class="ax-textarea" id="in"></textarea></div><div class="ax-cluster"><button class="ax-btn ax-btn--accent" id="go" type="button">Ask</button></div><div id="out" class="answer" aria-live="polite"></div></div>'
-const input = document.getElementById('in')
-const out = document.getElementById('out')
-const go = document.getElementById('go')
-go.addEventListener('click', async () => {
-  const text = input.value.trim()
-  if (!text) return input.focus()
-  go.disabled = true
-  out.textContent = ''
-  try {
-    await atelier.ai.stream(text, { tier: 'fast', onText: (piece) => (out.textContent += piece) })
-  } catch (err) {
-    out.textContent = err.message
-  } finally {
-    go.disabled = false
-    atelier.test?.ready({ answered: out.textContent.length > 0 })
-  }
-})
-atelier.test?.ready({ answered: false })
-`
-
 const SORTER = `// A sorter on ${BRAND_NAME}'s quick decisions (atelier.ai.decide): one line per message,
 // each gets a topic and an urgency with how sure the model is. No text is
 // written, so it runs in about a tenth of a second on the person's decision
 // model, or on their Claude engine when they have none. Unsure answers are
 // shown as unsure instead of guessed.
+import { h, render } from 'atelier-kit/ui.js'
+
 const TOPICS = { billing: 'Payments, invoices, refunds', bug: 'Something is broken or not working', question: 'A question about how something works', other: null }
 const URGENCY = ['Can wait', 'Today', 'Right now']
+const TONES = { billing: 'violet', bug: 'red', question: 'blue', other: 'gray' }
 const app = document.getElementById('app')
-app.className = 'ax-app'
-app.innerHTML = '<div class="ax-stack"><div class="ax-field"><label class="ax-label" for="in">Messages, one per line</label><textarea class="ax-textarea" id="in"></textarea></div><div class="ax-cluster"><button class="ax-btn ax-btn--accent" id="go" type="button">Sort</button></div><ul id="out" class="sorted" aria-live="polite"></ul></div>'
+app.className = 'ax-app ax-app--wide'
+app.innerHTML = '<header class="ax-page-header"><div class="ax-page-header__text"><h1 class="ax-page-header__title">Sort messages</h1><p class="ax-page-header__subtitle">A topic and an urgency for each, and how sure it is.</p></div></header>'
+  + '<div class="panes"><section class="ax-card ax-stack"><div class="ax-field"><label class="ax-label" for="in">Messages, one per line</label>'
+  + '<textarea class="ax-textarea" id="in" rows="8">My card was charged twice for order 4118\\nThe export button does nothing on Windows\\nDo you ship to Belgium?</textarea></div>'
+  + '<div class="ax-cluster"><button class="ax-btn ax-btn--accent" id="go" type="button"><span data-icon="list-filter"></span>Sort</button></div></section>'
+  + '<section class="ax-card ax-stack"><h2 class="ax-card__title">Sorted</h2><ul id="out" class="sorted" aria-live="polite"></ul>'
+  + '<div class="ax-empty" id="none"><span class="ax-empty__icon"><span data-icon="inbox"></span></span><p class="ax-empty__title">Nothing sorted yet</p><p>Add messages and press Sort.</p></div></section></div>'
 const input = document.getElementById('in')
 const out = document.getElementById('out')
+const none = document.getElementById('none')
 const go = document.getElementById('go')
 const pct = (p) => Math.round(p * 100) + '%'
+const row = (text, ...badges) => h('li', null, h('span', { class: 'text' }, text), ...badges)
 go.addEventListener('click', async () => {
   const lines = input.value.split('\\n').map((l) => l.trim()).filter(Boolean).slice(0, 20)
   if (!lines.length) return input.focus()
   go.disabled = true
-  out.textContent = ''
+  none.hidden = true
+  render(out)
   let sorted = 0
   for (const line of lines) {
-    const row = document.createElement('li')
-    row.textContent = line + ' …'
-    out.append(row)
+    const li = row(line, h('span', { class: 'ax-badge' }, 'Sorting…'))
+    out.append(li)
     try {
       const { answers, source } = await atelier.ai.decide(line, {
         topic: { type: 'choice', instructions: 'What is this message about?', criteria: TOPICS },
@@ -260,13 +317,15 @@ go.addEventListener('click', async () => {
       })
       // Claude's own estimates are less calibrated than a decision model's: ask for more before trusting them.
       const sure = source === 'model' ? 0.75 : 0.85
-      const topicP = answers.topic.probabilities[answers.topic.choice]
-      const topic = topicP >= sure ? answers.topic.choice + ' (' + pct(topicP) + ')' : 'unsure'
+      const topic = answers.topic.choice
+      const topicP = answers.topic.probabilities[topic]
       const level = Math.round(answers.urgency.score)
-      row.textContent = line + ' → ' + topic + ', ' + (answers.urgency.confidence >= 0.5 ? URGENCY[level] : 'urgency unsure')
+      li.replaceWith(row(line,
+        topicP >= sure ? h('span', { class: 'ax-badge', 'data-tone': TONES[topic] ?? 'gray', title: pct(topicP) + ' sure' }, topic) : h('span', { class: 'ax-badge ax-badge--outline' }, 'Topic unsure'),
+        answers.urgency.confidence >= 0.5 ? h('span', { class: 'ax-badge', 'data-tone': ['gray', 'amber', 'red'][level] ?? 'gray' }, URGENCY[level]) : h('span', { class: 'ax-badge ax-badge--outline' }, 'Urgency unsure')))
       sorted++
     } catch (err) {
-      row.textContent = line + ' → ' + err.message
+      li.replaceWith(row(line, h('span', { class: 'ax-badge', 'data-tone': 'red' }, err.message)))
     }
   }
   go.disabled = false
@@ -277,9 +336,14 @@ atelier.test?.ready({ sorted: 0 })
 
 const STORY = `// A story told with the person's companion: the model can roll dice through
 // the app's own tool, and the companion comments in character.
+import { h } from 'atelier-kit/ui.js'
+
 const app = document.getElementById('app')
 app.className = 'ax-app'
-app.innerHTML = '<div class="ax-stack"><div id="log" class="log" aria-live="polite"></div><div class="ax-field"><label class="ax-label" for="in">What do you do?</label><textarea class="ax-textarea" id="in"></textarea></div><div class="ax-cluster"><button class="ax-btn ax-btn--accent" id="go" type="button">Go</button></div></div>'
+app.innerHTML = '<header class="ax-page-header"><div class="ax-page-header__text"><h1 class="ax-page-header__title">A short adventure</h1><p class="ax-page-header__subtitle">Say what you do; the story answers, and your companion chimes in.</p></div></header>'
+  + '<div class="ax-stack" style="--gap: var(--space-4)"><section class="ax-card"><div id="log" class="log" aria-live="polite"><p class="ax-muted" id="hint">Start with where you are, or what you hope to find.</p></div></section>'
+  + '<form class="ax-card ax-stack" id="turn"><label class="ax-label" for="in">What do you do?</label><textarea class="ax-textarea" id="in" rows="2"></textarea>'
+  + '<div class="ax-cluster"><button class="ax-btn ax-btn--accent" id="go" type="submit"><span data-icon="send"></span>Go</button></div></form></div>'
 const log = document.getElementById('log')
 const input = document.getElementById('in')
 const go = document.getElementById('go')
@@ -289,32 +353,67 @@ const session = atelier.ai.session({
   tier: 'smart',
   tools: [{ name: 'roll_dice', description: 'Rolls a six-sided die.', input: { type: 'object', properties: {} }, run: () => 1 + Math.floor(Math.random() * 6) }],
 })
-go.addEventListener('click', async () => {
+document.getElementById('turn').addEventListener('submit', async (e) => {
+  e.preventDefault()
   const text = input.value.trim()
   if (!text) return input.focus()
   input.value = ''
   go.disabled = true
-  log.textContent += '\\n> ' + text + '\\n'
+  document.getElementById('hint')?.remove()
+  log.append(h('p', { class: 'you' }, text))
   try {
     const story = await session.send(text)
-    log.textContent += story + '\\n'
-    if (me) log.textContent += me.name + ': ' + (await atelier.cast.speak(me.ref, { situation: story.slice(0, 400) })) + '\\n'
+    log.append(h('p', null, story))
+    if (me) log.append(h('p', { class: 'line' }, h('span', { class: 'ax-avatar ax-avatar--sm' }, me.name.slice(0, 2)), h('span', null, await atelier.cast.speak(me.ref, { situation: story.slice(0, 400) }))))
   } catch (err) {
-    log.textContent += err.message + '\\n'
+    log.append(h('p', { class: 'ax-notice', 'data-tone': 'red' }, err.message))
   } finally {
     go.disabled = false
+    input.focus()
     atelier.test?.ready({ turns: session.history().length })
   }
 })
 atelier.test?.ready({ turns: 0 })
 `
 
+const DESIGN: Record<Starter, string> = {
+  app: designApp,
+  dashboard: designDashboard,
+  'list-detail': designListDetail,
+  tool: designTool,
+  'kit-app': designKitApp,
+  'game-3d': designGame3d,
+  'game-2d': designGame2d,
+  story: designStory,
+  'phone-controller': designPhone,
+  sorter: designSorter,
+}
+
+/** A React starter's own files under app/src/, beside the shared component set. */
+const REACT_OWN: Partial<Record<Starter, Record<string, string>>> = {
+  app: { 'App.tsx': appApp },
+  dashboard: { 'App.tsx': dashboardApp, 'data.ts': dashboardData },
+  'list-detail': { 'App.tsx': listDetailApp, 'data.ts': listDetailData },
+  tool: { 'App.tsx': toolApp },
+}
+
 /** A starter's files and manifest for a new draft. */
 export function starterFiles(starter: Starter, base: Pick<PackManifest, 'id' | 'name' | 'description'> & { builtBy?: string }): Map<string, Buffer> {
-  const app: PackApp = { id: 'main', name: base.name, root: 'app', entry: 'index.html', build: 'kit', kind: starter.startsWith('game') || starter === 'phone-controller' ? 'game' : 'tool', kit: 1, sidebar: true }
+  const react = REACT_STARTERS.includes(starter)
+  const app: PackApp = {
+    id: 'main',
+    name: base.name,
+    root: 'app',
+    entry: 'index.html',
+    build: react ? 'react' : 'kit',
+    kind: starter.startsWith('game') || starter === 'phone-controller' ? 'game' : 'tool',
+    kit: 1,
+    sidebar: true,
+  }
   if (starter === 'game-3d' || starter === 'story') app.cast = { min: 1, max: 1 }
   const permissions = {
     ...NO_PACK_PERMISSIONS,
+    // Only the AI starters ask for the model; the others need nothing until the app does.
     ...(starter === 'tool' || starter === 'story' || starter === 'sorter' ? { model: true } : {}),
     ...(starter === 'story' ? { speak: true } : {}),
     // Its own web server on the Wi-Fi, for the phone page (atelier.server).
@@ -331,18 +430,36 @@ export function starterFiles(starter: Starter, base: Pick<PackManifest, 'id' | '
     contributes: { apps: [app] },
     permissions,
   }
-  const main = starter === 'game-3d' ? GAME_3D : starter === 'game-2d' ? GAME_2D : starter === 'tool' ? TOOL : starter === 'phone-controller' ? PHONE_APP : starter === 'sorter' ? SORTER : STORY
-  const files = new Map([
+  const named = (text: string): string => withBrand(text.replaceAll('%APP_NAME%', base.name).replaceAll('%APP_TITLE%', escapeHtml(base.name)))
+  const files = new Map<string, Buffer>([
     ['atelier-pack.json', Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`)],
-    ['app/index.html', Buffer.from(PAGE(base.name))],
-    ['app/style.css', Buffer.from(starter === 'phone-controller' ? PHONE_APP_STYLE : STYLE)],
-    ['app/main.js', Buffer.from(main)],
+    ['design.md', Buffer.from(named(DESIGN[starter]))],
   ])
+  const add = (path: string, text: string): void => void files.set(path, Buffer.from(text))
+  if (react) {
+    add('app/index.html', named(reactPage))
+    add('app/src/main.tsx', withBrand(reactMain))
+    add('app/src/app.css', REACT_APP_CSS)
+    // The app's name goes in as a string literal, quotes and all.
+    for (const [path, text] of Object.entries(REACT_OWN[starter] ?? {})) add(`app/src/${path}`, withBrand(text.replaceAll("'%APP_NAME%'", JSON.stringify(base.name))))
+    for (const [path, text] of reactUiFiles('app/src')) add(path, text)
+    return files
+  }
+  if (starter === 'kit-app') {
+    add('app/index.html', named(kitAppPage))
+    add('app/style.css', KIT_APP_STYLE)
+    add('app/main.js', withBrand(kitAppMain))
+    return files
+  }
+  const main = starter === 'game-3d' ? GAME_3D : starter === 'game-2d' ? GAME_2D : starter === 'phone-controller' ? PHONE_APP : starter === 'sorter' ? SORTER : STORY
+  add('app/index.html', PAGE(base.name))
+  add('app/style.css', starter === 'phone-controller' ? PHONE_APP_STYLE : STYLE)
+  add('app/main.js', main)
   if (starter === 'phone-controller') {
     // The page phones open, served by the app's own server from this folder.
-    files.set('phone/index.html', Buffer.from(PHONE_PAGE))
-    files.set('phone/phone.css', Buffer.from(PHONE_STYLE))
-    files.set('phone/phone.js', Buffer.from(PHONE_SCRIPT))
+    add('phone/index.html', PHONE_PAGE)
+    add('phone/phone.css', PHONE_STYLE)
+    add('phone/phone.js', PHONE_SCRIPT)
   }
   return files
 }

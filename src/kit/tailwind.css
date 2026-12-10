@@ -1,0 +1,196 @@
+/* Copyright (c) 2026 The Atelier Authors. All rights reserved.
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
+ * You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* The Tailwind theme on Atelier's tokens (atelier-kit/tailwind.css), for React apps. Import it
+   right after Tailwind:
+
+     @import "tailwindcss";
+     @import "atelier-kit/tailwind.css";
+
+   Utilities take the names shadcn-style code already uses (bg-background, text-muted-foreground,
+   bg-primary, border-border, ring-ring) and read Atelier's tokens, so a page follows light and
+   dark, the app's brand colour and the companion's accent without colours of its own. `primary`
+   is the app's brand (ink until the app sets --brand); `accent` is a hover surface, as in shadcn;
+   `companion` is the companion's colour, for selection and its own actions.
+
+   It works without ui.css: scripts/kit/vendor.mjs puts Inter, the tokens from ui.css and the
+   shadow scale in front of this file when it builds the kit. */
+
+/* dark: follows the system, as the tokens do; class="dark" or "light" (or data-theme) on <html> pins it. */
+@custom-variant dark {
+  &:where(.dark, .dark *, [data-theme='dark'], [data-theme='dark'] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not(.light, [data-theme='light']), :root:not(.light, [data-theme='light']) *) {
+      @slot;
+    }
+  }
+}
+
+@theme inline {
+  /* Surfaces and text. */
+  --color-background: var(--bg-page);
+  --color-foreground: var(--text-primary);
+  --color-card: var(--bg-raised);
+  --color-card-foreground: var(--text-primary);
+  --color-popover: var(--bg-raised);
+  --color-popover-foreground: var(--text-primary);
+  --color-primary: var(--brand);
+  --color-primary-foreground: var(--brand-ink);
+  --color-primary-soft: var(--brand-soft);
+  --color-secondary: var(--bg-muted);
+  --color-secondary-foreground: var(--text-primary);
+  --color-muted: var(--bg-muted);
+  --color-muted-foreground: var(--text-secondary);
+  --color-accent: var(--bg-hover);
+  --color-accent-foreground: var(--text-primary);
+  --color-companion: var(--accent);
+  --color-companion-foreground: var(--accent-text);
+  --color-companion-soft: var(--accent-soft);
+
+  /* State. */
+  --color-destructive: var(--status-error);
+  --color-destructive-foreground: var(--on-status);
+  --color-destructive-soft: var(--status-error-soft);
+  --color-success: var(--status-success);
+  --color-success-soft: var(--status-success-soft);
+  --color-warning: var(--status-needs-input);
+  --color-warning-soft: var(--status-needs-input-soft);
+  --color-info: var(--status-working);
+  --color-info-soft: var(--status-working-soft);
+
+  /* Lines. */
+  --color-border: var(--border-default);
+  --color-input: var(--border-strong);
+  --color-ring: var(--focus-ring-color);
+
+  /* Charts and tones: for series, tags and groups, never for the main action. */
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-tone-green: var(--tone-green);
+  --color-tone-green-soft: var(--tone-green-soft);
+  --color-tone-blue: var(--tone-blue);
+  --color-tone-blue-soft: var(--tone-blue-soft);
+  --color-tone-amber: var(--tone-amber);
+  --color-tone-amber-soft: var(--tone-amber-soft);
+  --color-tone-red: var(--tone-red);
+  --color-tone-red-soft: var(--tone-red-soft);
+  --color-tone-violet: var(--tone-violet);
+  --color-tone-violet-soft: var(--tone-violet-soft);
+  --color-tone-teal: var(--tone-teal);
+  --color-tone-teal-soft: var(--tone-teal-soft);
+  --color-tone-pink: var(--tone-pink);
+  --color-tone-pink-soft: var(--tone-pink-soft);
+  --color-tone-gray: var(--tone-gray);
+  --color-tone-gray-soft: var(--tone-gray-soft);
+
+  /* The sidebar of an app shell. */
+  --color-sidebar: var(--bg-subtle);
+  --color-sidebar-foreground: var(--text-primary);
+  --color-sidebar-primary: var(--brand);
+  --color-sidebar-primary-foreground: var(--brand-ink);
+  --color-sidebar-accent: var(--bg-active);
+  --color-sidebar-accent-foreground: var(--text-primary);
+  --color-sidebar-border: var(--border-subtle);
+  --color-sidebar-ring: var(--focus-ring-color);
+
+  /* Type: the app's body font (Inter unless it ships its own); font-display is a utility below. */
+  --font-sans: var(--font-body);
+
+  /* Tailwind's type scale, each step --density-text larger: 0 at the compact default, 1 px at
+     comfortable density (below). Written out here so the browser's own --text-* tokens of the same
+     names (12 px text-sm) never reach the utilities. */
+  --text-xs: calc(0.75rem + var(--density-text, 0px));
+  --text-xs--line-height: calc(1 / 0.75);
+  --text-sm: calc(0.875rem + var(--density-text, 0px));
+  --text-sm--line-height: calc(1.25 / 0.875);
+  --text-base: calc(1rem + var(--density-text, 0px));
+  --text-base--line-height: calc(1.5 / 1);
+  --text-lg: calc(1.125rem + var(--density-text, 0px));
+  --text-lg--line-height: calc(1.75 / 1.125);
+  --text-xl: calc(1.25rem + var(--density-text, 0px));
+  --text-xl--line-height: calc(1.75 / 1.25);
+  --text-2xl: calc(1.5rem + var(--density-text, 0px));
+  --text-2xl--line-height: calc(2 / 1.5);
+  --text-3xl: calc(1.875rem + var(--density-text, 0px));
+  --text-3xl--line-height: calc(2.25 / 1.875);
+  --text-4xl: calc(2.25rem + var(--density-text, 0px));
+  --text-4xl--line-height: calc(2.5 / 2.25);
+
+  /* Shape: Tailwind's radius names on Atelier's radii (controls 9 px, cards 14 px). */
+  --radius-xs: 4px;
+  --radius-sm: var(--radius-xs);
+  --radius-md: var(--radius-control);
+  --radius-lg: var(--radius-md);
+  --radius-xl: var(--radius-card);
+  --radius-2xl: var(--radius-lg);
+  --radius-3xl: 24px;
+  --radius-4xl: 32px;
+}
+
+/* A utility rather than a theme font, so it reads the token the app may set. */
+@utility font-display {
+  font-family: var(--font-display);
+}
+
+@layer base {
+  :root.dark,
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+  }
+
+  :root.light,
+  :root[data-theme='light'] {
+    color-scheme: light;
+  }
+
+  /* Comfortable density (<html data-density="comfortable">, for apps people use with clients or
+     at arm's length): Tailwind's text-xs to text-4xl 1 px larger and its spacing scale (p-, m-,
+     gap-, w-, h-, size-, inset-) 10% larger, on top of what ui.css's tokens change there (controls
+     36 px high, --card-padding 20 px, the browser's own --text-* scale). Compact is the default. */
+  :root[data-density='comfortable'] {
+    --density-text: 1px;
+    --spacing: 0.275rem;
+  }
+
+  *,
+  ::before,
+  ::after,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--border-default);
+    outline-color: color-mix(in srgb, var(--focus-ring-color) 50%, transparent);
+  }
+
+  body {
+    background-color: var(--bg-page);
+    color: var(--text-primary);
+    font-family: var(--font-body);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  :where(h1, h2, h3) {
+    font-family: var(--font-display);
+  }
+
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']) {
+    cursor: pointer;
+  }
+
+  :where(:focus-visible) {
+    outline: var(--focus-ring-width) solid var(--focus-ring-color);
+    outline-offset: var(--focus-ring-offset);
+  }
+
+  ::selection {
+    background-color: var(--bg-selected);
+  }
+}

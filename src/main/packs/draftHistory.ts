@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from 'node:path'
 import { z } from 'zod'
 import { looksLikeText } from '@shared/lineDiff'
+import { PACK_MANIFEST_FILE } from '@shared/packs'
 import { STUDIO_LIMITS, type StudioChangeAuthor, type StudioChangeSummary, type StudioFileChange, type StudioFileDiff } from '@shared/studio'
 import { writeAtomic } from '../settings'
 import { readJson } from '../stores'
@@ -230,13 +231,27 @@ export class DraftHistory {
     const back = this.begin(id, author, `back:${seq}:${this.#now()}`)
     const change = h.changes.find((c) => c.seq === back) as ChangeRecord
     change.wentBackTo = seq
-    for (const [path, hash] of target) {
-      this.before(id, back, path)
+    const restore = (path: string, hash: string | null): void => {
       const data = this.#blob(id, hash)
-      if (hash && !data) continue
+      if (hash && !data) return
       if (data) this.#files.write(id, path, data)
       else this.#files.remove(id, path)
     }
+    // The manifest last: the paths an app's folder allows come from it, so an app's files go (or come back)
+    // while the manifest that names them is still there. A file the current manifest doesn't allow (an app
+    // folder only the older one has) is restored again once the older manifest is back.
+    const later: Array<[string, string | null]> = []
+    for (const [path, hash] of target) {
+      this.before(id, back, path)
+      if (path === PACK_MANIFEST_FILE) continue
+      try {
+        restore(path, hash)
+      } catch {
+        later.push([path, hash])
+      }
+    }
+    if (target.has(PACK_MANIFEST_FILE)) restore(PACK_MANIFEST_FILE, target.get(PACK_MANIFEST_FILE) ?? null)
+    for (const [path, hash] of later) restore(path, hash)
     this.#settle(id, h)
     this.#save(id, h)
     return back

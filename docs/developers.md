@@ -22,7 +22,7 @@ it and build on it.
 | | What it is | Start here |
 |---|---|---|
 | **Packs** | Skills, routines, site tweaks, themes, panels, commands and page menu items, shared as one signed file | [packs.md](packs.md) |
-| **Apps and games** | Small apps the companion can build with you, or you build by hand with the Atelier kit; they run sandboxed inside Atelier, and companions can appear in their scenes | [apps.md](apps.md) |
+| **Apps and games** | Apps the companion builds with you in React, TypeScript and Tailwind, or you build by hand, in a project folder or with the Atelier kit; they run sandboxed inside Atelier, and companions can appear in their scenes | [apps.md](apps.md) |
 | **Companions** | Characters with their own look, personality, skills and routines; a character you make can be your brand's mascot inside Atelier | [companion-system.md](companion-system.md), [ART-LICENSE.md](../ART-LICENSE.md) |
 | **Connectors** | Any MCP server becomes a tool the companion can use, with your approval | [architecture.md](architecture.md) |
 | **The browser itself** | New model providers, platforms, languages, accessibility and features in the open-source core | [CONTRIBUTING.md](../CONTRIBUTING.md) |
@@ -49,14 +49,42 @@ A pack runs sandboxed, but it doesn't have to feel like a visitor. Every pack pa
 light or dark mode by itself; link the kit's `ui.css` and it looks like the browser. Declare `openWith` and your app
 appears as Open with on downloads, in the file viewer and on pictures in a page, and gets the files through
 `atelier.files.onOpen`. Offer a service to the companion and the person can ask for your tool in words. The kit
-carries the heavy libraries (three.js, ZIP, PDF), so your pack stays small. The checklist is in
+carries the heavy libraries (React and Radix, charts, tables, forms, icons, fonts, three.js, ZIP, PDF), so your
+pack stays small. A React app that imports Tailwind gets Atelier's theme by itself. A brand of your own is one block
+of CSS that colours the controls and the first chart series too, and `<html data-density="comfortable">` gives an
+app for clients bigger type and more room. The design direction (two modes, a centrepiece, layouts by kind, sample
+data first and every state) and the brand block are in [apps.md](apps.md#atelier-ui). Links out go through
+`atelier.open(url)` from a click, to hosts in your `network` permission or a connection; a pack page's own
+`target=_blank` and `window.open` do nothing. The checklist is in
 [packs.md](packs.md#feel-native), and Atelier's own packs ([`packs/`](../packs/), in the community index)
 are working examples to read and remix.
+
+## Build in a project folder
+
+Developer mode for people who want their own editor, git and toolchain. Turn on *Project folders* in Settings ›
+Model and key (it needs your Claude subscription, and is off by default), then New app › *Build in a project
+folder*. Atelier makes the folder (`~/Atelier Projects/<name>` unless you pick another; it never writes over a file
+that's there, and a folder that already has an `atelier-pack.json` opens as it is) from one of two templates:
+
+- **Atelier React.** The `react` build: TypeScript, JSX and Tailwind that Atelier compiles as it serves the app, so
+  there is no npm, no bundler and no dev server. It carries the starters' components (`src/components/ui`, on Radix)
+  and a `CLAUDE.md` with what Claude Code needs: how Atelier runs the app, the design direction, how to see the app
+  (`test_pack`) and what not to do.
+- **Vite project.** A normal npm project whose `package.json` pins the same majors the kit has (React 19,
+  Tailwind 4 with `@tailwindcss/vite`, radix-ui, lucide-react, sonner, recharts 3, TanStack Table 8 and the rest),
+  with `base: './'` and a copy of Atelier's Tailwind theme, so the bundled build looks like the React one. You or
+  Claude Code run `npm install` and `npm run build -- --watch`; Atelier never runs npm, and the app runs from `dist/`.
+
+A Creator chat on Claude Code then works in the folder: its file tools reach only that folder, and its shell (if it has
+one) runs in Claude Code's sandbox, writing only there and reaching only the npm registry. On Windows, where that
+sandbox isn't available, the shell is off unless you turn it on, and then runs without one. Atelier runs a copy of the folder as a draft beside the chat and reloads it a moment after a
+file is saved. In the Studio, *Pack it…* turns the folder into a pack to install or share, and *Show folder* opens it.
 
 ## Start building
 
 1. **Make something today:** ask your companion to build a skill, a routine or a small app with you, then share it as a
-   pack ([packs.md](packs.md) › Sharing). To build by hand, start with the kit in [apps.md](apps.md#the-kit).
+   pack ([packs.md](packs.md) › Sharing). To build by hand, start with a project folder (above) or the kit in
+   [apps.md](apps.md#the-kit).
 2. **Learn the core:** read [architecture.md](architecture.md) and the specs in [design/](design/).
 3. **Contribute:** pick a [good first issue](https://github.com/3SENN/atelier/labels/good%20first%20issue) and read
    [CONTRIBUTING.md](../CONTRIBUTING.md).

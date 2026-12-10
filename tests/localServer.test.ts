@@ -5,7 +5,7 @@
 
 import { EventEmitter } from 'node:events'
 import { X509Certificate } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { tmpdir } from 'node:os'
@@ -522,6 +522,51 @@ describe('the servers apps run', () => {
     await until(() => servers.list().length === 0)
     expect(bar.at(-1)).toEqual(['hide', null])
     await expect(fetch(status.url as string)).rejects.toThrow()
+  })
+
+  it('compiles a React app’s phone pages as its own pages are, at the server’s addresses', async () => {
+    const kit = tmp()
+    mkdirSync(join(kit, '1', 'atelier-kit'), { recursive: true })
+    writeFileSync(join(kit, '1', 'atelier-kit', 'tailwind.css'), '@theme inline {\n  --color-primary: var(--brand);\n}\n')
+    const pack: Record<string, string> = {
+      'app/index.html': '<!doctype html><html><head></head><body><div id="root"></div></body></html>',
+      'app/phone/index.html': '<!doctype html><html><head><title>Pad</title></head><body><div id="root"></div><script type="module" src="./main.tsx"></script></body></html>',
+      'app/phone/main.tsx': "import './pad.css'\nimport { createRoot } from 'react-dom/client'\nimport { Pad } from './Pad'\ncreateRoot(document.getElementById('root')!).render(<Pad />)\n",
+      'app/phone/Pad.tsx': 'export function Pad(): JSX.Element {\n  return <button className="bg-primary">Go</button>\n}\n',
+      'app/phone/far.tsx': "import { x } from '../src/shared'\nexport const y = x\n",
+      'app/phone/pad.css': '@import "tailwindcss";\n',
+      'app/src/shared.ts': 'export const x = 1\n',
+    }
+    const servers = new LocalServers({
+      dir: tmp(),
+      file: (_p, _m, path) => (pack[path] !== undefined ? { data: Buffer.from(pack[path] as string) } : null),
+      hasFolder: (_p, _m, root) => Object.keys(pack).some((p) => p.startsWith(`${root}/`)),
+      kitFile: () => null,
+      react: { list: () => Object.keys(pack), kit: (path) => join(kit, ...path.split('/')), importMap: () => JSON.stringify({ imports: { react: '/__atelier/kit/1/react/index.js', three: 'https://cdn.example/three.js' } }) },
+      log: () => undefined,
+      lanAddresses: () => ['127.0.0.1'],
+      certificate: async () => ({ key: '', cert: '' }),
+    })
+    const m = appManifest({}, { contributes: { apps: [{ id: 'main', name: 'Pads', root: 'app', entry: 'index.html', build: 'react', kind: 'game' }] } })
+    const page = new FakePage()
+    const status = await servers.start(page as unknown as WebContents, ctxOf(m), APP, { root: 'app/phone' })
+    const base = status.url as string
+    const token = new URL(base).pathname.split('/')[1] as string
+    const html = await (await fetch(base)).text()
+    expect(html).toContain(`<script type="importmap">{"imports":{"react":"/${token}/__atelier/kit/1/react/index.js","three":"https://cdn.example/three.js"}}</script>`)
+    const main = await fetch(`${base}main.tsx`)
+    expect(main.headers.get('content-type')).toMatch(/javascript/)
+    const code = await main.text()
+    expect(code).toContain(`"/${token}/Pad.tsx"`)
+    expect(code).toContain(`"/${token}/pad.css"`)
+    expect(code).toContain('react/jsx-runtime')
+    expect(code).not.toContain('<Pad')
+    expect(await (await fetch(`${base}far.tsx`)).text()).toMatch(/outside the folder this page is served from/)
+    const css = await fetch(`${base}pad.css`)
+    expect(css.headers.get('content-type')).toMatch(/text\/css/)
+    expect(await css.text()).toMatch(/\.bg-primary \{\s*background-color: var\(--brand\);/)
+    page.destroy()
+    await until(() => servers.list().length === 0)
   })
 
   it('refuses what the manifest doesn’t allow, a folder that isn’t there, and the Wi-Fi in a test', async () => {

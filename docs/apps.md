@@ -332,10 +332,12 @@ Rules added to `validatePack`:
   overlap. Files under `root` may have asset names with spaces and
   `& ' ( ) + , ! @ [ ] ~ =`, as games and build tools name them; paths the
   manifest names keep the stricter rule.
-- `build`: `kit` (plain modules on the kit's libraries, readable, see below)
-  or `bundled` (the output of any build tool). `kit` (the kit major, `1`
-  today) is optional for either: with it, the app's pages get the import map
-  for `three` and `atelier-kit/…`.
+- `build`: `react` (TypeScript, JSX and Tailwind that Atelier compiles as it
+  serves them), `kit` (plain modules on the kit's libraries, readable) or
+  `bundled` (the output of any build tool); see *Ways to build an app*. `kit`
+  (the kit major, `1` today) is optional for any of them, and a `react` app
+  gets kit 1 when it names none: with it, the app's pages get the import map
+  for the kit's libraries.
 - `isolated: true` serves the app with COEP `require-corp` as well as COOP
   `same-origin`, for SharedArrayBuffer (threaded WASM: Godot 4, Unity and
   Emscripten builds with threads, some physics and audio engines). Off by
@@ -359,7 +361,8 @@ Rules added to `validatePack`:
   ([studio.md](studio.md) › Edit mode and notes).
 - Limits for a pack that holds an app (starting values): 300 MB, 5,000
   files, 50 MB per file. The 1 MB reviewed-code budget and the minified-line
-  rule apply to kit apps only. A bundled app's review card says that it
+  rule apply to kit and React apps only (`.tsx`, `.ts`, `.jsx` and `.mts`
+  files count as scripts). A bundled app's review card says that it
   contains built code that can't be shown, and lists what that code can
   reach.
 - An app page's own inline scripts run: Atelier hashes each `<script>` in the
@@ -373,23 +376,69 @@ Rules added to `validatePack`:
   its `index.html`, `about` serves `about.html`, and a page address the app
   doesn't have serves the entry page, for a single-page app's routes.
 
-## Two ways to build an app
+## Ways to build an app
 
-**Kit apps** are what companions build, and what we recommend to people
-writing apps by hand. Plain JavaScript modules, no build step, readable like
-pack code. They import the kit's libraries by bare name:
+**React apps** (`"build": "react"`) are the default for any app with real
+UI, and what companions build for tools, dashboards and products of the
+person's own. The author writes TypeScript or JSX and Tailwind CSS, the stack
+most web apps are written in today, and Atelier compiles it as it serves the
+app: no bundler, no npm and no dev server.
+
+```
+app/index.html          <div id="root"> and <script type="module" src="./src/main.tsx">
+app/src/main.tsx        createRoot(…).render(<App />), import './app.css'
+app/src/App.tsx
+app/src/app.css         @import "tailwindcss";
+app/src/components/ui/  the starters' components (shadcn-style, on Radix)
+app/src/lib/utils.ts    cn()
+```
+
+- **Per file, as it's served** (`src/main/packs/compile.ts`). Each `.tsx`,
+  `.ts` or `.jsx` file is compiled on its own (TypeScript and JSX with React's
+  automatic runtime) by oxc, in Rust, or by sucrase where oxc's native
+  binding can't load, and its imports are rewritten: relative paths find
+  `.ts` and `.tsx` files, `@/` is the app's `src/`, `lucide-react` icons and
+  `date-fns` functions load one small file each, `import './x.css'` adds the
+  stylesheet, and every other bare name goes through the kit's import map.
+  The output is kept in memory by the source's hash and never stored in the
+  pack: the signed package holds only readable sources, which the review
+  shows like any pack code.
+- **Tailwind v4** builds each stylesheet from the class names in the app's own
+  files, with arbitrary variants kept whole (`has-[>svg]:px-3`,
+  `[&_svg:not([class*='size-'])]:size-4`). A stylesheet that imports `tailwindcss` gets Atelier's theme with it
+  (`atelier-kit/tailwind.css`, which it may also import by name): the names
+  shadcn-style code already uses (`bg-background`, `text-muted-foreground`,
+  `bg-primary`, `border-border`) read Atelier's tokens, plus `companion`, the
+  tones and `chart-1` to `chart-5` (see [Atelier UI](#atelier-ui)). The app's
+  own `@theme` wins. Relative `url()`s in imported CSS work from any folder.
+- **Refused, with a message that says so:** npm packages outside the kit, CSS
+  modules, `?raw` and `?url` imports, `@plugin` and `@config` (they would run
+  JavaScript at build time) and Tailwind v3's `@tailwind` directives.
+- **Errors show early.** The companion's file tools list compile problems as
+  each file is written, with local imports that point at no file and names
+  the file they point at doesn't export; `test_pack` and the Studio's Checks
+  show them, and a
+  module that doesn't compile throws `file:line: message` in the page with a
+  banner over it, so nothing fails silently.
+- **Phone pages** a React app serves with `atelier.server` are compiled the
+  same way; they import only files inside the folder that server serves.
+
+**Kit apps** (`"build": "kit"`) are plain JavaScript modules with no build
+step, readable like pack code: for games, 3D scenes and worlds, tiny tools,
+and anyone who'd rather have no framework. They import the kit's libraries by
+bare name and dress in [Atelier UI](#atelier-ui):
 
 ```js
 import * as THREE from 'three'
-import { stage } from 'atelier-kit/scene.js'
 import { character } from 'atelier-kit/character.js'
+import { toast } from 'atelier-kit/ui.js'
 ```
 
 Atelier adds an import map to the entry page as it serves it, pointing those
 names at the kit the manifest names (`/__atelier/kit/1/…`, inside the pack's own origin), and puts the map's
 hash in the CSP. An app that pins `"kit": 1` gets exactly kit 1's versions,
-whatever Atelier version runs it. Kit apps stay small (a few hundred KB of their
-own code) because the libraries and art are not in the file.
+whatever Atelier version runs it. Kit and React apps stay small (a few hundred KB of their
+own code) because the libraries and art are not in the pack.
 
 **Bundled apps** are the static output of any build tool: Vite, Next's
 static export, a Phaser or three.js project with its own copy of everything.
@@ -398,6 +447,19 @@ They can still load kit art by address (`/__atelier/kit/1/…`), use the
 kit's CSS, and get companions as glTF models or sprite sheets from
 `atelier.cast`; they can't use the kit's JavaScript modules, which need the
 kit's own three.js.
+
+**Project folders** are developer mode for people who want their own editor
+and toolchain ([developers.md](developers.md) › Build in a project folder).
+With *Project folders* on (Settings › Model and key, on your Claude
+subscription; off by default), New app offers *Build in a project folder*:
+Atelier scaffolds an **Atelier React** app (the React build, the starters'
+components and a `CLAUDE.md`) or a **Vite project** (npm, `base: './'`, and a
+copy of Atelier's theme, so a bundled build looks the same) in
+`~/Atelier Projects/<name>`, never over a file that's there, and opens a
+Creator chat on Claude Code whose working directory is that folder. The
+Studio runs a copy of the folder as a draft beside the chat and reloads it a
+moment after a file is saved; *Pack it…* turns the folder into a pack to
+install or share.
 
 ## Assets
 
@@ -537,16 +599,37 @@ Kit 1 today (built by `scripts/kit/build.mjs` into `out/kit/1/`, served at `/__a
 | `companion/` | the companion art the runtime loads, with its `LICENSE.md` ([Atelier Companion Art License](../ART-LICENSE.md); see *The cast*) |
 | `fflate` | ZIP and gzip, compress and extract (fflate's browser build, MIT): `import { zipSync, unzipSync } from 'fflate'` |
 | `pdfjs-dist`, `pdfjs-dist/worker` | pdf.js (Apache-2.0): read PDFs, draw their pages to a canvas, take their text. Set `GlobalWorkerOptions.workerSrc` to `/__atelier/kit/1/pdfjs/pdf.worker.min.mjs` |
+| `pdf-lib` | make and change PDFs (MIT): `import { PDFDocument } from 'pdf-lib'` |
+| `atelier-kit/ui.js`, `icons.js`, `chart.js` | Atelier UI's behaviour, icons and charts for kit apps (see [Atelier UI](#atelier-ui)); `icons.svg` is lucide's set as one sprite (ISC) |
+| `atelier-kit/tailwind.css` | the Tailwind theme on Atelier's tokens, for React apps |
+| `atelier-kit/fonts/<id>.css` | twelve variable fonts as `woff2` (OFL-1.1), with `index.json`: Geist, Geist Mono, Plus Jakarta Sans, DM Sans, Manrope, Outfit, Space Grotesk, Fraunces, Instrument Serif, IBM Plex Sans, JetBrains Mono and Source Serif 4 |
+| `react`, `react-dom/client` | React 19, one shared copy that every library below imports (MIT) |
+| `radix-ui`, `@base-ui/react` | accessible primitives the starters' components are written on (MIT); `@radix-ui/react-*` names point at `radix-ui` |
+| `lucide-react` | lucide's icons as components (ISC), one small file per icon |
+| `recharts` | charts, version 3 (MIT), in the components' `ChartContainer` on `--chart-1` to `--chart-5` |
+| `@tanstack/react-table` | tables, version 8 (`useReactTable`, MIT) |
+| `react-hook-form`, `@hookform/resolvers/zod`, `zod` | forms and their validation (MIT) |
+| `react-day-picker` | the calendar, version 9 (MIT), with `react-day-picker/style.css` |
+| `sonner`, `cmdk`, `vaul` | toasts, a command palette and a drawer (MIT) |
+| `motion`, `motion/react` | animation (MIT); `framer-motion` points here |
+| `zustand`, `react-router` | state, and routing with `HashRouter` (react-router 8; `react-router-dom` points here) (MIT) |
+| `date-fns` | dates, one file per function and locale (MIT) |
+| `clsx`, `tailwind-merge`, `class-variance-authority` | class names and variants (MIT; class-variance-authority Apache-2.0) |
+| `tw-animate-css` | Tailwind's enter and exit animations (MIT) |
 
-Libraries for tools that work on files are in the kit so every pack shares
-one copy on disk and none carries its own: a pack that imports nothing pays
-nothing, and one that does loads them from its own origin, offline.
+Libraries are in the kit so every pack shares one copy on disk and none
+carries its own: a pack that imports nothing pays nothing, and one that does
+loads them from its own origin, offline. `scripts/kit/vendor.mjs` builds the
+React libraries into the kit with one shared React and their code split into
+`chunks/`, and copies each library's licence next to it, with
+`THIRD-PARTY-NOTICES.txt`; About lists them too (`licenses.json`, made by
+`scripts/licenses.mjs`). They add about 7 MB.
 
 Planned for kit 1 (not built yet):
 
 | Part | Kit 1 |
 |---|---|
-| Libraries | Phaser 4, Preact with hooks and htm, Rapier (3D physics, WASM) |
+| Libraries | Phaser 4, Rapier (3D physics, WASM) |
 | `atelier-kit/character.js`, later | `play(clip)`, `lookAt(point)`, `hold(propId)` |
 | `atelier-kit/materials.js` | `toon(colour)`, `paint(name)`, `outline(mesh)`: the same 3-step gradient and inverted-hull outline as the companions |
 | `atelier-kit/props.js`, later | toon-shaded, outlined props from modelled art (`props/<id>.glb`), replacing the shape-built ones under the same ids |
@@ -588,41 +671,146 @@ do). Within a major, kit updates add props and fix bugs, never remove.
 
 ### Atelier UI
 
-Apps a companion builds should look like Atelier, not like a generic AI demo.
-Telling a model what to avoid mostly moves it to the next default, so Atelier
-hands it the real thing instead:
+Apps a companion builds should look clean, clear and professional, not like
+a generic AI demo. Telling a model what to avoid mostly moves it to the next
+default, so Atelier hands it the real thing: one design system in two forms,
+a direction to follow and a look at the result.
 
-- **The stylesheet.** `src/kit/ui.css` holds the browser's own tokens
-  (surfaces, text, lines, the companion accent, state colours, space, radius,
-  type, motion, focus) with the values of `src/renderer/src/styles.css`
-  (`tests/appUi.test.ts` keeps them equal), base type in Inter and a small
-  set of components: page column and header, sections, a card for one group,
-  buttons (ink primary, companion accent, ghost, danger), fields, select,
-  segmented control, switch, list rows, label and value pairs, table, empty
-  state, badges, notices, progress and dialog. It all sits in cascade layers
-  (`atelier.tokens`, `atelier.base`, `atelier.components`), so an app's own CSS always
-  wins. The kit build adds Inter as a `data:` font (apps have no network).
-- **build_app apps** get it first in their `<head>` as they're served
+- **The tokens.** `src/kit/ui.css` holds the browser's own tokens (surfaces,
+  text, lines, the companion accent, state colours, space, radius, type,
+  motion, focus) with the values of `src/renderer/src/styles.css`
+  (`tests/appUi.test.ts` keeps them equal), except the status colours
+  working, needs-input and error, which are darker in light mode in apps so
+  their text reads at 4.5:1. Then what apps need beyond the chrome:
+  `--brand`, `--brand-ink` and `--brand-soft` (the app's own colour, ink
+  until it sets one), `--control-accent` and `--control-accent-ink` (checked
+  controls and progress, the companion's colour until a brand sets them),
+  `--font-body` and `--font-display`, `--text-3xl` and `--text-4xl`, tones
+  (`--tone-<name>` and `-soft` for green, blue, amber, red, violet, teal, pink
+  and gray), `--chart-1` to `--chart-5`, motion keyframes, and the
+  comfortable density (below). Contrast is checked in light and dark.
+- **For React apps**, `atelier-kit/tailwind.css` maps the tokens to Tailwind
+  theme names: `primary` is the brand, `accent` a hover surface (as in
+  shadcn), `companion` the companion's colour for selection and its own
+  actions, then `background`, `foreground`, `card`, `muted`, `border`, `ring`,
+  `destructive`, `success`, `warning`, `info`, `sidebar-*`, `chart-1` to
+  `chart-5` and `tone-<name>`. Radii follow Atelier's (`rounded-md` for
+  controls, `rounded-xl` for cards); dark follows the system, or `class="dark"`
+  pins it. The React starters carry a set of components on Radix in
+  `src/components/ui`: buttons, cards, badges, fields with react-hook-form and
+  zod, select, checkbox, switch, tabs, dialog, sheet, menus, popover,
+  tooltip, command, table, chart, toasts, and Atelier's own empty state,
+  sample notice, stat card, page header and app shell.
+- **For kit apps and build_app**, the `ax-*` components in cascade layers
+  (`atelier.tokens`, `atelier.base`, `atelier.components`), so an app's own
+  CSS always wins: the app shell (`ax-shell` with `ax-sidebar`, `ax-nav`,
+  `ax-topbar` and a phone drawer), page header, stats, cards, tables that
+  sort, pagination, filter bars and chips, tabs, menus and popovers on the
+  Popover API, tooltips, sheets and dialogs, toasts, skeletons, spinners,
+  avatars, empty states, badges, notices, progress, search, segmented
+  controls, switches, checkboxes, radios, ranges and drop zones.
+  `atelier-kit/ui.js` adds their behaviour: arrow keys and roving focus,
+  `data-icon` placeholders filled with lucide icons, `data-tooltip`, sorting,
+  `data-copy`, the phone drawer, and `h()`, `render()`, `toast()`,
+  `dialog()`, `confirm()` and `copy()`. `atelier-kit/chart.js` draws `bar`,
+  `line`, `area`, `donut` and `sparkline` charts in the chart colours,
+  following their box's size; `atelier-kit/icons.js` gives `icon(name)`.
+- **The brand** is one block in the app's CSS (`app.css` in a React app, its
+  stylesheet in a kit app), the same in every guide, the skill and the
+  templates (`BRAND_RECIPE` in `src/shared/appDesign.ts`;
+  `tests/appGuidance.test.ts` checks):
+
+  ```css
+  :root {
+    --brand: light-dark(#0f766e, #5fb3a9);
+    --brand-ink: light-dark(#ffffff, #0c2a27);
+    --control-accent: var(--brand);
+    --control-accent-ink: var(--brand-ink);
+    --chart-1: var(--brand);
+  }
+  ```
+
+  `--brand` and `--brand-ink` are a `light-dark()` pair, the colour in light
+  then in dark. `--brand` alone leaves checkboxes, switches, radios, ranges
+  and progress in the companion's colour; `--control-accent` and
+  `--control-accent-ink` bring them into the brand, and `--chart-1` makes it
+  the first chart series. Keep the dark colour calm: lighter and less
+  saturated than the light one, never candy.
+- **Density.** Compact is the default. `<html data-density="comfortable">`,
+  for apps people use with clients or at arm's length, adds 1 px to
+  Tailwind's `text-xs` to `text-4xl` and 10% to its spacing scale, and
+  sidebars widen too; kit apps get bigger type and controls.
+- **Fonts.** Inter is the default, inline in the kit. `--font-body` and
+  `--font-display` take kit fonts: an app with a brand of its own picks a
+  display and a body font (`@import "atelier-kit/fonts/fraunces.css"`, then
+  `--font-display`). Instrument Serif has one weight (400), so titles in it
+  use `font-normal`.
+- **build_app apps** get ui.css first in their `<head>` as they're served
   (`src/main/apps/ui.ts`), with the accent of the companion that built them.
-- **Pack apps** link `/__atelier/kit/1/atelier-kit/ui.css`; the starters do, and
-  read canvas and scene colours from its tokens. Every pack page gets the
-  person's accent and mode on `<html>` before its scripts run and whenever
-  they change (PK-21), so ui.css draws it in their colours, live; a page that
-  draws its own colours can read `--atelier-accent` and `data-atelier-theme`.
-- **The design notes** (`src/shared/appDesign.ts`) ride in build_app's
-  description and in the build guide's `design` part: the tokens, the
-  components, how an Atelier app should feel, every state, numbers and words,
-  and what makes an app look generic (gradients, glows, frosted glass, emoji
-  icons, card soup, edge stripes, all-caps labels, hero numbers, centring
-  everything). The built-in skill `app-design` has the long version with an
-  example of every part.
-- **The design check** (`lintAppDesign`) reads the app's HTML for those tells
-  and for unlabelled controls and removed focus outlines. It never blocks:
-  build_app reports what it found.
-- **The look at the draft.** build_app opens the draft off-screen in its
-  sandbox and returns it in light and in dark (`src/main/apps/preview.ts`),
-  with any console errors, so the model sees what the person will see and
-  fixes it before saying it's done.
+  **Pack apps** link `/__atelier/kit/1/atelier-kit/ui.css`, or import
+  Tailwind in a React app. Every pack page gets the person's accent and mode
+  on `<html>` before its scripts run and whenever they change (PK-21), so
+  both forms draw in their colours, live; a page that draws its own colours
+  can read `--atelier-accent` and `data-atelier-theme`.
+
+**The design guidance** (`src/shared/appDesign.ts`, short enough for
+build_app's description and the build guide's `design` part; the built-in
+skill `app-design` has the long version with code to start from):
+
+- **Brief first.** Before anything bigger than a one-screen tool, the companion
+  writes a short `design.md` in the pack (the audience and the one job, the
+  centrepiece, the mode, the brand colour and fonts, the density, the layout,
+  the key screens and their states, realistic sample data), tells the person
+  the direction in two sentences, then builds. Every starter carries one to
+  rewrite.
+- **A centrepiece.** The brief names the one view unique to the app (a
+  timeline, a board, a preview, a calendar), and it gets the most room; a
+  stat row over a table isn't an app.
+- **Two modes.** A tool for the person feels native to Atelier: its
+  neutrals, Inter, compact, the companion's colour only for selection. A
+  product of their own gets one brand colour, a display and body font pair
+  from the kit fonts and comfortable density.
+- **What good looks like.** Warm neutrals carry the screen; the brand marks
+  the primary action, the active nav item and progress. Statuses use green,
+  amber and red (gray when neither); tags and categories use blue, violet,
+  teal and pink, and chart series the tones too. 12 to 16 px radii and soft
+  shadows, lucide icons at 16 or 20 px, labels in sentence case (an
+  uppercase eyebrow only over a title or a section), stat tiles,
+  `tabular-nums`, a 256 px sidebar shell or a top bar. Entrances take 300 ms
+  with a 6 px rise; feedback 150 ms or less.
+- **Layouts by kind:** dashboard, list-detail, a tool (input beside the
+  result), editor or canvas, wizard or booking, settings and reading. Inside
+  a pane, container queries (`@container`, `@3xl:`) rather than the window's
+  breakpoints, so cards stay 220 px or wider.
+- **Sample data first.** An app starts with realistic sample data (real
+  names, amounts, dates), so every state shows, marked with a `SampleNotice`
+  that lets the person clear it; a real empty state, saying what to do first,
+  follows.
+- **One primary action per view**, sentence case and plain verbs, every state
+  designed (skeleton, empty, error), and at 390 px wide panes that stack, a
+  sidebar that becomes a drawer and tables that stack their rows or drop
+  minor columns.
+- **What to leave out:** gradient text, glow, glass, emoji as icons, purple
+  gradient heroes, everything centred in a narrow column, cards inside cards,
+  several primary buttons, lorem ipsum.
+
+**The design check** (`lintRenderedPage` and `lintAppSource`) looks at the
+rendered page, on computed styles, and at the app's own CSS: gradient text,
+glow, glass, emoji as icons, unlabelled controls, missing focus styles,
+`transition: all`, colours written out in the app's own CSS, a narrow column
+on a wide window, text under 4.5:1 contrast or 12 px, icons drawn by hand,
+several primary buttons, text cut off, unstyled native controls, and (as a
+hint) Tailwind's default palette in a React app. Two rules look at layout:
+`phone-table`, a table that scrolls sideways in its own box at 390 px (stack
+its rows or drop columns), and `tight-cards`, grid cards under 220 px whose
+title or figure wraps (use fewer columns, or container queries). Each finding says what,
+where and how to fix it. It never blocks: `test_pack` and build_app report
+it, and the Studio's Checks show it.
+
+**The look at the draft.** `test_pack` returns the app in light, in dark and
+on a 390×844 phone; build_app opens its draft off-screen and returns it in
+light and dark (`src/main/apps/preview.ts`), with any console errors, so the
+model sees what the person will see and fixes it before saying it's done.
 
 The ideas in the notes and the skill draw on
 public interface guidance: Impeccable by Paul Bakaus (Apache-2.0), Vercel's
@@ -789,8 +977,10 @@ packs*).
   websites by name as they come up.
 - **Developer mode.** Packs › *Load a folder…* (wherever the organisation
   allows sideloading): the pack runs straight from a folder on disk, reloads
-  when a file changes and needs no signature. Nothing loaded this way is
-  shared until it is exported.
+  when a file changes and needs no signature. It leaves out `node_modules`,
+  and `dist/` unless an app runs from it. Nothing loaded this way is
+  shared until it is exported. *Build in a project folder* goes one step
+  further, with Claude Code in the folder (see *Ways to build an app*).
 - **No gatekeeper.** Files, links and any index work, and the community index
   is one index among many. Limits exist for safety and size, and an
   organisation can raise or lower them (see *Apps for organisations*).
@@ -1184,7 +1374,7 @@ messages from main on the same bridge.
 | `atelier.server.start({ lan, root, token })`, `stop()`, `status()`, `onRequest(fn)`, `onConnection(fn)`, `onStop(fn)`, `broadcast(data)`, `sockets()` | `permissions.server` (`lan: true` for the Wi-Fi): a web server of the app's own that lives as long as its page; see [packs.md](packs.md) › A web server of its own |
 | `atelier.rooms.create()`, `join(code)`, `room.send/on/leave` | planned |
 | `atelier.pad.pair()`, `pad.on(event)`, `pad.vibrate(ms)` | planned |
-| `atelier.open(url)` | the host in `network` |
+| `atelier.open(url)` | the host in `network` or a connection: opens a link in a tab, called from a click, at most 5 a minute; nothing opens during `test_pack`. A pack page's own `target=_blank` links and `window.open` do nothing |
 | `atelier.companion.draft(text)` | `permissions.companion`: right after a click, opens the person's companion beside the app with the text in a new chat's composer, marked as from the pack; never sends, never reads a chat; up to 4,000 characters, 5 a minute; see [packs.md](packs.md) › Questions for your companion |
 | `fetch`, `WebSocket`, `EventSource`, images to your own hosts | the host in `network` (normal CORS; the origin is `atelier-pack://<pack id>`) |
 | `atelier.fetch(url, init)` | the host in `network`, or a website the person allowed under `anyHost` (from main: no CORS, no cookies; `maxBytes` up to 16 MB, `timeout` up to 120 s, `redirect: 'manual'`, the answer's `ms`; `account` picks one account of a sign-in with `accounts: "many"`) |
@@ -1288,27 +1478,50 @@ The pack tools in [packs.md](packs.md) build apps too, so companions learn one
 set of tools:
 
 - `create_pack(id, name, description, starter?)`: with a `starter`, the draft
-  starts from a working kit app (`src/main/packs/starters.ts`): `game-3d`
-  (three.js with the person's companion as the player), `game-2d` (canvas),
-  `tool` (`atelier.ai.stream`) and `story` (`atelier.ai.session` with a tool, and
-  the companion's lines). Each is one readable module that already follows
-  the rules and calls the test hook. Later: Phaser, Preact and Rapier starters
-  once the kit has them, and a `party` starter with Rooms and the pad.
+  starts from a working app (`src/main/packs/starters.ts`), each with a
+  filled-in `design.md`, its states and the test hook. The React starters'
+  and `kit-app`'s briefs name their centrepiece, and `app`, `dashboard`,
+  `list-detail` and `kit-app` start with sample data the person can clear.
+  React: `app` (the
+  default for an app: a shell, a list with search, an add dialog with a form,
+  empty, loading and error states, and storage), `dashboard` (a stat row, a
+  chart, and a table that sorts, filters and pages), `list-detail` (panes
+  that stack on a phone) and `tool` (input beside the result; it asks for the
+  model only when it's an AI tool). Kit: `kit-app` (no framework, on the
+  `ax-shell`), `game-3d` (three.js with the person's companion as the player),
+  `game-2d` (canvas), `story` (`atelier.ai.session` with a tool, and the
+  companion's lines), `phone-controller` and `sorter`. Later: Phaser and
+  Rapier starters once the kit has them, and a `party` starter with Rooms and
+  the pad.
 - `atelier_inspect({ guide })` returns one part of the build guide (apps,
-  design, content, kit, cast, ai, servers, connections, local-server, worlds,
-  services, files, assets, notifications, sharing); `create_pack`'s
-  own guide stays short and points at them (see *Creator mode*).
+  react, ui, design, content, kit, cast, ai, servers, connections,
+  local-server, worlds, services, files, assets, notifications, sharing).
+  `apps` says which build to choose and how to test; `react` has the file
+  layout, the theme names, the fonts and the kit libraries with the APIs to
+  use; `ui` has Atelier UI for kit apps. The guide's core comes once, with
+  Creator mode, and `create_pack`'s result points at the parts instead of
+  repeating it (see *Creator mode*).
 - The file tools a coding agent expects ([studio.md](studio.md) › The companion's tools):
+  `write_pack_files` (up to 40 files in one call, the way to lay out an app),
   `write_pack_file` (text, or `"base64"` for pictures, sound and fonts),
-  `edit_pack_file` (exact replacement), `read_pack_file` (in numbered parts),
-  `search_pack_files`, `move_pack_file` and `delete_pack_file`. Each write is
+  `edit_pack_file` (exact replacement, or `edits` for several changes to one
+  file at once), `read_pack_file` (in numbered parts), `search_pack_files`,
+  `move_pack_file` and `delete_pack_file`. A write's result lists the compile
+  problems of the TypeScript, JSX and Tailwind files it wrote. Each write is
   kept in the draft's history first, so the person can undo a whole reply.
-- `test_pack(id, { playtest })` loads an app off-screen (default 1280×720) in a
-  throwaway sandbox, as `test_pack` does for panels, and runs a script of steps:
-  `{ wait }`, `{ key, holdMs }`, `{ click: [x, y] }`, `{ type }` and `{ capture }`
-  (pointer paths and pad samples later). It returns:
-  - problems and console errors;
-  - up to 8 captured frames, as images the companion looks at;
+- `test_pack(id, { playtest, views })` loads an app off-screen (default
+  1280×720) in a throwaway sandbox, as `test_pack` does for panels, and runs a
+  script of steps: `{ wait }`, `{ key, holdMs }`, `{ click: "Add expense" }`
+  (a button, link, tab, label or field by its words), `{ click: { selector } }`,
+  `{ click: [x, y] }` (pixels of the pictures it returns), `{ hover }`,
+  `{ scroll: { y } }` or `{ scroll: { to } }`, `{ type }` and `{ capture }`
+  (pointer paths and pad samples later). A step that can't be done stops the
+  run and says what the page shows instead. The run ends with the app in
+  light, in dark and on a 390×844 phone (`views` asks for fewer). It returns:
+  - problems, compile problems and console errors;
+  - design findings, each with where it is and the fix;
+  - up to 8 pictures (the views, step captures and panels), as images the
+    companion looks at;
   - frame times (average and 95th percentile);
   - the states the app reported through `atelier.test.ready`.
 
@@ -1345,8 +1558,14 @@ these rules:
   and needs no approval.
 - **Guidance in parts.** The build guide is a short core plus parts loaded on
   demand (`atelier_inspect({ guide })`), each well under the size at which a long
-  tool result is cut. Builder text never goes in the system prompt, which
-  every turn pays for.
+  tool result is cut. The core is sent once: as a Creator chat's context, or
+  in `creator_mode`'s result; `create_pack`'s result only points at the parts.
+  Builder text never goes in the system prompt, which every turn pays for. On
+  Claude Code, a Creator chat's engine note says it builds through the pack
+  tools, so it never reads "no access to files" and doubts it can.
+- **Brief, then build.** For anything bigger than a one-screen tool the
+  companion writes `design.md` first and tells the person the direction in
+  two sentences, so the look is settled before the code.
 - **Start small, verify for real.** Starters give a working first version;
   `test_pack`'s playtest plays it in the real sandbox and returns frames, so
   the companion checks what the person will see rather than a mock.
@@ -1365,7 +1584,7 @@ not part of every chat:
 
 - Chats started from New app, New pack, Edit or Remix are Creator chats
   (`startChat(…, { creator: true })`): the builder tools (`create_pack`,
-  `write_pack_file`, `edit_pack_file`, `read_pack_file`, `search_pack_files`,
+  `write_pack_files`, `write_pack_file`, `edit_pack_file`, `read_pack_file`, `search_pack_files`,
   `move_pack_file`, `delete_pack_file`, `test_pack`, `propose_pack`,
   `list_packs`, `atelier_inspect`; `BUILDER_TOOL_NAMES`) are frozen in from the
   first message, with the build guide as context. Its draft shows in the
@@ -1396,10 +1615,11 @@ the request.
   `atelier_inspect({ query: "connectors call" })` the exact entries matching
   every word; `what` still gives whole parts.
 
-Agent quality comes mostly from this loop: one small, stable kit that the
-model knows (three.js, Phaser and Preact are all well known), starters that
-already follow the rules, and a playtest that shows it the result instead of
-leaving it to guess. Every starter calls `atelier.test.ready` with its game
+Agent quality comes mostly from this loop: a stable kit on the stack the
+model knows best (React, TypeScript, Tailwind and Radix, three.js for
+games), starters that already follow the rules and the design direction,
+compile problems as files are written, and a playtest that shows it the
+result in light, dark and on a phone instead of leaving it to guess. Every starter calls `atelier.test.ready` with its game
 state, so companions keep the hook.
 
 ## Sharing
@@ -1540,6 +1760,12 @@ index from a folder and keeps entries hosted elsewhere.
 - **The kit and the cast:** Kit 1 (three.js and addons, `atelier-kit/character.js`
   and `guide.js`, the companion art), `atelier.cast` (members, pick, speak),
   starters, playtesting with frames as images, and the build guide in parts.
+- **React apps and the design system:** the `react` build compiled as it's
+  served, the React libraries, Tailwind theme and fonts in kit 1, Atelier
+  UI's shell, components, icons, charts and `ui.js`, the design guidance with
+  its brief, the design check on the rendered page, three views and steps by
+  text in `test_pack`, `write_pack_files` and multi-edits, and project
+  folders on Claude Code.
 - **Your own servers:** an app's direct connections to its `network` hosts
   (fetch, WebSocket, EventSource, media) with the CSP, lockdown, handlers and
   proxy in step with its grants; `secrets` in the keychain, added to requests

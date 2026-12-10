@@ -33,6 +33,7 @@ import { teamIdFrom } from './bundle.mjs'
 import { MAC_HELPERS, codesignDetails, entitlementProblems, expectedFuses, expectedResources, fuseProblems, fusesFromWire, helperProblems, infoPlistFromOtool, ofVersion, plistProblems } from './checks.mjs'
 import { loadReleaseEnv, releaseSettings } from './config.mjs'
 import { readEntitlements, signingMode } from './entitlements.mjs'
+import { oxcBindingProblems } from './oxcBinding.mjs'
 import { DIST, REPO, packageJson, packagedApps } from './paths.mjs'
 import { smokePackaged } from './smoke-packaged.mjs'
 
@@ -137,6 +138,8 @@ export async function verify({ settings = releaseSettings(), version = packageJs
   for (const [i, app] of apps.entries()) {
     const tag = (p) => (apps.length > 1 ? `${app.arch}: ${p}` : p)
     const own = resourceProblems(app, platform, settings)
+    // The Rust compiler's binding for this arch, unpacked, and no other platform's.
+    own.push(...oxcBindingProblems(app.resources, platform, app.arch))
     const { tool, slices } = await readFuses(app)
     for (const slice of slices) own.push(...fuseProblems(want, slice))
     log(`verify: ${app.arch} fuses read with ${tool}`)

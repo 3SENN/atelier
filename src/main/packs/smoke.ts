@@ -1105,7 +1105,8 @@ async function startersPlay(): Promise<void> {
   ] as const) {
     const made = await create.run({ id, name: `Smoke ${starter}`, description: 'A starter in the smoke test.', starter }, toolCtx())
     assert(!made.isError && made.content.includes('app/main.js'), `create_pack with the ${starter} starter: ${made.content.slice(0, 200)}`)
-    const played = await test.run({ id, playtest: { width: 800, height: 600, steps: [{ capture: 'start' }, { key: 'ArrowRight', holdMs: 600 }, { capture: 'after moving right' }] } }, toolCtx())
+    // The game's own frames are what this checks: no views (light, dark, phone) after them.
+    const played = await test.run({ id, views: [], playtest: { width: 800, height: 600, steps: [{ capture: 'start' }, { key: 'ArrowRight', holdMs: 600 }, { capture: 'after moving right' }] } }, toolCtx())
     const report = JSON.parse(played.content) as { ok: boolean; playtest?: { ok: boolean; errors: string[]; frames: { average: number } | null; state: { x?: number } | null; captures: string[] } }
     const p = report.playtest
     assert(p && p.ok, `the ${starter} playtest: ${played.content.slice(0, 600)}`)
@@ -1895,10 +1896,12 @@ async function studioWorks(ctx: SmokeContext): Promise<void> {
   // BS-09: the playtest's pictures under its step, and the app's last picture on the proposal card.
   const tested = studio.view(STUDIO_DRAFT).lastCheck
   assert(tested?.by === 'companion' && tested.run, `the companion’s playtest kept no pictures: ${JSON.stringify(tested && { by: tested.by, run: tested.run, images: tested.images.length })}`)
-  assert(studio.runFrames(STUDIO_DRAFT, tested.run)?.frames.length === 2, 'the playtest’s run does not hold its two frames')
+  // The run holds its frames: the two captures, then the views test_pack ends with (light, dark when it can switch, a phone).
+  const kept = studio.runFrames(STUDIO_DRAFT, tested.run)?.frames ?? []
+  assert(kept.length >= 4 && kept[0]?.label === 'start' && kept[1]?.label === 'a moment later' && kept.some((f) => f.label.startsWith('phone')), `the playtest’s run holds ${JSON.stringify(kept.map((f) => f.label))}`)
   assert(studio.still(STUDIO_DRAFT)?.startsWith('data:image/jpeg') === true, 'the draft has no still')
   const loaded = (sel: string): string => `[...document.querySelectorAll('${sel}')].filter((i) => i.complete && i.naturalWidth > 0).length`
-  await ctx.chrome.until(`return ${loaded('.studio-tested__thumb img')} === 2 && ${loaded('.pk-chat-card__still')} === 1`, 15_000, 'the playtest’s pictures and the proposal’s still')
+  await ctx.chrome.until(`return ${loaded('.studio-tested__thumb img')} === ${kept.length} && ${loaded('.pk-chat-card__still')} === 1`, 15_000, 'the playtest’s pictures and the proposal’s still')
   await ctx.chrome.js(`document.querySelectorAll('.studio-tested__thumb')[1].click(); return true`)
   await ctx.chrome.until(`return ${loaded('.studio-tested__big img')} === 1 && document.querySelector('.studio-tested__big figcaption')?.textContent === 'a moment later'`, 10_000, 'the picked frame, larger')
   await ctx.chrome.js(`document.querySelector('.studio-tested').scrollIntoView({ block: 'center' }); return true`)
@@ -1935,7 +1938,7 @@ async function studioWorks(ctx: SmokeContext): Promise<void> {
 
   // Checks: the companion's playtest is there already; Run again runs them as You, with the app's pictures.
   await ctx.chrome.click(/^Checks/, `document.querySelector('.studio-sheet')`)
-  await ctx.chrome.until(`return document.querySelectorAll('.studio-checks__frame img').length === 2`, 10_000, 'the companion’s playtest in Checks')
+  await ctx.chrome.until(`return document.querySelectorAll('.studio-checks__frame img').length === ${kept.length}`, 10_000, 'the companion’s playtest in Checks')
   await ctx.chrome.click(/^Run again$/, `document.querySelector('.studio-sheet')`)
   await waitFor(() => studio.view(STUDIO_DRAFT).lastCheck?.by === 'you', 30_000, 'the checks run by You')
   await ctx.chrome.until(`return Boolean(document.querySelector('.studio-checks__verdict--ok') && document.querySelectorAll('.studio-checks__frame img').length >= 1)`, 30_000, 'the checks to pass with pictures')

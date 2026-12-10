@@ -89,6 +89,9 @@ describe('describeToolCall', () => {
 
   it('says what the builder does to a draft, never as reading a web page', () => {
     expect(describeToolCall('edit_pack_file', { id: 'notes', path: 'app/main.js' })).toBe('Change app/main.js')
+    expect(describeToolCall('write_pack_files', { id: 'notes', files: [{ path: 'app/a.tsx', content: '' }, { path: 'app/b.css', content: '' }] })).toBe('Write 2 files')
+    expect(describeToolCall('write_pack_files', { id: 'notes', files: [{ path: 'app/a.tsx', content: '' }] })).toBe('Write app/a.tsx')
+    expect(stepKind(describeToolCall('write_pack_files', { id: 'notes', files: [] }))).not.toBe('page')
     expect(describeToolCall('read_pack_file', { id: 'notes', path: 'app/main.js' })).toBe('Look at app/main.js')
     expect(describeToolCall('read_pack_file', { id: 'notes', path: '' })).toBe('List the files of notes')
     expect(describeToolCall('move_pack_file', { id: 'notes', from: 'a.js', to: 'lib/a.js' })).toBe('Move a.js to lib/a.js')

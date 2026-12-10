@@ -34,7 +34,7 @@ import { decodeArchive, encodeArchive, packHash, peekArchiveManifest } from '../
 import { validatePack, type PackFiles } from '../src/main/packs/manifest'
 import { PACK_APP_CSP, PACK_CSP, appCsp, inlineScriptHashes, parseByteRange, resolveAppPath, servePack, withImportMap, type PackFileSource } from '../src/main/packs/sandbox'
 import { PackStore } from '../src/main/packs/store'
-import { STARTERS, starterFiles } from '../src/main/packs/starters'
+import { REACT_STARTERS, STARTERS, starterEntry, starterFiles } from '../src/main/packs/starters'
 
 // Apps inside packs (docs/apps.md, phase 1): the manifest's apps, the limits
 // a pack with an app gets, its folder's CSP, its files served from disk with
@@ -493,8 +493,9 @@ describe('starters for apps a companion builds', () => {
       const files = starterFiles(starter, { id: `starter-${starter}`, name: `Starter ${starter}`, description: 'A starter.' })
       const check = validatePack(files)
       expect(check.ok ? [] : check.problems, starter).toEqual([])
-      const main = files.get('app/main.js')?.toString() ?? ''
-      expect(main, starter).toContain('atelier.test?.ready(')
+      // A React starter tells the playtest its state through @/lib/atelier's reportState.
+      const main = files.get(starterEntry(starter))?.toString() ?? ''
+      expect(main, starter).toMatch(REACT_STARTERS.includes(starter) ? /reportState\(/ : /atelier\??\.test\?\.ready\(/)
     }
   })
 })

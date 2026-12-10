@@ -59,6 +59,8 @@
 .pl-idea:hover { color: var(--text-primary); border-color: var(--border-strong); }
 .pl-idea:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring-color); outline-offset: var(--focus-ring-offset); }
 .pl-stack { display: grid; gap: 14px; }
+/* Build in a project folder: the folder's path beside Choose…, one line. */
+.pl-path { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--text-sm); }
 
 /* ── Tables ── */
 .pl-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }

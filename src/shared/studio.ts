@@ -5,6 +5,7 @@
 
 // The Studio (docs/studio.md): a draft pack running beside its Creator chat,
 // with its files, its changes and its checks. What main and the chrome share.
+import type { DesignFinding } from './appDesign'
 import type { PackPermissionLine } from './packs'
 
 /** Who made a change in a draft: a companion (in its chat) or the person by hand. */
@@ -63,6 +64,7 @@ export interface StudioCheck {
   at: number
   by: 'you' | 'companion'
   ok: boolean
+  /** What keeps the draft from working: validation problems, then compile problems ("src/App.tsx:12: …"). */
   problems: string[]
   permissions: PackPermissionLine[]
   panels: Array<{ panel: string; ok: boolean; errors: string[] }>
@@ -73,6 +75,8 @@ export interface StudioCheck {
   log: string[]
   /** The run its pictures are kept under (StudioRun), or null when it took none. */
   run: string | null
+  /** What the design check found in the rendered app and panels and the draft's own CSS: what, where and the fix (a hint is a nudge, not a problem). */
+  design: DesignFinding[]
 }
 
 /** A check's pictures as they are kept beside the draft (docs/studio.md › Checks): the chat's playtest card shows them. */
@@ -122,8 +126,10 @@ export const STUDIO_LIMITS = {
   previewBytes: 4 * 1024 * 1024,
   /** Each version of a file shown in a diff. */
   diffBytes: 512 * 1024,
-  /** How long after the last change the running draft reloads. */
-  reloadMs: 250,
+  /** How long the draft must stay unchanged before it reloads: a companion's writes come in bursts. */
+  reloadMs: 800,
+  /** The same after the person's own change (Save, going back): they are waiting to see it. */
+  handReloadMs: 250,
   /** Checks whose pictures are kept per draft. */
   runs: 12,
 } as const

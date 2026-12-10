@@ -3,7 +3,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Ajv from 'ajv'
@@ -343,6 +343,32 @@ describe('archives, hashes and secrets', () => {
     writePackFolder(dir, files)
     writeFileSync(join(dir, '.DS_Store'), 'x')
     expect(packHash(readPackFolder(dir))).toBe(packHash(files))
+  })
+
+  it('reads a project folder without node_modules, and without dist unless an app runs from it', () => {
+    const project = (apps: unknown[], extra: Record<string, string> = {}): string => {
+      const dir = join(tmp(), 'proj')
+      const all: Record<string, string> = {
+        [PACK_MANIFEST_FILE]: JSON.stringify({ manifestVersion: 2, id: 'proj', contributes: { apps } }),
+        'app/index.html': '<div id="root"></div>',
+        'node_modules/react/index.js': 'x',
+        'app/node_modules/x/index.js': 'x',
+        'dist/index.html': 'built',
+        ...extra,
+      }
+      for (const [path, text] of Object.entries(all)) {
+        mkdirSync(join(dir, path, '..'), { recursive: true })
+        writeFileSync(join(dir, path), text)
+      }
+      return dir
+    }
+    const react = [...readPackFolder(project([{ id: 'main', name: 'M', build: 'react' }])).keys()].sort()
+    expect(react).toEqual(['app/index.html', PACK_MANIFEST_FILE].sort())
+    // A bundled app, or an app whose root is in dist/, keeps it.
+    expect([...readPackFolder(project([{ id: 'main', name: 'M', build: 'bundled', root: 'dist' }])).keys()]).toContain('dist/index.html')
+    expect([...readPackFolder(project([{ id: 'main', name: 'M', build: 'kit', root: 'dist/app' }], { 'dist/app/index.html': 'x' })).keys()]).toContain('dist/app/index.html')
+    // Only the top level: an app's own dist folder stays.
+    expect([...readPackFolder(project([{ id: 'main', name: 'M', build: 'kit' }], { 'app/dist/a.js': 'x' })).keys()]).toContain('app/dist/a.js')
   })
 })
 

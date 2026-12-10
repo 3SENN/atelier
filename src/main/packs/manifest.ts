@@ -75,6 +75,7 @@ import { parseCompanionFile } from '../companions'
 import { anyScheduleSchema } from '../routines/scheduleSchema'
 import { validateSchedule } from '../routines/schedule'
 import { parseSkillDocument, type SkillDocument } from '../skills/format'
+import { REACT_KIT_MAJOR } from './compile'
 import { isEnvFile, keyIn } from './secrets'
 import { checkWorldFile, worldApps } from './worlds'
 
@@ -133,7 +134,7 @@ const schema = z
                 name: text(80),
                 root: path.default('app'),
                 entry: path.default('index.html'),
-                build: z.enum(PACK_APP_BUILDS as ['kit', 'bundled']),
+                build: z.enum(PACK_APP_BUILDS as ['kit', 'bundled', 'react']),
                 kind: z.enum(PACK_APP_KINDS as ['game', 'tool']).default('tool'),
                 icon: path.optional(),
                 sidebar: z.boolean().optional(),
@@ -325,8 +326,10 @@ const CONNECTION_URL_PROBLEMS: Record<Extract<ParsedConnectionUrl, { ok: false }
 }
 
 const isCode = (p: string): boolean => /\.(m?js)$/i.test(p)
-/** Files the review shows in full: what runs (scripts, pages, SVG documents). */
-export const isReviewedCode = (p: string): boolean => /\.(m?js|html?|svg)$/i.test(p)
+/** Code a person reads before it runs: scripts, and a React app's TS and JSX sources (compiled as they are served, never stored compiled). */
+const isSource = (p: string): boolean => /\.(m?js|jsx|tsx?|mts)$/i.test(p)
+/** Files the review shows in full: what runs (scripts and sources, pages, SVG documents). */
+export const isReviewedCode = (p: string): boolean => /\.(m?js|jsx|tsx?|mts|html?|svg)$/i.test(p)
 /** All of a pack's reviewed code together, so the review never has to cut it. */
 export const REVIEWED_CODE_MAX = 1024 * 1024
 
@@ -400,7 +403,7 @@ export function checkFiles(files: PackFiles, limits: PackFileLimits = packFileLi
     if (!isPackFilePath(p, appRoots)) problems.push(`${p}: is not an allowed file path (letters, digits, dot, dash and underscore; inside an app's folder also spaces and & ' ( ) + , ! @ [ ] ~ =; not under __atelier/).`)
     if (data.length > limits.fileBytes) problems.push(`${p}: is larger than ${limits.fileBytes / 1024 / 1024} MB.`)
     if (isEnvFile(p)) problems.push(`${p}: a .env file holds keys, and a pack's files are public. Leave it out: list the keys people enter in secrets, and public values in env (docs/apps.md › Your own servers).`)
-    if (isCode(p) && !built(p) && looksMinified(data.toString('utf8'))) problems.push(`${p}: looks minified. Packs ship readable code, so people can see what runs; a build tool's output goes in an app with "build": "bundled".`)
+    if (isSource(p) && !built(p) && looksMinified(data.toString('utf8'))) problems.push(`${p}: looks minified. Packs ship readable code, so people can see what runs; a build tool's output goes in an app with "build": "bundled".`)
   }
   if (total > limits.packBytes) problems.push(`A pack is at most ${limits.packBytes / 1024 / 1024} MB; this one is ${(total / 1024 / 1024).toFixed(1)} MB.`)
   const code = [...files].filter(([p]) => isReviewedCode(p) && !built(p)).reduce((n, [, d]) => n + d.length, 0)
@@ -711,6 +714,8 @@ export function validatePack(files: PackFiles): PackCheck {
     }
   }
   unique(c.apps ?? [], 'id', 'contributes.apps')
+  // A React app needs the kit's libraries (react, radix-ui, lucide-react…): its pages get that kit's import map.
+  for (const app of c.apps ?? []) if (app.build === 'react' && app.kit === undefined) app.kit = REACT_KIT_MAJOR
   for (const [i, app] of (c.apps ?? []).entries()) checkApp(app, i, c.apps ?? [], files, problems)
   // Asset slots: unique within the pack (an app reads them at __atelier/assets/<slot>/), each layout a folder of its app.
   const slots = new Set<string>()

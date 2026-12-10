@@ -73,6 +73,7 @@ export function claudeCodeExtras(engine: ClaudeCodeEngine, deps: ExtraEnginesDep
             return result
           }
         },
+        toolchain: () => engine.toolchain(),
       },
     },
     status: () => engine.status(),
@@ -107,6 +108,7 @@ export const EXTRA_SERVICE_SCHEMAS = {
     openSignIn: z.tuple([]),
     chooseCli: z.tuple([]),
     updateCli: z.tuple([updateOptions]),
+    toolchain: z.tuple([]),
   },
 }
 

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>%APP_TITLE%</title>
+<link rel="stylesheet" href="/__atelier/kit/1/atelier-kit/ui.css">
+<link rel="stylesheet" href="./style.css">
+<script type="module" src="./main.js"></script>
+</head>
+<body>
+<div class="ax-shell">
+  <aside class="ax-sidebar">
+    <div class="ax-sidebar__brand"><span class="ax-tile ax-tile--brand"><span data-icon="book-open"></span></span><span id="app-name">%APP_TITLE%</span></div>
+    <nav class="ax-nav" aria-label="Main">
+      <div class="ax-nav__section" id="shelves"></div>
+    </nav>
+    <div class="ax-sidebar__foot ax-small ax-muted"><span data-icon="hard-drive"></span>Saved on this computer</div>
+  </aside>
+
+  <header class="ax-topbar">
+    <button class="ax-btn ax-btn--ghost ax-btn--icon ax-btn--sm ax-shell__menu" aria-label="Menu"><span data-icon="panel-left"></span></button>
+    <nav class="ax-breadcrumb" aria-label="Breadcrumb"><ol><li><span id="crumb-app">%APP_TITLE%</span></li><li><span aria-current="page" id="crumb">Reading</span></li></ol></nav>
+    <span class="ax-spacer"></span>
+    <button class="ax-btn ax-btn--primary ax-btn--sm" id="add" type="button"><span data-icon="plus"></span>Add book</button>
+  </header>
+
+  <main class="ax-main">
+    <div class="ax-page">
+      <header class="ax-page-header">
+        <div class="ax-page-header__text"><h1 class="ax-page-header__title" id="title">Reading</h1><p class="ax-page-header__subtitle" id="subtitle">Opening your books…</p></div>
+      </header>
+
+      <div id="sample"></div>
+
+      <div class="ax-stats" id="stats"></div>
+
+      <section class="ax-card ax-card--flush">
+        <div class="ax-card__header">
+          <label class="ax-search ax-search--sm"><span data-icon="search"></span><input type="search" id="search" placeholder="Search title or author" aria-label="Search books"></label>
+        </div>
+        <ul class="ax-list" id="books" aria-live="polite"></ul>
+      </section>
+    </div>
+  </main>
+</div>
+</body>
+</html>

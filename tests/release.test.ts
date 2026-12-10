@@ -61,7 +61,8 @@ import { brandedConfig } from '../scripts/release/builderConfig.mjs'
 import * as licenses from '../scripts/licenses.mjs'
 
 type LicenseEntry = { name: string; version: string; license: string; text: string }
-const { MODEL_LICENSES, NATIVE_PACKAGES, collectLicenses, licenseListProblems, licenseVerdict, ownLicenses, productionPackages } = licenses as {
+const { EXTRA_ROOTS, MODEL_LICENSES, NATIVE_PACKAGES, collectLicenses, licenseListProblems, licenseVerdict, ownLicenses, productionPackages } = licenses as {
+  EXTRA_ROOTS: string[]
   MODEL_LICENSES: LicenseEntry[]
   NATIVE_PACKAGES: LicenseEntry[]
   collectLicenses(root: string, options?: { roots?: string[]; extra?: string[]; native?: LicenseEntry[]; own?: LicenseEntry[]; models?: LicenseEntry[] }): LicenseEntry[]
@@ -613,6 +614,20 @@ describe('the licence list', () => {
     // And the committed list carries them, so About shows them.
     const committed = JSON.parse(read('src/renderer/public/licenses.json')) as LicenseEntry[]
     for (const entry of NATIVE_PACKAGES) expect(committed.some((e) => e.name === entry.name && e.version === entry.version), entry.name).toBe(true)
+  })
+
+  it('lists the libraries, type families and icons the kit bundles for React apps', () => {
+    // Every package scripts/kit/vendor.mjs bundles into the kit, by its package name (radix-ui, @hookform/resolvers/zod → @hookform/resolvers).
+    const vendor = read('scripts/kit/vendor.mjs')
+    const ids = [...vendor.matchAll(/\{ id: '([^']+)', (?:file|out):/g)].map((m) => m[1]!)
+    const fonts = [...vendor.matchAll(/^\s+'(@fontsource(?:-variable)?\/[^']+)',$/gm)].map((m) => m[1]!)
+    const packageName = (id: string): string => id.split('/').slice(0, id.startsWith('@') ? 2 : 1).join('/')
+    const bundled = new Set([...ids.map(packageName), ...fonts, 'date-fns', 'tw-animate-css', 'lucide-static'])
+    expect(ids.length).toBeGreaterThan(10)
+    expect(fonts.length).toBeGreaterThan(5)
+    for (const name of bundled) expect(EXTRA_ROOTS.includes(name) || name === 'zod', name).toBe(true)
+    const committed = JSON.parse(read('src/renderer/public/licenses.json')) as LicenseEntry[]
+    for (const name of bundled) expect(committed.some((e) => e.name === name), name).toBe(true)
   })
 
   it('lists the companion art under its own licence, with its text, beside the MPL code', () => {

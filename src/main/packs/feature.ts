@@ -10,7 +10,7 @@
 // companion exporter once every feature has started.
 import { randomUUID } from 'node:crypto'
 import { registerMenuContribution } from '@shared/menuModel'
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { app as electronApp, dialog, safeStorage, shell, type Session } from 'electron'
@@ -18,6 +18,7 @@ import type { StudioServices } from '@shared/studio'
 import type { PackConnectionServices } from '@shared/packConnections'
 import type { PackContentServices } from '@shared/packContent'
 import { APP_PACK_LIMITS, DEFAULT_PACK_INDEXES, FEATURED_PACKS, acceptsFile, PACK_APP_FILE_EXTENSION, PACK_ARCHIVE_EXTENSIONS, PACK_FILE_EXTENSION, PACK_MANIFEST_FILE, PACK_WORLD_FILE_EXTENSION, packsPageUrl, type PacksServices } from '@shared/packs'
+import { projectsOffered } from '@shared/projects'
 import { WORLDS_PACK_ID } from '@shared/worlds'
 import type { Services } from '@shared/services'
 import type { AppContext, Feature, ServiceParts, SessionInfo } from '../features/types'
@@ -45,6 +46,8 @@ import { AuthorKey, TrustedKeys, type KeyVault } from './signing'
 import type { SecretCipher } from './secrets'
 import { createServerIndicator } from './serverBar'
 import { PACK_SECRETS_FILE, PACK_SIGNINS_FILE, PackStore } from './store'
+import { ProjectMirror, projectRegistry, projectsRoot } from '../projects/folders'
+import { createProjectsService } from '../projects/service'
 
 type Ns = PacksServices['packs']
 type StudioNs = StudioServices['studio']
@@ -158,6 +161,16 @@ The draft to work on is "${id}". Start with read_pack_file("${id}", "${PACK_MANI
         replyEnded: (draftId) => editor?.replyEnded(draftId),
       })
       stops.push(() => studio.dispose())
+      // Project folders (developer mode, src/shared/projects.ts): a folder on disk runs as its draft in the Studio,
+      // copied in a moment after each change, while Claude Code builds in it.
+      const projectMirror = new ProjectMirror(store, (draftId) => app.broadcast({ type: 'studio', draftId }))
+      const projects = createProjectsService({ store, app, registry: projectRegistry(app.dataDir), mirror: projectMirror, home: electronApp.getPath('home'), reveal: (dir) => void shell.openPath(dir) })
+      const onProjectSettings = (next: { claudeCodeProjects?: boolean; engine?: string; aiEnabled?: boolean }, previous: { claudeCodeProjects?: boolean; engine?: string; aiEnabled?: boolean }): void => {
+        if (next.claudeCodeProjects !== previous.claudeCodeProjects || next.engine !== previous.engine || next.aiEnabled !== previous.aiEnabled) projects.watchAll()
+      }
+      app.settings.on('changed', onProjectSettings)
+      stops.push(() => void app.settings.off('changed', onProjectSettings), () => projectMirror.dispose())
+      if (!app.smoke) projects.watchAll()
       const companionNow = (): string => {
         const id = bound.cast?.activeId()
         return (id ? bound.companionName(id) : null) ?? mainT('content.companion')
@@ -211,7 +224,13 @@ The draft to work on is "${id}". Start with read_pack_file("${id}", "${PACK_MANI
       }
       app.featuredFor = (file) =>
         FEATURED_PACKS.filter((f) => !store.get(f.id) && featuredOffered(store.policy, f.id) && f.accept.length > 0 && acceptsFile(f.accept, file.name, file.type)).map((f) => f.apps[0]?.name ?? f.id)
-      registerPackAgentTools({ store, runtime, handoff: (ctx) => companionHandoff(app, ctx), openIn: (ctx, ref, appName) => openForCompanion(app, ctx, ref, appName) })
+      registerPackAgentTools({
+        store,
+        runtime,
+        handoff: (ctx) => companionHandoff(app, ctx),
+        openIn: (ctx, ref, appName) => openForCompanion(app, ctx, ref, appName),
+        projectsOffered: () => projectsOffered(app.settings.get() as Parameters<typeof projectsOffered>[0]),
+      })
       registerPackBuilderTools({
         store,
         runtime,
@@ -411,7 +430,7 @@ The draft to work on is "${id}". Start with read_pack_file("${id}", "${PACK_MANI
         clearNotes: (id) => packEditor.clearNotes(id),
         openSheet: (id, draft, appId, fieldId) => packEditor.openSheet(id, draft, appId, fieldId),
       }
-      return { packs: { ...methods, openedReview } satisfies Ns, studio: studioMethods, packConnections: connectionMethods, packContent: contentMethods }
+      return { packs: { ...methods, openedReview } satisfies Ns, studio: studioMethods, packConnections: connectionMethods, packContent: contentMethods, projectFolders: projects }
     },
     window(win): ServiceParts {
       const exportDir = (): string => mkdtempSync(join(tmpdir(), 'atelier-smoke-packs-'))
@@ -530,9 +549,17 @@ The draft to work on is "${id}". Start with read_pack_file("${id}", "${PACK_MANI
         openSheet: (id, draft, appId, fieldId) => need().editor.openSheet(id, draft, appId, fieldId, win),
         setMode: (tabId, mode) => need().editor.setMode(tabId ?? win.tabs.activeId(), mode),
       }
+      // Project folders: the folder picker opens on this window, in ~/Atelier Projects when it exists.
+      const projects = {
+        async chooseFolder(): Promise<string | null> {
+          const root = projectsRoot(electronApp.getPath('home'))
+          const picked = await dialog.showOpenDialog(win.window, { properties: ['openDirectory', 'createDirectory'], title: mainT('projects.folder.pick'), ...(existsSync(root) ? { defaultPath: root } : {}) })
+          return picked.canceled ? null : (picked.filePaths[0] ?? null)
+        },
+      }
       // A sleeping pack tab wakes in a fresh view: it needs its sandbox rules again.
       win.tabs.on('view-replaced', (tab) => current?.runtime.hardenTab(tab))
-      return { packs, studio, packContent }
+      return { packs, studio, packContent, projectFolders: projects }
     },
     tab(tab) {
       current?.runtime.hardenTab(tab)

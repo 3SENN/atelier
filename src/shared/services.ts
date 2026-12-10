@@ -63,6 +63,7 @@ import type { PackCardsEvent, PackLogEvent, PacksEvent, PacksServices, PackStatu
 import type { StudioEvent, StudioServices } from './studio' // the Studio (docs/studio.md)
 import type { PackConnectEvent, PackConnectionServices } from './packConnections' // connections (docs/studio.md › Connections)
 import type { PackContentEvent, PackContentServices } from './packContent' // edit mode and notes (docs/studio.md › Edit mode and notes)
+import type { ProjectFoldersServices } from './projects' // project folders (developer mode)
 import type { DecisionsServices } from './decisions' // quick decisions (docs/decisions.md)
 import type { PhoneLinkEvent, PhoneLinkServices } from './phoneLink' // the phone link (Settings › Your phone)
 import type { PrivacyPackServices } from './privacyPack' // privacy pack (HTTPS-First, cookie banners)
@@ -551,6 +552,8 @@ export interface Services extends SystemPermissionsServices {}
 export interface Services extends PacksServices {}
 // ── studio services ── (docs/studio.md: a draft beside its Creator chat, its files, history and checks)
 export interface Services extends StudioServices, PackConnectionServices, PackContentServices {}
+// ── project folders services ── (src/shared/projects.ts: a Creator chat on Claude Code building in a real folder)
+export interface Services extends ProjectFoldersServices {}
 // ── quick decisions services ── (docs/decisions.md: the decision model's status, keys, test and comparisons)
 export interface Services extends DecisionsServices {}
 // ── phone link services ── (Settings › Your phone: pairing, paired phones, their switches, the questions they ask here)

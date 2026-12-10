@@ -64,6 +64,10 @@ publish:
   releaseType: draft
 # A stable release also writes beta.yml, so beta testers move on to it.
 generateUpdatesFilesForAllChannels: true
+# Puts the Rust compiler's binding (oxc-transform) for the platform and arch being packed in node_modules
+# (scripts/release/oxcBinding.mjs); each platform's files below keep only that one. smartUnpack takes its
+# .node file out of the asar, so macOS signing reaches it. oxc-transform's own .wasm is for browsers: never loaded.
+beforePack: ./scripts/release/beforePack.mjs
 afterPack: ./scripts/release/afterPack.mjs
 mac:
   # onnxruntime-node (the on-device decision model's runtime) ships every platform's binaries: keep this one's.
@@ -73,6 +77,8 @@ mac:
     - package.json
     - "!node_modules/onnxruntime-node/bin/napi-v6/linux/**"
     - "!node_modules/onnxruntime-node/bin/napi-v6/win32/**"
+    - "!node_modules/@oxc-transform/binding-!(darwin-${arch})/**"
+    - "!node_modules/oxc-transform/transform.wasm32-*"
   category: public.app-category.productivity
   # Hardened runtime; notarized by electron-builder when the APPLE_* env is set
   # Squirrel.Mac updates from the zip, so it ships next to the dmg.
@@ -200,6 +206,8 @@ win:
     - "!node_modules/onnxruntime-node/bin/napi-v6/darwin/**"
     - "!node_modules/onnxruntime-node/bin/napi-v6/linux/**"
     - "!node_modules/onnxruntime-node/bin/napi-v6/win32/!(${arch})/**"
+    - "!node_modules/@oxc-transform/binding-!(win32-${arch}-msvc)/**"
+    - "!node_modules/oxc-transform/transform.wasm32-*"
   # Signed through CSC_LINK or Azure Trusted Signing from env
   target:
     - target: nsis
@@ -246,6 +254,8 @@ linux:
     - "!node_modules/onnxruntime-node/bin/napi-v6/darwin/**"
     - "!node_modules/onnxruntime-node/bin/napi-v6/win32/**"
     - "!node_modules/onnxruntime-node/bin/napi-v6/linux/!(${arch})/**"
+    - "!node_modules/@oxc-transform/binding-!(linux-${arch}-gnu)/**"
+    - "!node_modules/oxc-transform/transform.wasm32-*"
   target:
     - target: AppImage
       arch: [x64]

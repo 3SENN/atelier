@@ -440,8 +440,13 @@ export function parseAssetPath(path: string): { slot: string; path: string } | n
   return { slot, path: rest.join('/') }
 }
 
-export type PackAppBuild = 'kit' | 'bundled'
-export const PACK_APP_BUILDS: readonly PackAppBuild[] = ['kit', 'bundled']
+/**
+ * How an app's code is made (docs/apps.md): `kit`, readable modules on the kit;
+ * `bundled`, a build tool's output; `react`, readable TSX, TS or JSX and Tailwind
+ * CSS that Atelier compiles as it serves them, with the kit's React libraries.
+ */
+export type PackAppBuild = 'kit' | 'bundled' | 'react'
+export const PACK_APP_BUILDS: readonly PackAppBuild[] = ['kit', 'bundled', 'react']
 export type PackAppKind = 'game' | 'tool'
 export const PACK_APP_KINDS: readonly PackAppKind[] = ['game', 'tool']
 export type PackAppOrientation = 'any' | 'landscape' | 'portrait'

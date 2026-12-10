@@ -6,7 +6,7 @@
 // The Studio's Checks (docs/studio.md › Checks): the last run, by you or by
 // the companion's test_pack. Validation problems, each panel and tool, the
 // first app played for two seconds with a picture at the start and after,
-// what it asks for, and the log. Ask to fix it sends the problems to the
+// what the design check found, what it asks for, and the log. Ask to fix it sends the problems to the
 // draft's chat.
 import { useState, type ReactElement } from 'react'
 import { CircleAlert, CircleCheck, PlayCircle } from 'lucide-react'
@@ -34,6 +34,8 @@ export function StudioChecks({ view }: { view: StudioDraftView }): ReactElement 
   const now = useNow()
   const check = view.lastCheck
   const problems = checkProblems(check, view.problems)
+  // A check kept from before the design check has none.
+  const design = check?.design ?? []
 
   const run = async (): Promise<void> => {
     setRunning(true)
@@ -103,6 +105,27 @@ export function StudioChecks({ view }: { view: StudioDraftView }): ReactElement 
               </figure>
             ))}
           </div>
+        </section>
+      )}
+
+      {check && design.length > 0 && (
+        <section className="studio-checks__section" aria-label={t('studio.checks.design')}>
+          <h3>{t('studio.checks.design')}</h3>
+          <ul className="studio-checks__problems">
+            {design.map((f, i) => (
+              <li key={`${f.rule}:${i}`} className={cx(f.hint && 'studio-muted')}>
+                {f.hint && `${t('studio.checks.hint')}: `}
+                {f.what}
+                {f.where && (
+                  <>
+                    {' · '}
+                    <span className="studio-mono">{f.where}</span>
+                  </>
+                )}
+                {` · ${f.fix}`}
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 

@@ -8,6 +8,7 @@
 // 'studio' event. Opening a draft runs it in a tab and holds its chat there.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { packsPageUrl } from '@shared/packs'
+import type { ProjectView } from '@shared/projects'
 import type { StudioDraftView } from '@shared/studio'
 import { chatUrl } from '@shared/url'
 import { atelier, call } from '../api'
@@ -111,6 +112,11 @@ export function useStudioData<T>(draftId: string, load: (id: string) => Promise<
     if (id === draftId) void reload()
   })
   return { data, error, reload }
+}
+
+/** The project folder a draft is built in (developer mode), or null for a draft built in the Studio. */
+export function useDraftProject(draftId: string): ProjectView | null {
+  return useStudioData(draftId, (id) => call('projectFolders', 'forDraft', id)).data
 }
 
 /**

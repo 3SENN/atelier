@@ -73,6 +73,8 @@ export interface LocalServerOptions {
   file(rel: string): ServedFile | null
   /** A file of the Atelier kit (Atelier UI's ui.css and the rest), by its path under the kit, or null. */
   kitFile?(rel: string): string | null
+  /** A file as the page gets it when it isn't sent as it is (a React app's sources compiled, its pages with the kit's import map), or null to send it as it is. */
+  render?(rel: string, file: ServedFile): Promise<{ type: string; body: string } | null>
   /** The names a Host header may carry, without the port: 127.0.0.1, localhost, the LAN addresses. */
   hostNames(): readonly string[]
   hooks: LocalServerHooks
@@ -284,7 +286,11 @@ export class LocalServer {
     if (rel.startsWith('__atelier/')) return this.#plain(res, 404, 'Not found.')
     if (reading) {
       const file = this.#opts.file(rel)
-      if (file) return this.#sendFile(res, method, rel === '' || rel.endsWith('/') ? 'index.html' : rel, file)
+      if (file) {
+        const rendered = this.#opts.render ? await this.#opts.render(rel, file) : null
+        if (rendered) return this.#send(res, method, rendered.type, Buffer.from(rendered.body))
+        return this.#sendFile(res, method, rel === '' || rel.endsWith('/') ? 'index.html' : rel, file)
+      }
     }
     return this.#dynamic(req, res, method, rel, url)
   }

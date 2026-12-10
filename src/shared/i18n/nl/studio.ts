@@ -94,6 +94,8 @@ export const studio = {
   'studio.checks.works': 'Werkt',
   'studio.checks.frames': 'Een frame duurde gemiddeld {average} ms, op zijn langst {p95} ms',
   'studio.checks.pictures': 'Afbeeldingen',
+  'studio.checks.design': 'Ontwerp',
+  'studio.checks.hint': 'Tip',
   'studio.checks.asks': 'Waar het om vraagt',
   'studio.checks.log': 'Logboek',
   'studio.checks.fix': 'Vragen om op te lossen',

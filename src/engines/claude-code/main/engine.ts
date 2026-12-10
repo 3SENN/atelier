@@ -16,6 +16,9 @@ import { childEnv, fileMtime, isExecutableFile, loginShell, parseAuthStatus, pat
 import { pathDelimiter } from '../../../../src/main/system/programs'
 import { manualCommand, updateStep, type UpdateEvent } from './cliUpdate'
 import { mainT } from '../../../../src/main/i18n/mainT'
+import type { ProjectToolchain } from '@shared/projects'
+import { projectRegistry } from '../../../../src/main/projects/folders'
+import { projectFor, readToolchain, toolVersion } from './projectWorkspace'
 
 // The Claude subscription engine in one place (ST-58, ST-59): where Claude Code is
 // and whether it is signed in, Update Claude Code, and the backend its chats
@@ -91,7 +94,24 @@ export class ClaudeCodeEngine {
       endpoint: (chatId) => deps.endpoint(chatId),
       onNote: (note) => this.#note(note),
       effort: () => deps.settings().effort ?? 'high',
+      // Project folders (developer mode): which chat builds in which folder, kept beside the packs.
+      projects: {
+        launch: (chatId) => projectFor(chatId, { settings: deps.settings(), platform: deps.platform, registry: projectRegistry(deps.dataDir) }),
+        removed: (chatId) => projectRegistry(deps.dataDir).remove(chatId),
+        duplicated: (from, to) => projectRegistry(deps.dataDir).copy(from, to),
+      },
       ...(deps.spawn ? { spawn: deps.spawn } : {}),
+    })
+  }
+
+  /** Node and npm as a chat's shell finds them (Settings › Project folders); npm is needed only for npm projects. */
+  async toolchain(): Promise<ProjectToolchain> {
+    const env = await this.#childEnv()
+    const run = this.#deps.run ?? runCommand
+    const isRunnable = this.#deps.isExecutable ?? isExecutableFile
+    return readToolchain(env, this.#deps.platform, isRunnable, async (path) => {
+      const result = await run(path, ['--version'], { env, cwd: this.#deps.home, timeoutMs: PROBE_TIMEOUT_MS })
+      return result.code === 0 ? toolVersion(result.stdout) : null
     })
   }
 

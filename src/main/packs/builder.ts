@@ -11,19 +11,26 @@
 // person does that from the review, and pack code can't reach these tools.
 import { BRAND_NAME } from '@shared/branding'
 import { randomUUID } from 'node:crypto'
+import { statSync } from 'node:fs'
+import { join } from 'node:path'
 import { BrowserWindow, session as electronSession, type WebContents } from 'electron'
 import { z } from 'zod'
-import { APP_PACK_LIMITS, KIT_MAJORS, PACK_ID_PATTERN, PACK_MANIFEST_FILE, describePackPermissions, packAppEntryPath, packToolName, packUrl, type PackApp, type PackManifest, type PackPermissionLine } from '@shared/packs'
+import { designFindingsOut, designSnapshotScript, lintAppSource, lintRenderedPage, mergeDesignFindings, usesTailwind, type AppSource, type DesignContext, type DesignFinding, type DesignSnapshot } from '@shared/appDesign'
+import { PANEL_WIDTH } from '@shared/ipc'
+import { APP_PACK_LIMITS, KIT_MAJORS, PACK_ID_PATTERN, PACK_MANIFEST_FILE, describePackPermissions, manifestAppRoots, packAppEntryPath, packToolName, packUrl, type PackApp, type PackManifest, type PackPermissionLine } from '@shared/packs'
 import { isFlagOn } from '@shared/flags'
 import { looksLikeText } from '@shared/lineDiff'
-import { registerClientTool, type ClientTool, type ToolSetup } from '../agent/tools/registry'
+import { CLIENT_TOOL_IMAGES_MAX, registerClientTool, type ClientTool, type ToolSetup } from '../agent/tools/registry'
+import { cdp } from '../cdp'
 import type { AppContext } from '../features/types'
 import { mainT } from '../i18n/mainT'
+import { compileProblems, type PackFileLookup } from './compile'
 import { validatePack, type PackFiles } from './manifest'
+import { pageStepScript, type PageAction, type PageAnswer, type PageTarget } from './playPage'
 import { SEARCH_LIMITS, searchLines } from './searchFiles'
 import { checkWorldFile } from './worlds'
 import type { PacksRuntime } from './runtime'
-import { BUILD_CONTEXT } from './service'
+import { GUIDE_PARTS_LINE } from './buildGuides'
 import { STARTERS, starterFiles } from './starters'
 import type { PackStore } from './store'
 
@@ -50,6 +57,8 @@ export interface BuilderStudio {
   sawFile(id: string, path: string): void
   /** A check ran: the Studio shows what it found, and keeps its pictures; the run they're under, or null. */
   checked(id: string, outcome: DraftCheckOutcome, by: 'you' | 'companion'): string | null
+  /** Holds the running draft's reload while several files are written (write_pack_files); the release lets it reload once they settle. */
+  holdReload?(id: string): () => void
 }
 
 /** What test_pack (and the Studio's Run checks) found. */
@@ -64,11 +73,19 @@ export interface DraftCheckOutcome {
   worlds: Array<{ world: string; ok: boolean; error?: string }> | null
   log: string[]
   images: Array<{ label: string; mediaType: 'image/jpeg'; data: string }>
-  /** How many of `images` are the played app's frames (they come first; world stills follow). */
+  /** How many of `images` are the played app's frames (they come first; panels and world stills follow). */
   played?: number
+  /** Which image is the app's picture for the chat's cards (its light view); the last played frame without one. */
+  still?: number
+  /** Compile problems in the draft's TypeScript, JSX and Tailwind CSS, as "file:line: message". */
+  compile?: string[]
+  /** What the design check found in the rendered app and panels and in the draft's own CSS. */
+  design?: DesignFinding[]
 }
 
 const id = z.string().regex(PACK_ID_PATTERN)
+/** create_pack's pointer to the build guide: the guide itself came once, with Creator mode (BUILD_CONTEXT), so the result doesn't repeat it. */
+const GUIDE_POINTER = `The build guide came with Creator mode, earlier in this chat. ${GUIDE_PARTS_LINE}`
 /** The builder tools are on in Creator chats only (docs/apps.md › Creator mode); creator_mode turns a chat into one. */
 const enabled = (setup: ToolSetup): boolean => !setup.private && !setup.routine && setup.creator === true && isFlagOn(setup.flags, 'pack-builder')
 const json = (value: unknown): string => JSON.stringify(value, null, 2)
@@ -76,41 +93,209 @@ const lineText = (l: PackPermissionLine): string => `[${l.level}] ${mainT(l.key,
 
 const PANEL_SETTLE_MS = 1_500
 const PAGE_LOAD_MS = 15_000
+/** A panel's picture: the side panel's usual width, and a window's height. */
+const PANEL_SIZE = { width: PANEL_WIDTH.default, height: 720 }
+/** At most this many panels get a picture in one check. */
+const PANEL_SHOTS = 2
+/** What one test_pack shows the model (the registry keeps no more). */
+const PICTURES = CLIENT_TOOL_IMAGES_MAX
+/** Time for a theme switch or a new width to settle before a picture. */
+const VIEW_SETTLE_MS = 450
+const SNAPSHOT_MS = 4_000
 
-/** Loads each panel off-screen in the draft's test sandbox and reports what went wrong. */
-async function checkPanels(runtime: PacksRuntime, packId: string, manifest: PackManifest): Promise<Array<{ panel: string; ok: boolean; errors: string[] }>> {
-  const out: Array<{ panel: string; ok: boolean; errors: string[] }> = []
+type Shot = { label: string; mediaType: 'image/jpeg'; data: string }
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+/** The design check's look at a rendered page, or null when the page didn't answer. */
+async function snapshot(wc: WebContents): Promise<DesignSnapshot | null> {
+  if (wc.isDestroyed()) return null
+  try {
+    return ((await Promise.race([wc.executeJavaScript(designSnapshotScript()), sleep(SNAPSHOT_MS).then(() => null)])) as DesignSnapshot | null) ?? null
+  } catch {
+    return null
+  }
+}
+
+/** Shows a page in light or dark (prefers-color-scheme), through the page's debugger; false when it can't. */
+async function emulateScheme(wc: WebContents, value: 'light' | 'dark'): Promise<boolean> {
+  try {
+    await cdp.send(wc, 'Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] })
+    await sleep(VIEW_SETTLE_MS)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** A panel's design findings say which panel they're in. */
+const inPanel = (panel: string, findings: DesignFinding[]): DesignFinding[] => findings.map((f) => ({ ...f, where: `panel ${panel}${f.where ? `: ${f.where}` : ''}` }))
+
+/**
+ * Loads each panel off-screen in the draft's test sandbox at a side panel's
+ * width: what went wrong, a picture of the first few in light, and what the
+ * design check found in them.
+ */
+async function checkPanels(runtime: PacksRuntime, packId: string, manifest: PackManifest, o: { shots: number }): Promise<{ report: Array<{ panel: string; ok: boolean; errors: string[] }>; images: Shot[]; design: DesignFinding[] }> {
+  const report: Array<{ panel: string; ok: boolean; errors: string[] }> = []
+  const images: Shot[] = []
+  const design: DesignFinding[] = []
   for (const panel of manifest.contributes.panels ?? []) {
     const errors: string[] = []
-    const win = new BrowserWindow({ show: false, width: 900, height: 700, webPreferences: { ...runtime.sandbox.viewPreferences(packId, 'test'), offscreen: true } })
+    const win = new BrowserWindow({ show: false, ...PANEL_SIZE, useContentSize: true, webPreferences: { ...runtime.sandbox.viewPreferences(packId, 'test'), offscreen: true } })
     runtime.sandbox.harden(win.webContents, packId)
     win.webContents.setAudioMuted(true)
     win.webContents.on('console-message', (event) => {
       if (event.level === 'error') errors.push(event.message.slice(0, 500))
     })
+    let release: (() => void) | null = null
     try {
       await Promise.race([win.loadURL(packUrl(packId, panel.html)), new Promise((_, reject) => setTimeout(() => reject(new Error('did not load in time')), PAGE_LOAD_MS))])
-      await new Promise((r) => setTimeout(r, PANEL_SETTLE_MS))
+      await sleep(PANEL_SETTLE_MS)
+      const wc = win.webContents
+      try {
+        release = cdp.acquire(wc)
+        await emulateScheme(wc, 'light')
+      } catch {
+        release = null
+      }
+      if (images.length < o.shots && !wc.isDestroyed()) {
+        const image = await wc.capturePage()
+        if (!image.isEmpty()) images.push({ label: `panel ${panel.id}`, mediaType: 'image/jpeg', data: image.resize({ width: PANEL_SIZE.width }).toJPEG(78).toString('base64') })
+      }
+      const snap = await snapshot(wc)
+      if (snap) design.push(...inPanel(panel.id, lintRenderedPage({ light: snap })))
     } catch (err) {
       errors.push(`Load failed: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
+      release?.()
       if (!win.isDestroyed()) win.destroy()
     }
-    out.push({ panel: panel.id, ok: errors.length === 0, errors: errors.slice(0, 10) })
+    report.push({ panel: panel.id, ok: errors.length === 0, errors: errors.slice(0, 10) })
   }
-  return out
+  return { report, images, design }
 }
 
-type PlayStep = { wait: number } | { key: string; holdMs?: number } | { click: [number, number] } | { type: string } | { capture: string }
+/** What a step points at: its visible words (a string), or a CSS selector. */
+type StepTarget = string | { text: string } | { selector: string }
 
-const PLAY_CAPTURES = 8
-const PLAY_SETTLE_MS = 1_200
+type PlayStep =
+  | { wait: number }
+  | { key: string; holdMs?: number }
+  | { click: [number, number] | StepTarget }
+  | { hover: [number, number] | StepTarget }
+  | { scroll: { y: number } | { to: string } }
+  | { type: string }
+  | { capture: string }
+
+/** The pictures a run ends with: the app in light and dark at the size it played at, and at a phone's width. */
+export const PLAY_VIEWS = ['light', 'dark', 'phone'] as const
+export type PlayView = (typeof PLAY_VIEWS)[number]
+const PHONE = { width: 390, height: 844 }
+/** Frames are at most this wide; a click's [x, y] is in their pixels. */
+const FRAME_WIDTH = 960
+
+const stepTarget = z.union([z.string().trim().min(1).max(200), z.object({ text: z.string().trim().min(1).max(200) }).strict(), z.object({ selector: z.string().trim().min(1).max(500) }).strict()])
+const stepPoint = z.tuple([z.number().min(0).max(4000), z.number().min(0).max(4000)])
+
+/** One playtest step as a companion writes it. */
+export const PLAY_STEP = z.union([
+  z.object({ wait: z.number().int().min(0).max(10_000) }).strict(),
+  z.object({ key: z.string().min(1).max(20), holdMs: z.number().int().min(0).max(5_000).optional() }).strict(),
+  z.object({ click: z.union([stepPoint, stepTarget]) }).strict(),
+  z.object({ hover: z.union([stepPoint, stepTarget]) }).strict(),
+  z.object({ scroll: z.union([z.object({ y: z.number().int().min(-100_000).max(100_000) }).strict(), z.object({ to: z.string().trim().min(1).max(500) }).strict()]) }).strict(),
+  z.object({ type: z.string().max(500) }).strict(),
+  z.object({ capture: z.string().max(60) }).strict(),
+])
+
+/** A step's target as the page looks for it: words, or a selector. */
+export function pageTarget(target: StepTarget): PageTarget {
+  return typeof target === 'string' ? { text: target } : target
+}
+
+/** A step in a few words, for what a run reports. */
+export function describeStep(s: PlayStep): string {
+  const what = (t: [number, number] | StepTarget): string => (Array.isArray(t) ? `[${t[0]}, ${t[1]}]` : typeof t === 'string' ? `"${t}"` : 'text' in t ? `"${t.text}"` : t.selector)
+  if ('wait' in s) return `wait ${s.wait} ms`
+  if ('key' in s) return `key ${s.key}`
+  if ('click' in s) return `click ${what(s.click)}`
+  if ('hover' in s) return `hover ${what(s.hover)}`
+  if ('scroll' in s) return 'y' in s.scroll ? `scroll ${s.scroll.y}` : `scroll to ${s.scroll.to}`
+  if ('type' in s) return `type "${s.type.length > 30 ? `${s.type.slice(0, 29)}…` : s.type}"`
+  return `capture "${s.capture}"`
+}
 
 /** Electron's key codes for the names a companion writes. */
 function keyCode(key: string): string {
   const named: Record<string, string> = { arrowleft: 'Left', arrowright: 'Right', arrowup: 'Up', arrowdown: 'Down', enter: 'Enter', escape: 'Escape', esc: 'Escape', space: 'Space', ' ': 'Space', tab: 'Tab', backspace: 'Backspace' }
   return named[key.toLowerCase()] ?? key
 }
+
+/** Runs a step's part in the page (playPage.ts), with a time limit. */
+async function inPage(wc: WebContents, action: PageAction): Promise<PageAnswer> {
+  try {
+    return ((await Promise.race([wc.executeJavaScript(pageStepScript(action)), sleep(5_000).then(() => null)])) as PageAnswer | null) ?? { ok: false, error: 'the page did not answer in time' }
+  } catch (err) {
+    return { ok: false, error: `the page could not run it: ${err instanceof Error ? err.message : String(err)}` }
+  }
+}
+
+/** Runs one step (not a capture): an error when it can't be done, saying what the page shows; a note when it did something worth knowing. */
+async function runStep(wc: WebContents, s: Exclude<PlayStep, { capture: string }>, scale: number): Promise<{ error?: string; note?: string }> {
+  if ('wait' in s) {
+    await sleep(s.wait)
+    return {}
+  }
+  if ('key' in s) {
+    const code = keyCode(s.key)
+    wc.sendInputEvent({ type: 'keyDown', keyCode: code })
+    if (code.length === 1) wc.sendInputEvent({ type: 'char', keyCode: code })
+    await sleep(s.holdMs ?? 60)
+    wc.sendInputEvent({ type: 'keyUp', keyCode: code })
+    return {}
+  }
+  if ('type' in s) {
+    const focus = await inPage(wc, { do: 'focused' })
+    if (!focus.ok) return { error: focus.error }
+    await wc.insertText(s.type)
+    return {}
+  }
+  if ('scroll' in s) {
+    const done = 'y' in s.scroll ? await inPage(wc, { do: 'scroll', y: s.scroll.y }) : await inPage(wc, { do: 'find', target: { selector: s.scroll.to, orText: true }, why: 'scroll' })
+    await sleep(120)
+    return done.ok ? (done.note ? { note: done.note } : {}) : { error: done.error }
+  }
+  const click = 'click' in s
+  const target = click ? s.click : s.hover
+  let x: number
+  let y: number
+  let note: string | undefined
+  if (Array.isArray(target)) {
+    // The frames are smaller than the page: a point in them is scaled up to the page's.
+    x = Math.round(target[0] * scale)
+    y = Math.round(target[1] * scale)
+  } else {
+    const hit = await inPage(wc, { do: 'find', target: pageTarget(target), why: click ? 'click' : 'hover' })
+    if (!hit.ok) return { error: hit.error }
+    x = hit.x ?? 0
+    y = hit.y ?? 0
+    note = hit.note
+  }
+  wc.sendInputEvent({ type: 'mouseMove', x, y })
+  if (click) {
+    wc.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
+    wc.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
+  }
+  await sleep(click ? 50 : 150)
+  return note ? { note } : {}
+}
+
+const PLAY_CAPTURES = 8
+/** write_pack_files' files and edit_pack_file's edits in one call. */
+const WRITE_MANY_MAX = 40
+const EDITS_MAX = 50
+const PLAY_SETTLE_MS = 1_200
 
 /** Where a world's still is drawn during a test: a page of the kit the draft never ships (its id can't be a pack's own). */
 const STILL_APP = 'atelier-world-still'
@@ -199,19 +384,39 @@ async function worldStills(runtime: PacksRuntime, packId: string, manifest: Pack
   return { report, images }
 }
 
+/** How a playtest runs: the app, its size, the steps, the views it ends with. */
+export interface PlaytestOptions {
+  app?: string
+  width?: number
+  height?: number
+  steps?: PlayStep[]
+}
+
 /**
  * test_pack's playtest (docs/apps.md › Companions as builders): an app played
  * off-screen in the draft's test sandbox, with the frames a companion looks
  * at, its console errors, its frame times and what it reported with
- * atelier.test.ready. The sandbox is the test one: nothing it stores is kept.
+ * atelier.test.ready. The run ends with views: light and dark at its size,
+ * and a phone's width; the design check reads the page in each. The sandbox
+ * is the test one: nothing it stores is kept.
  */
-async function playtest(runtime: PacksRuntime, packId: string, manifest: PackManifest, o: { app?: string; width?: number; height?: number; steps?: PlayStep[] }, signal: AbortSignal): Promise<{ report: Record<string, unknown> & { ok: boolean }; images: Array<{ label: string; mediaType: 'image/jpeg'; data: string }> }> {
+async function playtest(
+  runtime: PacksRuntime,
+  packId: string,
+  manifest: PackManifest,
+  o: PlaytestOptions & { views: readonly PlayView[]; room: number; design: DesignContext },
+  signal: AbortSignal,
+): Promise<{ report: Record<string, unknown> & { ok: boolean }; images: Shot[]; still: number; design: DesignFinding[] }> {
   const app = (manifest.contributes.apps ?? []).find((a) => !o.app || a.id === o.app)
-  if (!app) return { report: { ok: false, error: o.app ? `There is no app called ${o.app}.` : 'This draft has no app to play.' }, images: [] }
+  if (!app) return { report: { ok: false, error: o.app ? `There is no app called ${o.app}.` : 'This draft has no app to play.' }, images: [], still: 0, design: [] }
   const width = o.width ?? 1280
   const height = o.height ?? 720
+  // Frames of a wide page are scaled down; a click's [x, y] is in the frames' pixels and scaled back up.
+  const frameWidth = Math.min(width, FRAME_WIDTH)
+  const scale = width / frameWidth
   const errors: string[] = []
-  const captures: Array<{ label: string; data: string }> = []
+  const shots: Shot[] = []
+  const labels = new Set<string>()
   const win = new BrowserWindow({ show: false, width, height, useContentSize: true, webPreferences: { ...runtime.sandbox.viewPreferences(packId, 'test'), offscreen: true } })
   runtime.sandbox.harden(win.webContents, packId)
   win.webContents.setAudioMuted(true)
@@ -221,14 +426,24 @@ async function playtest(runtime: PacksRuntime, packId: string, manifest: PackMan
   })
   win.webContents.on('render-process-gone', () => errors.push('The app’s page crashed.'))
   const wc = win.webContents
-  const capture = async (label: string): Promise<void> => {
-    if (captures.length >= PLAY_CAPTURES || wc.isDestroyed()) return
+  const capture = async (label: string, wide = frameWidth): Promise<boolean> => {
+    if (wc.isDestroyed()) return false
     const image = await wc.capturePage()
-    if (image.isEmpty()) return
-    const small = image.getSize().width > 960 ? image.resize({ width: 960 }) : image
-    captures.push({ label, data: small.toJPEG(78).toString('base64') })
+    if (image.isEmpty()) return false
+    let name = label
+    for (let n = 2; labels.has(name); n++) name = `${label} (${n})`
+    labels.add(name)
+    shots.push({ label: name, mediaType: 'image/jpeg', data: image.resize({ width: wide }).toJPEG(78).toString('base64') })
+    return true
   }
-  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+  // Step captures share the call's pictures with the views, the panels and the worlds.
+  const stepRoom = Math.min(PLAY_CAPTURES, o.room)
+  let stepShots = 0
+  let skipped = 0
+  const stepCapture = async (label: string): Promise<void> => {
+    if (stepShots >= stepRoom) skipped++
+    else if (await capture(label)) stepShots++
+  }
   let loaded = true
   try {
     await Promise.race([win.loadURL(packUrl(packId, packAppEntryPath(app))), sleep(PAGE_LOAD_MS).then(() => Promise.reject(new Error('did not load in time')))])
@@ -239,50 +454,81 @@ async function playtest(runtime: PacksRuntime, packId: string, manifest: PackMan
   }
   const steps = o.steps ?? []
   const explicit = steps.some((s) => 'capture' in s)
+  const notes: string[] = []
+  let failed: { step: number; did: string; error: string } | null = null
   if (loaded) {
-    if (!explicit) await capture('start')
-    for (const s of steps) {
+    if (!explicit && steps.length > 0) await stepCapture('start')
+    for (const [i, s] of steps.entries()) {
       if (signal.aborted || wc.isDestroyed()) break
-      if ('wait' in s) await sleep(s.wait)
-      else if ('capture' in s) await capture(s.capture)
-      else if ('type' in s) await wc.insertText(s.type)
-      else if ('key' in s) {
-        const code = keyCode(s.key)
-        wc.sendInputEvent({ type: 'keyDown', keyCode: code })
-        if (code.length === 1) wc.sendInputEvent({ type: 'char', keyCode: code })
-        await sleep(s.holdMs ?? 60)
-        wc.sendInputEvent({ type: 'keyUp', keyCode: code })
-      } else if ('click' in s) {
-        const [x, y] = s.click
-        wc.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
-        wc.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
-        await sleep(50)
+      if ('capture' in s) {
+        await stepCapture(s.capture)
+        continue
+      }
+      const done = await runStep(wc, s, scale)
+      if (done.note) notes.push(`step ${i + 1} (${describeStep(s)}): ${done.note}`)
+      if (done.error) {
+        // The rest would play on a screen the companion didn't expect: the views show where it stopped.
+        failed = { step: i + 1, did: describeStep(s), error: done.error }
+        break
       }
     }
   }
   let frames: { average: number; p95: number; count: number } | null = null
+  let design: DesignFinding[] = []
   if (loaded && !wc.isDestroyed()) {
     // Frame times measured in the page: sixty frames, average and the slow end.
     frames = (await Promise.race([
       wc.executeJavaScript('new Promise((resolve) => { const t = []; let last = performance.now(); const tick = (now) => { t.push(now - last); last = now; if (t.length < 60) requestAnimationFrame(tick); else { const s = [...t].sort((a, b) => a - b); resolve({ average: Math.round((t.reduce((a, b) => a + b, 0) / t.length) * 10) / 10, p95: Math.round(s[Math.floor(s.length * 0.95)] * 10) / 10, count: t.length }) } }; requestAnimationFrame(tick) })'),
       sleep(4_000).then(() => null),
     ])) as typeof frames
-    if (!explicit) await capture('end')
+    // The views, and the design check's look at each: light, dark, then a phone's width.
+    let release: (() => void) | null = null
+    try {
+      release = cdp.acquire(wc)
+    } catch {
+      release = null
+    }
+    try {
+      const themed = release ? await emulateScheme(wc, 'light') : false
+      if (o.views.includes('light')) await capture(themed ? 'light' : 'end')
+      const light = await snapshot(wc)
+      let dark: DesignSnapshot | null = null
+      if (themed && (await emulateScheme(wc, 'dark'))) {
+        if (o.views.includes('dark')) await capture('dark')
+        dark = await snapshot(wc)
+      }
+      let phone: DesignSnapshot | null = null
+      if (o.views.includes('phone') && !win.isDestroyed()) {
+        if (themed) await emulateScheme(wc, 'light')
+        win.setContentSize(PHONE.width, PHONE.height)
+        await sleep(VIEW_SETTLE_MS)
+        await capture(`phone ${PHONE.width}×${PHONE.height}`, PHONE.width)
+        phone = await snapshot(wc)
+      }
+      if (light) design = lintRenderedPage({ light, dark, phone }, o.design)
+    } finally {
+      release?.()
+    }
   }
   const state = runtime.testStates.get(wc.id) ?? null
   runtime.testStates.delete(wc.id)
   if (!win.isDestroyed()) win.destroy()
+  const lightAt = shots.findIndex((s) => s.label === 'light' || s.label === 'end')
   const report = {
-    ok: loaded && errors.length === 0,
+    ok: loaded && errors.length === 0 && failed === null,
     app: app.id,
     size: [width, height],
+    pictures: `Frames of the app at this size are ${frameWidth}×${Math.round(height / scale)} px; a click: [x, y] is in their pixels.`,
     errors,
     frames,
     state,
-    captures: captures.map((c, i) => `image ${i + 1}: ${c.label}`),
+    captures: shots.map((c, i) => `image ${i + 1}: ${c.label}`),
+    ...(failed ? { failedStep: failed } : {}),
+    ...(notes.length > 0 ? { notes: notes.slice(0, 10) } : {}),
+    ...(skipped > 0 ? { skipped: `${skipped} capture${skipped === 1 ? ' was' : 's were'} left out: one call shows ${PICTURES} pictures, the views and panels included. Ask for fewer views (views: ["light"]) to keep more.` } : {}),
     ...(state === null ? { hint: 'The app never called atelier.test.ready(state); report its state there so the playtest can see what happened.' } : {}),
   }
-  return { report, images: captures.map((c) => ({ label: c.label, mediaType: 'image/jpeg' as const, data: c.data })) }
+  return { report, images: shots, still: lightAt >= 0 ? lightAt : Math.max(0, shots.length - 1), design }
 }
 
 /**
@@ -324,16 +570,81 @@ async function openTestPage(app: AppContext, url: string): Promise<{ contents: W
   }
 }
 
+/** Files Atelier compiles when it serves a React app: their problems show when they're written and in every check. */
+const COMPILED = /\.(?:tsx?|mts|jsx|css)$/i
+
+/**
+ * A written file's compile problems ("src/App.tsx:12: …"), none for other files or when the compiler
+ * can't say. Given the draft's files, its local imports are checked as well: a path that names no
+ * file, a name the file doesn't export.
+ */
+export function compileCheck(path: string, data: string | Buffer, files?: PackFileLookup): string[] {
+  if (!COMPILED.test(path)) return []
+  if (typeof data !== 'string' && !looksLikeText(data)) return []
+  try {
+    return compileProblems(path, typeof data === 'string' ? data : data.toString('utf8'), files).slice(0, 10)
+  } catch {
+    return []
+  }
+}
+
+/** The app folder a file of a pack sits in, by the manifest's app roots (the longest that holds it). */
+function appRootFor(path: string, roots: readonly string[]): string | undefined {
+  return [...roots].sort((a, b) => b.length - a.length).find((root) => path.startsWith(`${root}/`))
+}
+
+/** A draft's files as the write checks see them: on disk, read only when a check asks. */
+export function draftLookup(store: Pick<PackStore, 'draftDir' | 'readDraftBytes'>, id: string, path: string): PackFileLookup {
+  const dir = store.draftDir(id)
+  let roots: string[] = []
+  try {
+    roots = manifestAppRoots(JSON.parse(store.readDraftBytes(id, PACK_MANIFEST_FILE)?.toString('utf8') ?? 'null'))
+  } catch {
+    // No manifest yet, or not JSON: "@/" falls back to the folder before src/.
+  }
+  const root = appRootFor(path, roots)
+  return {
+    exists: (p) => {
+      try {
+        return statSync(join(dir, ...p.split('/'))).isFile()
+      } catch {
+        return false
+      }
+    },
+    read: (p) => store.readDraftBytes(id, p),
+    ...(root !== undefined ? { root } : {}),
+  }
+}
+
+/** A draft's files held in memory (the checks over a whole draft). */
+function filesLookup(files: PackFiles, roots: readonly string[], path: string): PackFileLookup {
+  const root = appRootFor(path, roots)
+  return { exists: (p) => files.has(p), read: (p) => files.get(p) ?? null, ...(root !== undefined ? { root } : {}) }
+}
+
+/** What the design check reads of a draft's apps: their own pages and CSS, never vendored or minified copies. */
+export function draftSource(files: PackFiles, roots: readonly string[]): AppSource {
+  const source: AppSource = { pages: [], styles: [] }
+  for (const [path, data] of files) {
+    if (!roots.some((root) => path.startsWith(`${root}/`))) continue
+    if (data.length > 512 * 1024 || /(?:^|\/)(?:vendor|node_modules|dist)\/|\.min\.(?:css|html?)$/i.test(path) || !looksLikeText(data)) continue
+    if (/\.html?$/i.test(path)) source.pages.push({ path, html: data.toString('utf8') })
+    else if (/\.css$/i.test(path)) source.styles.push({ path, css: data.toString('utf8') })
+  }
+  return source
+}
+
 /**
  * Checks a draft the way test_pack does (docs/packs.md › Companions as
  * builders), for the companion and for the Studio's Run checks: validation,
- * the permission lines, each panel loaded off-screen, a playtest, world
- * stills, tool calls, all in the throwaway test sandbox.
+ * compiling, the permission lines, each panel loaded off-screen, a playtest
+ * ending with its views, world stills, tool calls, all in the throwaway test
+ * sandbox, and the design check over what rendered and the draft's own CSS.
  */
 export async function runDraftChecks(
   deps: Pick<BuilderDeps, 'store' | 'runtime' | 'app'>,
   id: string,
-  o: { tests?: Array<{ tool: string; input: Record<string, unknown>; url?: string }>; playtest?: { app?: string; width?: number; height?: number; steps?: PlayStep[] }; chatId: string | null; companionId: string | null; signal: AbortSignal },
+  o: { tests?: Array<{ tool: string; input: Record<string, unknown>; url?: string }>; playtest?: PlaytestOptions; views?: readonly PlayView[]; chatId: string | null; companionId: string | null; signal: AbortSignal },
 ): Promise<DraftCheckOutcome> {
   const { store, runtime } = deps
   const empty: DraftCheckOutcome = { ok: false, problems: [], permissions: [], tools: [], panels: [], results: [], playtest: null, worlds: null, log: [], images: [] }
@@ -341,12 +652,29 @@ export async function runDraftChecks(
   const check = draft.files ? validatePack(draft.files) : null
   if (!draft.files || !check || !check.ok) return { ...empty, problems: check && !check.ok ? check.problems : draft.problems.length > 0 ? draft.problems : ['The draft could not be read.'] }
   const manifest = check.pack.manifest
-  runtime.setTestRun(id, manifest, draft.files)
+  const files = draft.files
+  const compile: string[] = []
+  const roots = (manifest.contributes.apps ?? []).map((a) => a.root)
+  for (const [path, data] of files) {
+    if (compile.length >= 30) break
+    compile.push(...compileCheck(path, data, filesLookup(files, roots, path)))
+  }
+  const source = draftSource(files, (manifest.contributes.apps ?? []).map((a) => a.root))
+  const react = (manifest.contributes.apps ?? []).some((a) => String(a.build) === 'react')
+  const tailwind = source.styles.some((s) => usesTailwind(s.css))
+  // One call shows PICTURES pictures: the views and panel pictures first, step captures in the room left.
+  const views = o.views ?? PLAY_VIEWS
+  const panelShots = views.length > 0 ? Math.min(manifest.contributes.panels?.length ?? 0, PANEL_SHOTS) : 0
+  const worldShots = Math.min(manifest.contributes.worlds?.length ?? 0, 2)
+  const room = Math.max(0, PICTURES - (o.playtest ? views.length : 0) - panelShots - worldShots)
+  runtime.setTestRun(id, manifest, files)
   const startedAt = Date.now()
   try {
-    const panels = await checkPanels(runtime, id, manifest)
-    const play = o.playtest ? await playtest(runtime, id, manifest, o.playtest, o.signal) : null
-    const worlds = (manifest.contributes.worlds?.length ?? 0) > 0 ? await worldStills(runtime, id, manifest, draft.files) : null
+    const panels = await checkPanels(runtime, id, manifest, { shots: panelShots })
+    const played = o.playtest ? (manifest.contributes.apps ?? []).find((a) => !o.playtest?.app || a.id === o.playtest.app) : undefined
+    const design: DesignContext = { kitIcons: !!played && played.build !== 'bundled', react: !!played && String(played.build) === 'react', tailwind }
+    const play = o.playtest ? await playtest(runtime, id, manifest, { ...o.playtest, views, room, design }, o.signal) : null
+    const worlds = (manifest.contributes.worlds?.length ?? 0) > 0 ? await worldStills(runtime, id, manifest, files) : null
     const results: DraftCheckOutcome['results'] = []
     for (const t of o.tests ?? []) {
       o.signal.throwIfAborted()
@@ -368,18 +696,23 @@ export async function runDraftChecks(
       .filter((l) => l.at >= startedAt)
       .slice(-30)
       .map((l) => `${l.level} ${l.source}: ${l.message}`)
+    const playedImages = play?.images ?? []
     return {
-      ok: panels.every((p) => p.ok) && results.every((r) => r.ok) && (!play || play.report.ok),
+      ok: panels.report.every((p) => p.ok) && results.every((r) => r.ok) && (!play || play.report.ok) && compile.length === 0,
       problems: [],
       permissions: describePackPermissions(manifest),
       tools: (manifest.contributes.tools ?? []).map((tool) => ({ name: tool.name, agentName: packToolName(id, tool.name) })),
-      panels,
+      panels: panels.report,
       results,
       playtest: play?.report ?? null,
       worlds: worlds?.report ?? null,
       log,
-      images: [...(play?.images ?? []), ...(worlds?.images ?? [])],
-      played: play?.images.length ?? 0,
+      // The app's frames first, then the panels', then the worlds'.
+      images: [...playedImages, ...panels.images, ...(worlds?.images ?? [])],
+      played: playedImages.length,
+      ...(playedImages.length > 0 ? { still: play?.still ?? playedImages.length - 1 } : {}),
+      compile,
+      design: mergeDesignFindings(play?.design ?? [], panels.design, lintAppSource(source, { react, tailwind })),
     }
   } finally {
     runtime.endTestRun(id)
@@ -402,20 +735,22 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
   const keep = (id: string, path: string, ctx: { chatId: string; turnId?: string | null; companionId: string }): void => {
     deps.studio?.beforeWrite(id, path, { chatId: ctx.chatId, turnId: ctx.turnId ?? null, companion: deps.companionName(ctx.companionId) })
   }
+  /** A write's compile problems, for its result: the app would throw them when it loads. */
+  const compiled = (problems: string[]): { compile?: string[]; next?: string } => (problems.length > 0 ? { compile: problems, next: 'Fix the compile problems before you test: the app throws them when it loads.' } : {})
 
   const create = z.object({ id, name: z.string().trim().min(1).max(80), description: z.string().trim().min(1).max(500), starter: z.enum(STARTERS).optional() }).strict()
   registerClientTool({
     name: 'create_pack',
     group: 'packs',
     description:
-      `Starts a draft ${BRAND_NAME} pack (skills, routine templates, site tweaks, themes, companions, connectors, sandboxed panels, commands, page menu items and agent tools in plain JavaScript) in a folder you then fill with write_pack_file. Its result explains the format and the window.atelier API. To change an installed pack, use its id: the draft starts from its files and replaces it when the person installs it. A pack's skills go to every companion; to give yourself a skill of your own, use draft_skill instead.`,
+      `Starts a draft ${BRAND_NAME} pack (apps, skills, routine templates, site tweaks, themes, companions, connectors, sandboxed panels, commands, page menu items and agent tools) in a folder you then fill with write_pack_files. Its result lists the draft's files and where the build guide's parts are. To change an installed pack, use its id: the draft starts from its files and replaces it when the person installs it. A pack's skills go to every companion; to give yourself a skill of your own, use draft_skill instead.`,
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string', description: 'The pack id: 2 to 32 lowercase letters, digits and dashes.' },
         name: { type: 'string', description: 'A short name, up to 80 characters.' },
         description: { type: 'string', description: 'One or two sentences on what it does.' },
-        starter: { type: 'string', enum: [...STARTERS], description: `Start an app from a working example on the ${BRAND_NAME} kit: game-3d (three.js with the person’s companion), game-2d (canvas), tool (atelier.ai.stream), story (atelier.ai.session with a tool, and the companion’s lines), phone-controller (atelier.server on the Wi-Fi: phones scan a QR code and send motion and buttons over a socket) or sorter (atelier.ai.decide: typed quick decisions with probabilities, acting only when sure).` },
+        starter: { type: 'string', enum: [...STARTERS], description: `Start an app from a working example, with a design.md brief to rewrite. React (TSX and Tailwind that ${BRAND_NAME} compiles): app (the default, and the one for an app with several sections: the shell with its sidebar and a page with a list, search, an add dialog with a form, sample data, its empty, loading and error states and storage; add a page per section), dashboard (one page: stats, a chart and a table that sorts, filters and pages), list-detail (a list beside the chosen item, stacked on a phone) or tool (input beside the result; it asks the model only when it’s an AI tool). Kit (plain JavaScript): kit-app (no framework, on ${BRAND_NAME} UI’s shell), game-3d (three.js with the person’s companion), game-2d (canvas), story (atelier.ai.session with a tool, and the companion’s lines), phone-controller (atelier.server on the Wi-Fi: phones scan a QR code and send motion and buttons over a socket) or sorter (atelier.ai.decide: typed quick decisions with probabilities, acting only when sure).` },
       },
       required: ['id', 'name', 'description'],
       additionalProperties: false,
@@ -444,10 +779,13 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
         store.writeDraft(args.id, files)
         store.setDraftChat(args.id, ctx.chatId)
         card()
-        return { content: json({ ok: true, id: args.id, startedFrom: `the installed ${installed.manifest.version}`, files: [...files.keys()], guide: BUILD_CONTEXT }) }
+        return { content: json({ ok: true, id: args.id, startedFrom: `the installed ${installed.manifest.version}`, files: [...files.keys()], guide: GUIDE_POINTER }) }
       }
       if (args.starter) {
         const files = starterFiles(args.starter, { id: args.id, name: args.name, description: args.description, ...(deps.companionName(ctx.companionId) ? { builtBy: deps.companionName(ctx.companionId) as string } : {}) })
+        // The next step names the starter's own brief and main file (a React starter's App.tsx, a kit one's main.js).
+        const brief = [...files.keys()].find((path) => /(^|\/)design\.md$/.test(path))
+        const main = ['app/src/App.tsx', 'app/main.js'].find((path) => files.has(path)) ?? "the app's files"
         store.writeDraft(args.id, files)
         store.setDraftChat(args.id, ctx.chatId)
         card()
@@ -457,8 +795,8 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
             id: args.id,
             starter: args.starter,
             files: [...files.keys()],
-            guide: BUILD_CONTEXT,
-            next: 'Read app/main.js, change it into what the person asked for, then test_pack with a playtest and look at the frames before you propose it.',
+            guide: GUIDE_POINTER,
+            next: `${brief ? `Rewrite ${brief} for what the person asked (the audience and the job, the mode, the brand and fonts, the density, the layout, the key screens and their states, sample data) and tell them the direction in two sentences. Then read` : 'Read'} ${main}, change it into what the person asked for (write_pack_files for several files at once), then test_pack with a playtest and look at the light, dark and phone pictures before you propose it.`,
           }),
         }
       }
@@ -466,7 +804,7 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
       // A new draft is this chat's, even when an earlier draft of the same id was another chat's.
       store.setDraftChat(args.id, ctx.chatId)
       card()
-      return { content: json({ ok: true, id: args.id, files: [PACK_MANIFEST_FILE], guide: BUILD_CONTEXT, next: 'Write the manifest and files with write_pack_file, then test_pack.' }) }
+      return { content: json({ ok: true, id: args.id, files: [PACK_MANIFEST_FILE], guide: GUIDE_POINTER, next: 'Write the manifest and files with write_pack_files, then test_pack. For an app, a starter is quicker: see the apps part of the guide.' }) }
     },
   } satisfies ClientTool<z.infer<typeof create>>)
 
@@ -501,16 +839,101 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
       if (theirs) return theirs
       keep(args.id, args.path, ctx)
       store.writeDraftFile(args.id, args.path, data)
-      return { content: json({ ok: true, path: args.path, bytes: typeof data === 'string' ? Buffer.byteLength(data) : data.length, ...handEdits(args.id) }) }
+      return { content: json({ ok: true, path: args.path, bytes: typeof data === 'string' ? Buffer.byteLength(data) : data.length, ...compiled(compileCheck(args.path, data, draftLookup(store, args.id, args.path))), ...handEdits(args.id) }) }
     },
   } satisfies ClientTool<z.infer<typeof write>>)
 
-  const edit = z.object({ id, path: z.string().min(1).max(400), old: z.string().min(1).max(200_000), new: z.string().max(200_000), all: z.boolean().optional() }).strict()
+  // Several files in one call: one step for the companion, one reload for the Studio, one change in the history.
+  const writeMany = z
+    .object({
+      id,
+      files: z
+        .array(z.object({ path: z.string().min(1).max(400), content: z.string().max(Math.ceil((APP_PACK_LIMITS.fileBytes * 4) / 3) + 4), encoding: z.enum(['utf8', 'base64']).optional() }).strict())
+        .min(1)
+        .max(WRITE_MANY_MAX),
+    })
+    .strict()
+  registerClientTool({
+    name: 'write_pack_files',
+    group: 'packs',
+    description: `Writes several files of a draft pack in one call (up to ${WRITE_MANY_MAX}), each created or replaced as with write_pack_file: the way to lay out an app or make a change that spans files. The Studio reloads once, after the last. Before anything is written, every file is checked (base64, and files the person changed by hand that you haven't read again); a file that then fails is listed, and the others are still written. The result lists compile problems in TypeScript, JSX and Tailwind CSS files.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        files: {
+          type: 'array',
+          description: 'The files, written in this order (the manifest first if it is among them).',
+          items: {
+            type: 'object',
+            properties: {
+              path: { type: 'string', description: 'A relative path, such as "app/src/App.tsx".' },
+              content: { type: 'string', description: 'The whole file: its text, or its bytes in base64 with encoding "base64".' },
+              encoding: { type: 'string', enum: ['utf8', 'base64'] },
+            },
+            required: ['path', 'content'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['id', 'files'],
+      additionalProperties: false,
+    },
+    parse: writeMany,
+    enabled,
+    async run(args, ctx) {
+      if (!store.hasDraft(args.id)) return { content: `There is no draft called ${args.id}. Call create_pack first.`, isError: true }
+      const twice = args.files.map((f) => f.path).filter((p, i, all) => all.indexOf(p) !== i)
+      if (twice.length > 0) return { content: `${[...new Set(twice)].join(', ')} ${twice.length === 1 ? 'is' : 'are'} in the list more than once: give each file once. Nothing was written.`, isError: true }
+      const bad = args.files.filter((f) => f.encoding === 'base64' && !/^[A-Za-z0-9+/\r\n]*={0,2}\s*$/.test(f.content)).map((f) => f.path)
+      if (bad.length > 0) return { content: `${bad.join(', ')} ${bad.length === 1 ? 'is' : 'are'} not base64: give the bytes in base64, or leave encoding out for text. Nothing was written.`, isError: true }
+      const theirs = args.files.map((f) => f.path).filter((p) => deps.studio?.editedByHand(args.id, p))
+      if (theirs.length > 0) return { content: `The person changed ${theirs.join(', ')} by hand in the Studio since you last read ${theirs.length === 1 ? 'it' : 'them'}. Read ${theirs.length === 1 ? 'it' : 'them'} again with read_pack_file, then make your change on top of theirs. Nothing was written.`, isError: true }
+      const manifest = args.files.filter((f) => f.path === PACK_MANIFEST_FILE)
+      const rest = args.files.filter((f) => f.path !== PACK_MANIFEST_FILE)
+      // Kept before any is written (going back restores the manifest last by itself).
+      for (const f of args.files) keep(args.id, f.path, ctx)
+      const written: string[] = []
+      const failed: Array<{ path: string; error: string }> = []
+      const problems: string[] = []
+      let bytes = 0
+      const release = deps.studio?.holdReload?.(args.id)
+      try {
+        // Written with the manifest first: the paths an app's folder allows come from it.
+        for (const f of [...manifest, ...rest]) {
+          const data = f.encoding === 'base64' ? Buffer.from(f.content, 'base64') : f.content
+          try {
+            store.writeDraftFile(args.id, f.path, data)
+            written.push(f.path)
+            bytes += typeof data === 'string' ? Buffer.byteLength(data) : data.length
+          } catch (err) {
+            failed.push({ path: f.path, error: err instanceof Error ? err.message : String(err) })
+          }
+        }
+      } finally {
+        release?.()
+      }
+      // Checked once all are written, so an import of a file later in the list finds it.
+      for (const f of [...manifest, ...rest]) {
+        if (!written.includes(f.path)) continue
+        problems.push(...compileCheck(f.path, f.encoding === 'base64' ? Buffer.from(f.content, 'base64') : f.content, draftLookup(store, args.id, f.path)))
+      }
+      return {
+        content: json({ ok: failed.length === 0, written, bytes, ...(failed.length > 0 ? { failed } : {}), ...compiled(problems.slice(0, 30)), ...handEdits(args.id) }),
+        ...(failed.length > 0 ? { isError: true } : {}),
+      }
+    },
+  } satisfies ClientTool<z.infer<typeof writeMany>>)
+
+  const change = z.object({ old: z.string().min(1).max(200_000), new: z.string().max(200_000), all: z.boolean().optional() }).strict()
+  const edit = z
+    .object({ id, path: z.string().min(1).max(400), old: z.string().min(1).max(200_000).optional(), new: z.string().max(200_000).optional(), all: z.boolean().optional(), edits: z.array(change).min(1).max(EDITS_MAX).optional() })
+    .strict()
+    .refine((a) => (a.edits ? a.old === undefined && a.new === undefined && a.all === undefined : a.old !== undefined && a.new !== undefined), { message: 'Give old and new for one change, or edits (a list of { old, new }) for several, not both.' })
   registerClientTool({
     name: 'edit_pack_file',
     group: 'packs',
-    description:
-      'Changes part of one text file in a draft: replaces the exact text `old` with `new`. `old` must appear exactly once (copy enough of the lines around it to make it unique), or set `all` to replace every place it appears. Fails, saying why, when `old` is not in the file. Prefer this to rewriting a whole file.',
+    description: `Changes part of one text file in a draft: replaces the exact text \`old\` with \`new\`. \`old\` must appear exactly once (copy enough of the lines around it to make it unique), or set \`all\` to replace every place it appears. For several changes to one file, give \`edits\` (up to ${EDITS_MAX} of { old, new, all }) instead: they apply in order, each to the text the one before left, and if any can't apply nothing changes. Fails, saying why, when a text is not in the file. Prefer this to rewriting a whole file.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -519,8 +942,13 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
         old: { type: 'string', description: 'The exact text to replace, with its spacing and line breaks.' },
         new: { type: 'string', description: 'The text to put in its place; empty removes it.' },
         all: { type: 'boolean', description: 'Replace every place it appears.' },
+        edits: {
+          type: 'array',
+          description: 'Several changes to this file, in order, instead of old and new.',
+          items: { type: 'object', properties: { old: { type: 'string' }, new: { type: 'string' }, all: { type: 'boolean' } }, required: ['old', 'new'], additionalProperties: false },
+        },
       },
-      required: ['id', 'path', 'old', 'new'],
+      required: ['id', 'path'],
       additionalProperties: false,
     },
     parse: edit,
@@ -529,19 +957,27 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
       if (!store.hasDraft(args.id)) return { content: `There is no draft called ${args.id}. Call create_pack first.`, isError: true }
       const data = store.readDraftBytes(args.id, args.path)
       if (!data) return { content: `${args.path} is not in ${args.id}. Use write_pack_file to make it.`, isError: true }
-      const text = data.toString('utf8')
-      const count = text.split(args.old).length - 1
-      if (count === 0) {
-        // The usual slip is spacing or line endings: say so, and where the text's first line is if it is there.
-        const first = args.old.split(/\r?\n/)[0]?.trim() ?? ''
-        const near = first ? text.split(/\r?\n/).findIndex((l) => l.includes(first)) : -1
-        return { content: `That text is not in ${args.path}${near >= 0 ? `; its first line is on line ${near + 1}, so check the spacing and line breaks after it` : ''}. Read the file again with read_pack_file and copy the text exactly.`, isError: true }
+      const list = args.edits ?? [{ old: args.old as string, new: args.new as string, all: args.all }]
+      let text = data.toString('utf8')
+      let replaced = 0
+      for (const [i, e] of list.entries()) {
+        const which = list.length > 1 ? `Edit ${i + 1} of ${list.length}: ` : ''
+        const nothing = list.length > 1 ? ' Nothing was changed.' : ''
+        const count = text.split(e.old).length - 1
+        if (count === 0) {
+          // The usual slip is spacing or line endings: say so, and where the text's first line is if it is there.
+          const first = e.old.split(/\r?\n/)[0]?.trim() ?? ''
+          const near = first ? text.split(/\r?\n/).findIndex((l) => l.includes(first)) : -1
+          return { content: `${which}That text is not in ${args.path}${i > 0 ? ' (after the edits before it)' : ''}${near >= 0 ? `; its first line is on line ${near + 1}, so check the spacing and line breaks after it` : ''}. Read the file again with read_pack_file and copy the text exactly.${nothing}`, isError: true }
+        }
+        if (count > 1 && !e.all) return { content: `${which}That text appears ${count} times in ${args.path}. Add lines around it so it appears once, or set all to replace every place.${nothing}`, isError: true }
+        if (e.old === e.new) return { content: `${which}old and new are the same: nothing would change.${nothing}`, isError: true }
+        text = e.all ? text.split(e.old).join(e.new) : text.replace(e.old, () => e.new)
+        replaced += e.all ? count : 1
       }
-      if (count > 1 && !args.all) return { content: `That text appears ${count} times in ${args.path}. Add lines around it so it appears once, or set all to replace every place.`, isError: true }
-      if (args.old === args.new) return { content: 'old and new are the same: nothing would change.', isError: true }
       keep(args.id, args.path, ctx)
-      store.writeDraftFile(args.id, args.path, args.all ? text.split(args.old).join(args.new) : text.replace(args.old, () => args.new))
-      return { content: json({ ok: true, path: args.path, replaced: args.all ? count : 1, ...handEdits(args.id) }) }
+      store.writeDraftFile(args.id, args.path, text)
+      return { content: json({ ok: true, path: args.path, replaced, ...compiled(compileCheck(args.path, text, draftLookup(store, args.id, args.path))), ...handEdits(args.id) }) }
     },
   } satisfies ClientTool<z.infer<typeof edit>>)
 
@@ -686,13 +1122,6 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
     },
   } satisfies ClientTool<z.infer<typeof read>>)
 
-  const step = z.union([
-    z.object({ wait: z.number().int().min(0).max(10_000) }).strict(),
-    z.object({ key: z.string().min(1).max(20), holdMs: z.number().int().min(0).max(5_000).optional() }).strict(),
-    z.object({ click: z.tuple([z.number().min(0).max(4000), z.number().min(0).max(4000)]) }).strict(),
-    z.object({ type: z.string().max(500) }).strict(),
-    z.object({ capture: z.string().max(60) }).strict(),
-  ])
   const test = z
     .object({
       id,
@@ -702,17 +1131,18 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
           app: z.string().max(32).optional(),
           width: z.number().int().min(320).max(1920).optional(),
           height: z.number().int().min(240).max(1200).optional(),
-          steps: z.array(step).max(40).optional(),
+          steps: z.array(PLAY_STEP).max(40).optional(),
         })
         .strict()
         .optional(),
+      views: z.array(z.enum(PLAY_VIEWS)).max(PLAY_VIEWS.length).optional(),
     })
     .strict()
   registerClientTool({
     name: 'test_pack',
     group: 'packs',
     description:
-      'Checks a draft pack: validates the manifest and files (every problem is listed with where it is), shows the permission lines the person will see, loads each panel off-screen to catch errors, and runs the tool calls you give in a throwaway sandbox (nothing it stores is kept; notifications and new tabs are skipped). Give url to run a tool against that page, opened in a background tab. Returns the results and the draft\'s recent log.',
+      "Checks a draft pack: validates the manifest and files (every problem is listed with where it is), compiles its TypeScript, JSX and Tailwind CSS, shows the permission lines the person will see, loads each panel off-screen (with a picture of it) to catch errors, and runs the tool calls you give in a throwaway sandbox (nothing it stores is kept; notifications and new tabs are skipped). Give url to run a tool against that page, opened in a background tab. Returns the results, the design problems found in the rendered app and panels (each with where it is and the fix), and the draft's recent log. One call shows at most 8 pictures; pictures lists what each is.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -729,14 +1159,19 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
         playtest: {
           type: 'object',
           description:
-            'Plays an app off-screen in the test sandbox and shows you frames: steps run in order. { wait: ms }, { key: "ArrowRight", holdMs }, { click: [x, y] }, { type: "text" }, { capture: "label" } (at most 8 captures; one is taken at the start and the end without any). Returns console errors, frame times, the states the app reported with atelier.test.ready, and the frames as images.',
+            'Plays an app off-screen in the test sandbox and shows you frames. Steps run in order: { wait: ms }; { key: "ArrowRight", holdMs }; { click: "Add habit" } (a button, link, tab, label or field by its visible words), { click: { selector: "#save" } } or { click: [x, y] } (x and y are pixels of the frames you get back, which are at most 960 px wide: the result says their size); { hover: same forms }; { scroll: { y: 600 } } (down by that many pixels, negative goes up) or { scroll: { to: "#footer" } }; { type: "text" } (into the field that has focus: click it first); { capture: "label" }. Without captures, one is taken at the start. A step that can\'t be done stops the run and says what the page shows instead. The run ends with the views. Returns console errors, frame times, the states the app reported with atelier.test.ready, and the frames as images.',
           properties: {
             app: { type: 'string', description: 'The app id (default: the first app).' },
-            width: { type: 'number' },
-            height: { type: 'number' },
+            width: { type: 'number', description: 'The window, 1280 by default.' },
+            height: { type: 'number', description: 'The window, 720 by default.' },
             steps: { type: 'array', items: { type: 'object' } },
           },
           additionalProperties: false,
+        },
+        views: {
+          type: 'array',
+          items: { type: 'string', enum: [...PLAY_VIEWS] },
+          description: 'The pictures a playtest ends with: "light" and "dark" at its size, "phone" at 390×844. All three by default; ask for fewer to save tokens, or [] for none (then panels get no picture either). Step captures come on top, within the 8.',
         },
       },
       required: ['id'],
@@ -746,7 +1181,7 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
     enabled,
     async run(args, ctx) {
       if (!store.hasDraft(args.id)) return { content: `There is no draft called ${args.id}. Call create_pack first.`, isError: true }
-      const outcome = await runDraftChecks(deps, args.id, { tests: args.tests, playtest: args.playtest, chatId: ctx.chatId, companionId: ctx.companionId, signal: ctx.signal })
+      const outcome = await runDraftChecks(deps, args.id, { tests: args.tests, playtest: args.playtest, views: args.views, chatId: ctx.chatId, companionId: ctx.companionId, signal: ctx.signal })
       const run = deps.studio?.checked(args.id, outcome, 'companion') ?? null
       // BS-09: the pictures it took, in the chat under this step (read from the draft's kept run, not carried in the log).
       if (run && outcome.images.length > 0) {
@@ -755,21 +1190,36 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
         ctx.emit({ type: 'pack-tested', id: randomUUID(), packId: args.id, name, run, ok: outcome.ok && outcome.problems.length === 0, app, count: outcome.images.length })
       }
       if (outcome.problems.length > 0) return { content: json({ ok: false, problems: outcome.problems, ...handEdits(args.id) }), isError: true }
+      const compile = outcome.compile ?? []
+      const design = outcome.design ?? []
+      const fixDesign = design.some((f) => !f.hint)
+      const images = outcome.images.slice(0, PICTURES)
       return {
         content: json({
           ok: outcome.ok,
           problems: [],
+          ...(compile.length > 0 ? { compile } : {}),
           permissions: outcome.permissions.map(lineText),
           tools: outcome.tools,
           panels: outcome.panels,
           results: outcome.results,
           ...(outcome.playtest ? { playtest: outcome.playtest } : {}),
           ...(outcome.worlds ? { worlds: outcome.worlds } : {}),
+          ...(design.length > 0 ? { design: designFindingsOut(design) } : {}),
+          ...(images.length > 0 ? { pictures: images.map((i, n) => `image ${n + 1}: ${i.label}`) } : {}),
           log: outcome.log,
           ...handEdits(args.id),
-          next: outcome.ok ? (outcome.images.length > 0 ? 'Look at the images: if it looks (and plays) the way the person asked, call propose_pack.' : 'If it does what the person asked, call propose_pack.') : 'Fix what failed, then run test_pack again.',
+          next: !outcome.ok
+            ? compile.length > 0
+              ? 'Fix the compile problems and what failed, then run test_pack again.'
+              : 'Fix what failed, then run test_pack again.'
+            : fixDesign
+              ? 'Fix the design problems (and anything off in the pictures), then run test_pack again before propose_pack.'
+              : images.length > 0
+                ? 'Look at the images: if it looks (and plays) the way the person asked, call propose_pack.'
+                : 'If it does what the person asked, call propose_pack.',
         }),
-        ...(outcome.images.length > 0 ? { images: outcome.images.map((i) => ({ mediaType: i.mediaType, data: i.data })) } : {}),
+        ...(images.length > 0 ? { images: images.map((i) => ({ mediaType: i.mediaType, data: i.data })) } : {}),
       }
     },
   } satisfies ClientTool<z.infer<typeof test>>)

@@ -5,10 +5,12 @@
 
 // The Studio sheet (docs/studio.md › The Studio): a draft's Files, Changes
 // and Checks beside its Creator chat, with Show the app, Install… and the
-// rest in ⋯. It reads the draft again on each 'studio' event, so what the
-// companion writes shows as it lands.
+// rest in ⋯. A draft built in a project folder has Pack it… and Show folder
+// instead, and its Files are read-only (the folder is where it's edited). It
+// reads the draft again on each 'studio' event, so what the companion writes
+// shows as it lands.
 import type { ReactElement } from 'react'
-import { AppWindow, MoreHorizontal, PackageCheck } from 'lucide-react'
+import { AppWindow, FolderOpen, MoreHorizontal, PackageCheck } from 'lucide-react'
 import { packsPageUrl } from '@shared/packs'
 import type { StudioDraftView } from '@shared/studio'
 import { call, errorText } from '../api'
@@ -18,7 +20,7 @@ import { StudioChanges } from './StudioChanges'
 import { StudioChecks } from './StudioChecks'
 import { StudioFiles } from './StudioFiles'
 import { StudioState } from './StudioPill'
-import { closeStudioSheet, openStudio, setStudioSection, useStudioSheet, type StudioSection } from './useStudio'
+import { closeStudioSheet, openStudio, setStudioSection, useDraftProject, useStudioSheet, type StudioSection } from './useStudio'
 import { PackConnections } from '../packs/connect/PackConnections'
 import { StudioContent } from '../packs/content/PackContent'
 import { useNotes } from '../packs/content/useContent'
@@ -32,6 +34,7 @@ export function StudioSheet({ chatId, view, held }: { chatId: string; view: Stud
   const confirm = useConfirm()
   const sheet = useStudioSheet()
   const { notes } = useNotes(view?.id ?? null)
+  const project = useDraftProject(view?.id ?? '')
   const open = sheet.chatId === chatId && view !== null
   if (!view) return null
   const openNotes = notes.filter((n) => n.state === 'open').length
@@ -42,12 +45,23 @@ export function StudioSheet({ chatId, view, held }: { chatId: string; view: Stud
     // A fresh address each time, so the review opens again after it was closed.
     void call('pages', 'open', `${packsPageUrl({ draft: view.id, review: true })}&at=${Date.now()}`).catch(fail)
   }
+  // A project's folder into its draft now, then the same review: Install and Share take it from there.
+  const packIt = async (): Promise<void> => {
+    try {
+      const result = await call('projectFolders', 'packIt', view.id)
+      if (result.problems.length > 0) toast.show({ tone: 'info', message: t('projects.studio.left', { count: result.problems.length, first: result.problems[0] ?? '' }) })
+      install()
+    } catch (err) {
+      fail(err)
+    }
+  }
   const more = async (anchor: HTMLElement): Promise<void> => {
     const broken = view.problems.length > 0
     const choice = await showMenu(
       [
         { id: 'export', label: t('studio.bar.export'), enabled: !broken },
-        { id: 'reveal', label: t('studio.bar.reveal') },
+        // A project's draft is a copy of its folder: Show folder, on the bar, is the one to open.
+        ...(project ? [] : [{ id: 'reveal', label: t('studio.bar.reveal') }]),
         { id: 'packs', label: t('studio.bar.packsPage') },
         { id: 'sep', label: '', type: 'separator' },
         { id: 'delete', label: t('studio.bar.delete'), danger: true },
@@ -102,15 +116,26 @@ export function StudioSheet({ chatId, view, held }: { chatId: string; view: Stud
             {t('studio.bar.showApp')}
           </Button>
         )}
-        <Button size="sm" variant="primary" icon={<PackageCheck />} disabled={view.problems.length > 0} onClick={install}>
-          {view.installed ? t('studio.bar.update') : t('studio.bar.install')}
-        </Button>
+        {project ? (
+          <>
+            <Button size="sm" variant="secondary" icon={<FolderOpen />} onClick={() => void call('projectFolders', 'reveal', view.id).catch(fail)}>
+              {t('projects.studio.reveal')}
+            </Button>
+            <Button size="sm" variant="primary" icon={<PackageCheck />} title={t('projects.studio.packItHint')} onClick={() => void packIt()}>
+              {t('projects.studio.packIt')}
+            </Button>
+          </>
+        ) : (
+          <Button size="sm" variant="primary" icon={<PackageCheck />} disabled={view.problems.length > 0} onClick={install}>
+            {view.installed ? t('studio.bar.update') : t('studio.bar.install')}
+          </Button>
+        )}
         <IconButton size="sm" label={t('studio.bar.more', { name: view.name })} icon={<MoreHorizontal />} aria-haspopup="menu" onClick={(e) => void more(e.currentTarget)} />
       </div>
       <TabList tabs={tabs} value={section} onChange={(id) => setStudioSection(id as StudioSection)} label={t('studio.sheet.sections')} idPrefix={ID_PREFIX} />
       <TabPanel idPrefix={ID_PREFIX} tabId={section} className="studio-sheet__panel">
         {section === 'files' ? (
-          <StudioFiles view={view} focus={sheet.focus} />
+          <StudioFiles view={view} focus={sheet.focus} readOnly={project !== null} />
         ) : section === 'changes' ? (
           <StudioChanges view={view} focus={sheet.focus} />
         ) : section === 'content' ? (

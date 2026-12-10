@@ -4,7 +4,7 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // The Studio in main (docs/studio.md): a draft running beside its Creator
-// chat, reloading a moment after each change, with its files, its history and
+// chat, reloading once its files have settled, with its files, its history and
 // its checks. A draft runs with the test's limits (the 'draft' mode); a draft
 // with problems keeps running the last version that had none. Edits by hand
 // are changes in the history like a companion's, and the companion hears of
@@ -95,6 +95,11 @@ export class Studio implements BuilderStudio {
   readonly #timers = new Map<string, ReturnType<typeof setTimeout>>()
   /** Drafts whose last change was only a content edit: their pages take the values in place of a reload. */
   readonly #quiet = new Set<string>()
+  /** Drafts the person just changed themselves: they reload sooner. */
+  readonly #hand = new Set<string>()
+  /** Drafts whose reload waits for a batch of writes to end (write_pack_files), and those that changed meanwhile. */
+  readonly #holds = new Map<string, number>()
+  readonly #held = new Set<string>()
   readonly #off: () => void
 
   constructor(deps: StudioDeps) {
@@ -137,14 +142,24 @@ export class Studio implements BuilderStudio {
 
   // ---- the running draft ----
 
-  /** A draft's files changed: a moment later it runs them, its tabs reload and the chrome reads it again. */
+  /**
+   * A draft's files changed: once they have stayed unchanged for a moment it
+   * runs them, its tabs reload and the chrome reads it again. A companion
+   * writes in bursts, so each write starts the wait again; a batch being
+   * written holds it until its last file is in.
+   */
   #changed(id: string): void {
+    if ((this.#holds.get(id) ?? 0) > 0) {
+      this.#held.add(id)
+      return
+    }
     const pending = this.#timers.get(id)
     if (pending) clearTimeout(pending)
     this.#timers.set(
       id,
       setTimeout(() => {
         this.#timers.delete(id)
+        this.#hand.delete(id)
         if (!this.#d.store.hasDraft(id)) {
           // Deleted (or installed and removed): it stops running, and its history goes with it.
           this.#stopWatching(id)
@@ -160,8 +175,28 @@ export class Studio implements BuilderStudio {
         }
         this.#quiet.delete(id)
         this.#d.broadcast(id)
-      }, STUDIO_LIMITS.reloadMs),
+      }, this.#hand.has(id) ? STUDIO_LIMITS.handReloadMs : STUDIO_LIMITS.reloadMs),
     )
+  }
+
+  /** Holds a draft's reload while a batch of files is written; the release lets it reload once they settle (BuilderStudio). */
+  holdReload(id: string): () => void {
+    this.#holds.set(id, (this.#holds.get(id) ?? 0) + 1)
+    const pending = this.#timers.get(id)
+    if (pending) {
+      clearTimeout(pending)
+      this.#timers.delete(id)
+      this.#held.add(id)
+    }
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const left = (this.#holds.get(id) ?? 1) - 1
+      if (left > 0) return void this.#holds.set(id, left)
+      this.#holds.delete(id)
+      if (this.#held.delete(id)) this.#changed(id)
+    }
   }
 
   /** Takes in a draft's latest files: a version with problems isn't run (the last good one keeps running). */
@@ -280,6 +315,7 @@ export class Studio implements BuilderStudio {
   #byHand(id: string, paths: string[], write: () => void, quiet = false): void {
     if (quiet) this.#quiet.add(id)
     else this.#quiet.delete(id)
+    this.#hand.add(id)
     const you: StudioChangeAuthor = { kind: 'you', name: null, chatId: null }
     const seq = this.history.begin(id, you, `you:${this.#now()}:${Math.random().toString(36).slice(2, 8)}`)
     for (const path of paths) this.history.before(id, seq, path)
@@ -434,6 +470,7 @@ export class Studio implements BuilderStudio {
 
   goBack(id: string, seq: number): void {
     this.#need(id)
+    this.#hand.add(id)
     const back = this.history.goBack(id, seq, { kind: 'you', name: null, chatId: null })
     if (back === null) throw new PackFileError(mainT('studio.error.noChange'))
     const touched = this.history.list(id).find((c) => c.seq === back)?.files.map((f) => f.path) ?? []
@@ -455,6 +492,7 @@ export class Studio implements BuilderStudio {
   beforeWrite(id: string, path: string, by: { chatId: string; turnId: string | null; companion: string | null }): void {
     if (!this.#d.store.hasDraft(id)) return
     this.#quiet.delete(id)
+    this.#hand.delete(id)
     // One change per reply: a reply's tool steps each have their own turn id, so the change is the
     // chat's until the reply ends (#replyEnded) or someone else changes the draft.
     const seq = this.history.begin(id, { kind: 'companion', name: by.companion, chatId: by.chatId }, `chat:${by.chatId}`)
@@ -485,12 +523,15 @@ export class Studio implements BuilderStudio {
 
   checked(id: string, outcome: DraftCheckOutcome, by: 'you' | 'companion'): string | null {
     const app = outcome.playtest ? this.#appName(id, String(outcome.playtest.app ?? '')) : null
-    const run = this.frames.save(id, outcome.images, { by, ok: outcome.ok && outcome.problems.length === 0, app, played: outcome.played ?? 0 })
+    // Compile problems keep the app from loading: the Checks list them with the draft's own problems.
+    const problems = [...outcome.problems, ...(outcome.compile ?? [])]
+    const ok = outcome.ok && problems.length === 0
+    const run = this.frames.save(id, outcome.images, { by, ok, app, played: outcome.played ?? 0, ...(outcome.still !== undefined ? { still: outcome.still } : {}) })
     this.#checks.set(id, {
       at: this.#now(),
       by,
-      ok: outcome.ok && outcome.problems.length === 0,
-      problems: outcome.problems,
+      ok,
+      problems,
       permissions: outcome.permissions,
       panels: outcome.panels,
       playtest: outcome.playtest
@@ -506,6 +547,7 @@ export class Studio implements BuilderStudio {
       images: outcome.images.map((i) => ({ label: i.label, src: `data:${i.mediaType};base64,${i.data}` })),
       log: outcome.log,
       run,
+      design: outcome.design ?? [],
     })
     this.#d.broadcast(id)
     return run
@@ -582,6 +624,8 @@ export class Studio implements BuilderStudio {
     this.#off()
     for (const t of this.#timers.values()) clearTimeout(t)
     this.#timers.clear()
+    this.#holds.clear()
+    this.#held.clear()
     for (const id of [...this.#watchers.keys()]) this.#stopWatching(id)
   }
 }

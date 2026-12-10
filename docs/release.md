@@ -119,6 +119,10 @@ The owner and repo come from the repository itself. `GITHUB_TOKEN` uploads the r
 
 CI (`ci.yml`) also has a **signed macOS build** job. It runs only when `MAC_CSC_LINK` is set, so forks and pull requests from them skip it. It imports the certificate (`CSC_LINK`; a CI keychain holds just that one, so no hash is needed), writes `MAC_PROVISIONING_PROFILE` to a file when present (the passkeys mode), notarizes when the API key or Apple ID secrets are there, then runs `verify.mjs --no-smoke` and prints the signed entitlements. Nothing is uploaded. A `notarytool` keychain profile is a local convenience; CI uses the API key.
 
+### The React app compiler's binding
+
+React apps compile with oxc-transform, whose Rust code is a native binding: one npm package per platform and arch (`@oxc-transform/binding-darwin-arm64`, `-win32-x64-msvc`, `-linux-x64-gnu` and so on), and npm installs only this machine's. electron-builder's `beforePack` hook (`scripts/release/beforePack.mjs`) puts the one for each build in `node_modules/@oxc-transform/` (`scripts/release/oxcBinding.mjs`): `npm pack` at oxc-transform's installed version into `native/oxc-transform/build/` (kept between builds), checked against `package-lock.json`'s integrity, then extracted. `release.mjs` fetches every arch's binding before the licence list too, so the list names them. Each platform's `files` in `electron-builder.yml` keeps only its own binding and drops oxc-transform's browser `.wasm`; smartUnpack puts the `.node` file in `app.asar.unpacked`, where macOS signing reaches it, and `verify.mjs` checks it is there and alone. The first cross-build needs the network; a binding that can't be fetched stops packaging. Without a binding the app still works and compiles with sucrase, more slowly. To fetch one by hand: `node scripts/release/oxcBinding.mjs win32 x64`.
+
 ## Local builds
 
 - **`npm run package:mac`** (or `:win` and `:linux` on those systems) builds the app, the native helpers and the licence list, then packages an unsigned build into `dist/`. `release.mjs` doesn't build for another OS, because the helpers need swiftc and dotnet; the Windows installer can still be cross-built by hand on a Mac (see "Windows" under Cutting a release).
@@ -218,7 +222,7 @@ To release without CI, push the tag first, set the variables above, install `gh`
 
 The Windows installer can be cross-built on a Mac (electron-builder 26 needs no Wine), without the Windows speech helper, which needs the .NET 8 SDK. In a worktree at the release commit, with `node_modules` copied in and `ELECTRON_RUN_AS_NODE` unset:
 1. Set the release variables (`ATELIER_CHANNEL`, `ATELIER_PUBLIC_RELEASE=1`, `ATELIER_RELEASE_OWNER`, `ATELIER_RELEASE_REPO`, `ATELIER_OFFICIAL_BRANDING=1`), `CSC_IDENTITY_AUTO_DISCOVERY=false`, **`ATELIER_TARGET_PLATFORM=win32`** and `ATELIER_UPDATE_SIGNING_KEY=<path to the key>`. Without `ATELIER_TARGET_PLATFORM` the app gets the Mac's rules and packaging stops.
-2. Run `electron-vite build`, `node scripts/kit/build.mjs`, `node scripts/fetch-decision-model.mjs`, `node scripts/licenses.mjs`, then `electron-builder --config electron-builder.config.mjs --win --publish never`.
+2. Run `electron-vite build`, `node scripts/kit/build.mjs`, `node scripts/fetch-decision-model.mjs`, `node scripts/release/oxcBinding.mjs win32 x64` and `node scripts/release/oxcBinding.mjs win32 arm64` (so the licence list names them), `node scripts/licenses.mjs`, then `electron-builder --config electron-builder.config.mjs --win --publish never`.
 3. Sign the feed: `node scripts/release/updateSignature.mjs dist`.
 4. Put its files with the other platforms' and run `checksums.mjs` on the folder, which refuses an unsigned `latest.yml`. Upload the exe, its blockmap, `latest.yml` and `beta.yml` with the rest.
 

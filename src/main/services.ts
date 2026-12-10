@@ -11,6 +11,7 @@ import type { ServiceName, Services } from '@shared/services'
 import { COMPANION_INSTRUCTIONS_MAX, COMPANION_NAME_MAX } from '@shared/companion'
 import { ENGINES } from '@shared/engine'
 import { EXTRA_SERVICE_SCHEMAS } from '@engines/main'
+import { PROJECTS_SCHEMAS } from './projects/schemas'
 import { CHAT_TITLE_MAX } from './chats'
 import { DOCK_ICON_MAX, DOCK_ICON_PREFIX, PERSONA_ID, lookSchema } from './companion'
 import { COMPANION_FILE_MAX_BYTES, COMPANION_ID, EFFORTS } from './companions'
@@ -325,6 +326,7 @@ export const SERVICE_SCHEMAS: { [S in ServiceName]: { [M in keyof Services[S]]: 
   },
   // The service methods of the engines a build adds (src/main/engines/extras.ts).
   ...EXTRA_SERVICE_SCHEMAS,
+  ...PROJECTS_SCHEMAS, // project folders (src/shared/projects.ts)
   ...SPEECH_SCHEMAS,
   ...PASSWORDS_SCHEMAS,
   ...AUTOFILL_SCHEMAS,
