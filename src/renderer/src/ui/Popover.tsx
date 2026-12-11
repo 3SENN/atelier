@@ -11,6 +11,7 @@ import { isMac } from './hooks'
 import { formatShortcut } from './logic/shortcut'
 import { cx } from './logic/format'
 import { intersects, placePopover, type Rect } from './logic/popover'
+import { liftedZIndex } from './lift'
 import { holdOverlay } from './overlay'
 
 export type { PopoverItem } from './MenuList'
@@ -23,6 +24,7 @@ export type { PopoverItem } from './MenuList'
 // which shows its pressed fill while it is open.
 
 export type PopoverAnchor = Element | { x: number; y: number }
+export { liftedZIndex }
 
 export interface PopoverMenuOptions {
   /** Accessible name of the menu. */
@@ -105,22 +107,6 @@ export function isPopoverOpen(): boolean {
 const subscribe = (listener: () => void): (() => void) => {
   listeners.add(listener)
   return () => listeners.delete(listener)
-}
-
-/**
- * The stacking level a popover needs to draw above whatever holds its anchor:
- * a menu opened from the floating companion card or a modal sits above that
- * layer, not under it. Null keeps the default popover level.
- */
-export function liftedZIndex(anchor: PopoverAnchor): number | null {
-  if (typeof Element === 'undefined' || !(anchor instanceof Element)) return null
-  let top = 0
-  for (let el: Element | null = anchor; el; el = el.parentElement) {
-    const z = Number.parseInt(getComputedStyle(el).zIndex, 10)
-    if (Number.isFinite(z) && z > top) top = z
-  }
-  const base = Number.parseInt(getComputedStyle(document.documentElement).getPropertyValue('--z-popover'), 10)
-  return top >= (Number.isFinite(base) ? base : 0) ? top + 1 : null
 }
 
 function anchorRect(anchor: PopoverAnchor): Rect {

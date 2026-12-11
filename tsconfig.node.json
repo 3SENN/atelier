@@ -46,6 +46,7 @@
     "src/renderer/src/settings/sections/general/keepActive.ts",
     "src/renderer/src/settings/sections/privacy/shieldsLogic.ts",
     "src/renderer/src/ui/logic/**/*",
+    "src/renderer/src/ui/lift.ts",
     "src/renderer/src/companion-card/logic/**/*",
     "src/renderer/src/chat/logic/**/*",
     "src/renderer/src/chat/dictation/logic.ts",

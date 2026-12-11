@@ -19,6 +19,7 @@ All notable changes to Atelier. Versions follow [semantic versioning](https://se
 - **Load a folder skips what it doesn't need.** Load a folder… and Bring in a folder… leave out `node_modules`, and `dist` unless the app runs from it.
 - **Hide elements hides what you click.** A tap, a pen press or a click right after the pointer moved hid the element outlined last, not the one under it.
 - **A project chat edits the whole folder.** After a command in a subfolder (`cd app/src`), Claude Code could no longer edit files at the top of the project folder, such as its design brief. Its shell now goes back to the folder after every command.
+- **Menus in the Studio show up.** The Studio's ⋯ menu, with Continue in a project folder, Export and Delete, opened behind the Studio itself, so pressing ⋯ seemed to do nothing. Menus opened inside a sheet or dialog now draw above it.
 - **The Studio's pill stays readable.** Hovering or opening the Draft pill in a chat's header no longer lets the conversation show through it.
 - **A proposal shows the app at its size.** When a test took no light picture, the proposal card showed the phone picture, cut to a zoomed strip. It now uses one of the app at its own size.
 

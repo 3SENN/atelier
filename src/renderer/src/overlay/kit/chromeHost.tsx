@@ -6,6 +6,7 @@
 import { createRoot, type Root } from 'react-dom/client'
 import type { OverlayDismissReason, OverlayResult, Rect, SurfaceAnchor } from '@shared/overlay'
 import { intersects } from '../../ui/logic/popover'
+import { liftedZIndex } from '../../ui/lift'
 import { holdOverlay } from '../../ui/overlay'
 import type { SurfaceModule } from '../types'
 
@@ -66,9 +67,12 @@ export function openInChrome<P>(module: SurfaceModule<P>, props: P, anchor: Surf
   const instanceId = `chrome-${++seq}`
   const host = document.createElement('div')
   host.className = 'kit-chrome-host'
+  const anchorEl = options.anchorEl ?? null
+  // A menu opened inside a sheet or dialog draws above it, not behind it.
+  const lift = liftedZIndex(anchorEl)
+  if (lift !== null) host.style.zIndex = String(lift)
   document.body.appendChild(host)
   const root: Root = createRoot(host)
-  const anchorEl = options.anchorEl ?? null
   const unpress = pressAnchor(anchorEl)
   let release: (() => void) | null = null
   const boxes = new Map<string, Rect>()
