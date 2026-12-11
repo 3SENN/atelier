@@ -78,8 +78,8 @@ that's there, and a folder that already has an `atelier-pack.json` opens as it i
 
 A Creator chat on Claude Code then works in the folder: its file tools reach only that folder, and its shell (if it has
 one) runs in Claude Code's sandbox, writing only there and reaching only the npm registry. On Windows, where that
-sandbox isn't available, the shell is off unless you turn it on, and then runs without one. Atelier runs a copy of the folder as a draft beside the chat and reloads it a moment after a
-file is saved. In the Studio, *Pack it…* turns the folder into a pack to install or share, and *Show folder* opens it.
+sandbox isn't available, the shell is off unless you turn it on, and then runs without one. Atelier runs a copy of the folder as a draft beside the chat and takes in a saved file a moment
+later: a React app's component change goes in without a reload, keeping what's on screen; anything else reloads. In the Studio, *Pack it…* turns the folder into a pack to install or share, and *Show folder* opens it.
 An app you started in the Studio moves into a folder with ⋯ › *Continue in a project folder…*, and its chat goes on
 there ([studio.md](studio.md) › Project drafts). When a chat's launch changes (Creator mode, a folder linked, the
 project settings), its next message restarts Claude Code, and a resumed conversation runs with the current

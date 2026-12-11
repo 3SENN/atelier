@@ -5,10 +5,13 @@
 
 // create_pack's card (docs/studio.md › Opening the Studio): the new draft,
 // with Open in Studio, which runs it in a tab and holds this chat beside it.
-import { useState, type ReactElement } from 'react'
+// While the companion is still building it, on screen, the card opens the
+// Studio by itself once, so the app takes shape beside the chat.
+import { useEffect, useState, type ReactElement } from 'react'
 import { Wand2 } from 'lucide-react'
 import { call, errorText } from '../api'
 import type { LogCardProps } from '../chat/cards/registry'
+import { useChat } from '../chat/store'
 import { useT } from '../i18n/useT'
 import { Button, toast } from '../ui'
 import { StudioState } from './StudioPill'
@@ -16,11 +19,23 @@ import { openStudio, useStudioData } from './useStudio'
 import '../packs/packs.css'
 import './studio.css'
 
-export function PackDraftCard({ item }: LogCardProps<'pack-draft'>): ReactElement {
+/** Drafts this window already opened by itself: each only once, so closing its tab is respected. */
+const opened = new Set<string>()
+
+export function PackDraftCard({ item, chatId }: LogCardProps<'pack-draft'>): ReactElement {
   const t = useT()
   const view = useStudioData(item.packId, (id) => call('studio', 'view', id))
   const [busy, setBusy] = useState(false)
   const gone = view.error !== null && view.data === null
+  const chat = useChat(chatId)
+  const building = chat.runStartedAt !== null
+  const newest = chat.log.items.findLast((entry) => entry.kind === 'pack-draft')?.id === item.id
+  const showable = view.data !== null && view.data.showable && view.data.problems.length === 0
+  useEffect(() => {
+    if (!building || !newest || !showable || opened.has(item.packId) || document.visibilityState !== 'visible') return
+    opened.add(item.packId)
+    void openStudio(item.packId).catch(() => undefined)
+  }, [building, newest, showable, item.packId])
   const open = async (): Promise<void> => {
     setBusy(true)
     try {

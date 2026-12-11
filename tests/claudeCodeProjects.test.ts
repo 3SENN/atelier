@@ -79,7 +79,7 @@ describe('project folders: the launch against an ordinary Creator chat', () => {
     expect(project).toContain(record.dir)
     expect(project).toContain('CLAUDE.md')
     expect(project).toContain('test_pack("tide-clock")')
-    expect(project).toContain('reloads it a moment after a file is saved')
+    expect(project).toContain('takes in a saved file a moment later')
     expect(project).not.toContain('no access to files')
 
     const plain = launchPolicy(input())
@@ -121,7 +121,8 @@ describe('project folders: the launch against an ordinary Creator chat', () => {
   })
 
   it('keeps npm’s cache inside the folder, and says what runs npm for each template', () => {
-    expect(mac().env).toEqual({ npm_config_cache: join(record.dir, '.npm-cache') })
+    // …and the shell back in the folder after each command, so a `cd` never narrows the file rules (./**).
+    expect(mac().env).toEqual({ npm_config_cache: join(record.dir, '.npm-cache'), CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1' })
     expect(mac().note).toContain('No npm here')
     const vite = projectLaunch({ ...record, template: 'vite' }, { platform: 'darwin', shellOnWindows: false })
     expect(vite.note).toContain('npm run build -- --watch')
@@ -255,6 +256,7 @@ describe('project folders: the bridge', () => {
     await until(() => procs.length === 1 && (procs[0]?.lines.length ?? 0) === 1)
     expect(procs[0]?.spec.cwd).toBe(dir)
     expect(procs[0]?.spec.env.npm_config_cache).toBe(join(dir, '.npm-cache'))
+    expect(procs[0]?.spec.env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR).toBe('1')
     procs[0]?.finish()
     await running
 
@@ -272,6 +274,7 @@ describe('project folders: the bridge', () => {
     expect(procs[0]?.alive).toBe(false)
     expect(procs[1]?.spec.cwd).toBe(join(root, 'companions', 'pip'))
     expect(procs[1]?.spec.env.npm_config_cache).toBeUndefined()
+    expect(procs[1]?.spec.env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR).toBeUndefined()
     expect(value(procs[1]?.spec.args ?? [], '--tools')).toBe('')
     procs[1]?.finish()
     await running

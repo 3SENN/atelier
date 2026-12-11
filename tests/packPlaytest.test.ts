@@ -314,6 +314,18 @@ describe('a playtest’s pictures', () => {
     expect(outcome.still).toBe(4)
     expect((await check(setup(), { playtest: { steps }, views: [] })).images.map((i) => i.label)).toEqual(['c1', 'c2', 'c3', 'c4', 'c5', 'c6'])
   })
+
+  it('give the cards a picture at the app’s size when there is no light view, never the phone’s if another will do', async () => {
+    // Seen in a run: a playtest of captures, dark and phone gave its proposal the phone frame, cut to a zoomed strip.
+    const steps = [{ capture: 'notes in list' }, { capture: 'edit dialog' }]
+    const both = await check(setup(), { playtest: { steps }, views: ['dark', 'phone'] })
+    expect(both.images.map((i) => i.label)).toEqual(['notes in list', 'edit dialog', 'dark', 'phone 390×844', 'panel side'])
+    expect(both.still).toBe(0)
+    const views = await check(setup(), { views: ['dark', 'phone'] })
+    expect(views.images.map((i) => i.label)).toEqual(['dark', 'phone 390×844', 'panel side'])
+    expect(views.still).toBe(0)
+    expect((await check(setup(), { views: ['phone'] })).still).toBe(0)
+  })
 })
 
 describe('a playtest’s steps', () => {

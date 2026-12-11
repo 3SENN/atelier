@@ -386,6 +386,17 @@ html.ui-resizing-y * {
   animation-name: ui-slide-in-right;
 }
 
+/* A full-height sheet keeps its buttons in view: the footer sits at the bottom and what scrolls goes under it. */
+.ui-sheet--right > .ui-dialog__footer {
+  position: sticky;
+  bottom: calc(-1 * var(--space-5));
+  z-index: 1;
+  margin: auto calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
+  padding: var(--space-3) var(--space-5) var(--space-5);
+  border-top: var(--hairline, 1px) solid var(--border-subtle);
+  background: var(--bg-raised);
+}
+
 .ui-sheet--right.ui-dialog--sm {
   width: min(360px, 100%);
 }

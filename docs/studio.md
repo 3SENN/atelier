@@ -50,9 +50,12 @@ This design makes Atelier the best place to build a pack. It has three parts:
 
 ### Opening it
 
-- **New pack** (and a chat whose companion turned on Creator mode) starts a Creator chat. Once
-  `create_pack` makes the draft, a card in the chat offers **Open in Studio** and shows how the
-  draft is (BS-01).
+- **New app** in Workspace › Apps, **New pack** (and a chat whose companion turned on Creator
+  mode) start a Creator chat. Once `create_pack` makes the draft, a card in the chat offers
+  **Open in Studio** and shows how the draft is (BS-01). While the companion is still building
+  it and the chat is on screen, the card opens the Studio by itself once the draft can run (once
+  per draft in a window), so the app takes shape beside the chat; a chat opened later waits for
+  the click.
 - The **Packs** page lists drafts under *Being built*: each ready draft has **Open in Studio**
   beside *Review and install*, and *Fix with a companion* on a draft with problems opens it there
   too.

@@ -452,6 +452,7 @@ export const packs = {
   'packs.context.link': 'A link: {link} (on {url})',
   'packs.context.image': 'An image: {src} (on {url})',
   'packs.build.message': 'Build me a pack: {description}',
+  'packs.build.appMessage': 'Build me an app: {description}',
   'packs.remix.message': 'Let’s change the {name} pack.',
   'packs.share.action': 'Share as pack…',
   'packs.share.made': 'Made a draft pack. Review it, export it or ask a companion to extend it.',

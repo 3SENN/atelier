@@ -68,9 +68,10 @@ function setup(now = () => Date.UTC(2026, 10, 4, 12, 0, 0)) {
     sandbox: { clear: vi.fn(async () => undefined) },
     endTestRun: vi.fn(),
   }
-  const service = createPacksService({ store, runtime: runtime as never, author, trusted: new TrustedKeys(join(dir, 'packs')), app: { agent: { startChat: vi.fn(() => 'chat-1'), view: vi.fn() }, skillRoutines: undefined, windows: { focused: () => null, all: () => [] } } as never, services: () => null, companionText: () => null, now })
+  const startChat = vi.fn((_text: string, _opts: Record<string, unknown>) => 'chat-1')
+  const service = createPacksService({ store, runtime: runtime as never, author, trusted: new TrustedKeys(join(dir, 'packs')), app: { agent: { startChat, view: vi.fn() }, skillRoutines: undefined, windows: { focused: () => null, all: () => [] } } as never, services: () => null, companionText: () => null, now })
   const archive = (files: PackFiles): Buffer => encodeArchive(files, author.sign(packHash(files)))
-  return { store, service, archive, author, ownWorlds, waits, runtime }
+  return { store, service, archive, author, ownWorlds, waits, runtime, startChat }
 }
 
 describe('Open', () => {
@@ -107,6 +108,17 @@ describe('sharing a world', () => {
     const [, d1, s1] = (manifest.version as string).split('.').map(Number) as [number, number, number]
     const [, d2, s2] = (second.version as string).split('.').map(Number) as [number, number, number]
     expect(d2 * 86_400 + s2).toBeGreaterThan(d1 * 86_400 + s1)
+  })
+})
+
+describe('New app', () => {
+  it('starts a Creator chat asked for an app, with the build guide', () => {
+    const { service, startChat } = setup()
+    expect(service.startAppBuild('  a reading list ')).toBe('chat-1')
+    const [text, opts] = startChat.mock.calls[0] ?? []
+    expect(text).toBe('Build me an app: a reading list')
+    expect(opts).toMatchObject({ creator: true, open: 'page' })
+    expect(String(opts?.context)).toContain('create_pack({ starter })')
   })
 })
 

@@ -877,6 +877,9 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
     startBuild(description, companionId) {
       return deps.app.agent.startChat(mainT('packs.build.message', { description: description.trim() }), { ...(companionId ? { companionId } : {}), context: BUILD_CONTEXT, open: 'page', creator: true })
     },
+    startAppBuild(description, companionId) {
+      return deps.app.agent.startChat(mainT('packs.build.appMessage', { description: description.trim() }), { ...(companionId ? { companionId } : {}), context: BUILD_CONTEXT, open: 'page', creator: true })
+    },
     editDraft(id, companionId) {
       const d = store.draft(id)
       if (!store.hasDraft(id)) throw new PackFileError(mainT('packs.error.missingDraft'))

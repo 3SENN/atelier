@@ -32,8 +32,10 @@
     0 0 12px 8px var(--chat-surface, var(--bg-card));
 }
 
+/* The hover and open tints are see-through, so they're laid over the pill's own background:
+   the log scrolling under the header never shows through it. */
 .studio-pill:hover {
-  background: var(--bg-hover);
+  background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg-raised);
   color: var(--text-primary);
 }
 
@@ -43,7 +45,7 @@
 }
 
 .studio-pill[aria-expanded='true'] {
-  background: var(--bg-selected);
+  background: linear-gradient(var(--bg-selected), var(--bg-selected)), var(--bg-raised);
   color: var(--text-primary);
 }
 

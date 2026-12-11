@@ -1979,6 +1979,8 @@ export interface PacksServices {
     remix(id: string, companionId?: string): string
     /** A chat whose companion builds a new pack from your description; returns the chat id. */
     startBuild(description: string, companionId?: string): string
+    /** New app's "In Atelier": the same builder, asked for an app (React, a starter, the Studio). */
+    startAppBuild(description: string, companionId?: string): string
     /** Opens a chat whose companion keeps working on a draft; returns the chat id. */
     editDraft(id: string, companionId?: string): string
     removeDraft(id: string): void

@@ -453,6 +453,7 @@ export const packs = {
   'packs.context.link': 'Een link: {link} (op {url})',
   'packs.context.image': 'Een afbeelding: {src} (op {url})',
   'packs.build.message': 'Bouw een pack voor me: {description}',
+  'packs.build.appMessage': 'Bouw een app voor me: {description}',
   'packs.remix.message': 'Laten we het pack {name} aanpassen.',
   'packs.share.action': 'Delen als pack…',
   'packs.share.made': 'Er is een conceptpack gemaakt. Bekijk het, exporteer het of vraag een companion het uit te breiden.',

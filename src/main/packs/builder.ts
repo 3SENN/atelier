@@ -516,7 +516,11 @@ async function playtest(
   const state = runtime.testStates.get(wc.id) ?? null
   runtime.testStates.delete(wc.id)
   if (!win.isDestroyed()) win.destroy()
-  const lightAt = shots.findIndex((s) => s.label === 'light' || s.label === 'end')
+  // The cards' picture (a proposal, the Studio): the light view; without one, a frame at the app's own size
+  // (a step's capture, then dark), and the phone's only when it's all there is: cut to a card, it showed a zoomed strip.
+  const phoneView = `phone ${PHONE.width}×${PHONE.height}`
+  const first = (pick: (label: string) => boolean): number => shots.findIndex((s) => pick(s.label))
+  const stillAt = [first((l) => l === 'light' || l === 'end'), first((l) => l !== 'dark' && !l.startsWith(phoneView)), first((l) => l === 'dark')].find((i) => i >= 0)
   const report = {
     ok: loaded && errors.length === 0 && failed === null,
     app: app.id,
@@ -531,7 +535,7 @@ async function playtest(
     ...(skipped > 0 ? { skipped: `${skipped} capture${skipped === 1 ? ' was' : 's were'} left out: one call shows ${PICTURES} pictures, the views and panels included. Ask for fewer views (views: ["light"]) to keep more.` } : {}),
     ...(state === null ? { hint: 'The app never called atelier.test.ready(state); report its state there so the playtest can see what happened.' } : {}),
   }
-  return { report, images: shots, still: lightAt >= 0 ? lightAt : Math.max(0, shots.length - 1), design }
+  return { report, images: shots, still: stillAt ?? Math.max(0, shots.length - 1), design }
 }
 
 /**

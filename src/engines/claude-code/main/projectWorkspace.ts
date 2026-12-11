@@ -23,7 +23,8 @@ import type { ProjectRecord } from '../../../../src/main/projects/folders'
 // - the shell in Claude Code's sandbox (macOS seatbelt, Linux bubblewrap):
 //   it writes only in the folder (and the sandbox's own temp folder), reaches
 //   only the npm registry, and with failIfUnavailable the session doesn't
-//   start without it;
+//   start without it; after each command it goes back to the folder
+//   (KEEP_PROJECT_DIR_ENV), so a `cd` never narrows the file rules;
 // - on Windows, no shell unless the person turned it on separately, and then
 //   without a sandbox (Settings says so).
 
@@ -45,6 +46,14 @@ export const NPM_REGISTRY_HOSTS = ['registry.npmjs.org'] as const
 
 /** npm's cache inside the folder: the sandbox can't write ~/.npm, and a shared cache is one more way out of the folder. */
 export const NPM_CACHE_FOLDER = '.npm-cache'
+
+/**
+ * Claude Code keeps a shell's `cd` as the session's working directory, and the
+ * allow rules (Edit(./**)…) follow it: after `cd app/src`, an edit to a file at
+ * the folder's top was refused under dontAsk (seen in a run, 2.1.337). This
+ * brings the shell back to the folder after every command, so ./** stays the folder.
+ */
+export const KEEP_PROJECT_DIR_ENV = 'CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR'
 
 /** The builder tools that write a draft: refused in a project chat, whose folder is the source (Atelier copies it into the draft). */
 export const PROJECT_DRAFT_WRITERS = ['create_pack', 'write_pack_file', 'write_pack_files', 'edit_pack_file', 'move_pack_file', 'delete_pack_file'] as const
@@ -108,7 +117,7 @@ export function projectLaunch(record: Pick<ProjectRecord, 'dir' | 'packId' | 'te
     rules: [...PROJECT_FILE_RULES, ...(withShell ? PROJECT_SHELL_TOOLS : [])],
     settings: JSON.stringify(projectSettings(shell)),
     disallowed: PROJECT_DRAFT_WRITERS.map((name) => `mcp__${MCP_SERVER_NAME}__${name}`),
-    env: withShell ? { npm_config_cache: (o.platform === 'win32' ? win32 : posix).join(record.dir, NPM_CACHE_FOLDER) } : {},
+    env: withShell ? { npm_config_cache: (o.platform === 'win32' ? win32 : posix).join(record.dir, NPM_CACHE_FOLDER), [KEEP_PROJECT_DIR_ENV]: '1' } : {},
     note: projectNote(record, shell),
   }
 }
@@ -134,7 +143,7 @@ export function projectNote(record: Pick<ProjectRecord, 'dir' | 'packId' | 'temp
     `This Creator chat builds an app in a project folder on the person's computer: ${record.dir}. It is your working directory. You have Claude Code's file tools there${shell === 'off' ? '' : ' and a shell'}; read, write and run things only inside this folder, since anything outside it is refused.`,
     `- ${shellLine}`,
     '- Read CLAUDE.md in the folder first: it says how this project is built.',
-    `- ${BRAND_NAME} serves the app itself, beside this chat, and reloads it a moment after a file is saved: there is no dev server to start. It runs as the draft "${id}", which ${BRAND_NAME} copies from the folder by the pack rules (never node_modules or dotfiles${npm ? '; only the manifest and the build' : '; no dist/'}).`,
+    `- ${BRAND_NAME} serves the app itself, beside this chat, and takes in a saved file a moment later (a React app's component change in place, keeping its state; anything else with a reload): there is no dev server to start. It runs as the draft "${id}", which ${BRAND_NAME} copies from the folder by the pack rules (never node_modules or dotfiles${npm ? '; only the manifest and the build' : '; no dist/'}).`,
     `- ${build}`,
     `- After a change, call test_pack("${id}") to see it run: its console errors and frames. When the person wants to install or share it, call propose_pack("${id}").`,
     `- The folder is the source: don't use ${PROJECT_DRAFT_WRITERS.join(', ')} here.`,

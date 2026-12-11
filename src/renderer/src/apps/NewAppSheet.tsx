@@ -11,6 +11,7 @@
 // in the Studio beside the chat while Claude Code works in the folder.
 import { useEffect, useId, useRef, useState, type ReactElement } from 'react'
 import { FolderOpen, Sparkles } from 'lucide-react'
+import { isFlagOn } from '@shared/flags'
 import { projectsOffered, type ProjectTemplate } from '@shared/projects'
 import { call, errorText } from '../api'
 import { useSettingsView } from '../chat/hooks'
@@ -95,7 +96,8 @@ export function NewAppSheet({ open, onClose }: { open: boolean; onClose(chatId: 
         onClose(started.chatId)
         return
       }
-      const chatId = await call('apps', 'startBuild', description)
+      // The builder (React, a starter, the Studio, permissions such as links); a quick one-page app only while it's switched off.
+      const chatId = isFlagOn(settings.flags ?? {}, 'pack-builder') ? await call('packs', 'startAppBuild', description) : await call('apps', 'startBuild', description)
       onClose(chatId)
     } catch (err) {
       setError(errorText(err))

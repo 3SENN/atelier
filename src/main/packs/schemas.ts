@@ -59,6 +59,7 @@ export const PACKS_SCHEMAS: SchemaMap<PacksServices> = {
     runJob: z.tuple([id, z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/)]),
     remix: z.tuple([id, z.string().min(1).max(64).optional()]),
     startBuild: z.tuple([z.string().trim().min(1).max(10_000), z.string().min(1).max(64).optional()]),
+    startAppBuild: z.tuple([z.string().trim().min(1).max(10_000), z.string().min(1).max(64).optional()]),
     editDraft: z.tuple([id, z.string().min(1).max(64).optional()]),
     removeDraft: z.tuple([id]),
     revealDraft: z.tuple([id]),

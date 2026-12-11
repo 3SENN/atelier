@@ -122,7 +122,7 @@ export const engines = {
   'engines.settings.modelAndKey.yourCompanionsRunThrough': 'Runs Claude Code on this computer, signed in to your own paid Claude plan.',
   'engines.settings.projects.title': 'Project folders',
   'engines.settings.projects.switch': 'Let Claude Code build in a project folder',
-  'engines.settings.projects.description': 'Let Claude Code build in a project folder: it edits files and runs commands in that folder on this computer.',
+  'engines.settings.projects.description': 'Claude Code edits files and runs commands in a folder you choose, on this computer.',
   'engines.settings.projects.how': 'New app then offers “Build in a project folder”. {brand} runs the app beside the chat and reloads it as files change. Claude Code can’t read or change files outside the folder.',
   'engines.settings.projects.sandbox': 'Commands run in Claude Code’s sandbox: they write only in that folder and reach only the npm registry.',
   'engines.settings.projects.npm': '{brand} never runs npm. When you or Claude Code install packages, their install scripts run too: add only packages you trust.',

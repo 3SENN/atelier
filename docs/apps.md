@@ -1743,6 +1743,10 @@ index from a folder and keeps entries hosted elsewhere.
   or pack… (a companion builds it from a starter). A pack with one app has
   Open on its row, and installing an app or a world ends in a toast with
   Open.
+- Workspace › Apps: New app starts the same Creator chat, asked for an app
+  (`packs.startAppBuild`: "Build me an app: …"), so it gets a starter, React and
+  the Studio; or it builds in a project folder. Only with the `pack-builder`
+  flag off does it make a quick single-file app with `build_app`.
 - **Open always works or says why.** Open on an app, a panel or a world turns
   its pack on when it is off. Only a pack that can't run says no, and it says
   why: its problem, the organisation's policy, or what it waits for (with Find

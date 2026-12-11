@@ -123,7 +123,7 @@ export const engines = {
   'engines.settings.modelAndKey.yourCompanionsRunThrough': 'Draait Claude Code op deze computer, ingelogd met je eigen betaalde Claude-abonnement.',
   'engines.settings.projects.title': 'Projectmappen',
   'engines.settings.projects.switch': 'Laat Claude Code bouwen in een projectmap',
-  'engines.settings.projects.description': 'Laat Claude Code bouwen in een projectmap: het bewerkt bestanden en voert opdrachten uit in die map op deze computer.',
+  'engines.settings.projects.description': 'Claude Code bewerkt bestanden en voert opdrachten uit in een map die je kiest, op deze computer.',
   'engines.settings.projects.how': 'Nieuwe app biedt dan “Bouwen in een projectmap”. {brand} draait de app naast de chat en laadt hem opnieuw als bestanden veranderen. Claude Code kan geen bestanden buiten de map lezen of wijzigen.',
   'engines.settings.projects.sandbox': 'Opdrachten draaien in de sandbox van Claude Code: ze schrijven alleen in die map en bereiken alleen het npm-register.',
   'engines.settings.projects.npm': '{brand} voert nooit npm uit. Als jij of Claude Code pakketten installeert, draaien hun installatiescripts ook: voeg alleen pakketten toe die je vertrouwt.',

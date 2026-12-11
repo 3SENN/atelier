@@ -104,7 +104,7 @@ export const platform = {
   'platform.apps.new.title': 'Nieuwe app',
   'platform.apps.new.description': 'Zeg wat hij moet doen. Je companion bouwt hem in een nieuwe chat, en je probeert hem voordat je hem bewaart.',
   'platform.apps.new.field': 'Wat moet hij doen?',
-  'platform.apps.new.hint': 'Eén pagina die offline werkt. ⌘↩ start.',
+  'platform.apps.new.hint': 'Beschrijf de schermen en wat je erin bewaart. ⌘↩ start.',
   'platform.apps.new.placeholder': 'Een timer die steeds 25 minuten focus en 5 minuten rust afwisselt, met een zacht belletje.',
   'platform.apps.new.empty': 'Beschrijf eerst de app.',
   'platform.apps.new.start': 'Bouw hem',

@@ -97,8 +97,9 @@ two sentences, then build to it.
 ## How it runs
 - ${BRAND_NAME} compiles the app itself as it serves it: TSX, TS and JSX per file, and Tailwind v4
   from the classes in your sources. There is no npm, no bundler and no dev server.
-- ${BRAND_NAME} shows the app in the Studio beside the chat and reloads it a moment after a file
-  is saved. Compile errors show on the page and in the Studio's checks.
+- ${BRAND_NAME} shows the app in the Studio beside the chat. A saved component change goes in
+  without a reload, so what's on screen (a typed search, an open dialog) stays; any other change
+  reloads it. Compile errors show on the page and in the Studio's checks.
 - \`${PACK_MANIFEST_FILE}\` is the pack's manifest: the app (\`contributes.apps\`, \`build: "react"\`,
   its folder \`app/\`) and the permissions it asks for. It starts with none: ask only for what the
   app uses (\`model\` for an AI tool, the hosts of an API it calls).

@@ -108,7 +108,7 @@ export const platform = {
   'platform.apps.new.title': 'New app',
   'platform.apps.new.description': 'Say what it should do. Your companion builds it in a new chat, and you try it before you save it.',
   'platform.apps.new.field': 'What should it do?',
-  'platform.apps.new.hint': 'One page that works offline. ⌘↩ starts.',
+  'platform.apps.new.hint': 'Describe its screens and what you keep in it. ⌘↩ starts.',
   'platform.apps.new.placeholder': 'A timer that cycles 25 minutes of focus and 5 minutes of rest, with a soft chime.',
   'platform.apps.new.empty': 'Describe the app first.',
   'platform.apps.new.start': 'Build it',
