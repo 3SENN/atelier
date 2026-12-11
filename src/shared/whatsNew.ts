@@ -12,6 +12,37 @@ import type { WhatsNewEntry } from './updates'
 // card combines every entry since the version you last saw.
 export const WHATS_NEW: readonly WhatsNewEntry[] = [
   {
+    version: '1.11.0',
+    date: '2026-12-11',
+    title: 'Apps that look professional',
+    highlights: [
+      {
+        title: 'Apps that look professional',
+        body: `Companions build apps in React, TypeScript and Tailwind with ${BRAND_NAME}’s design kit: layouts, tables, charts, forms and icons, in your brand or ${BRAND_NAME}’s look, with nothing to install.`,
+      },
+      {
+        title: 'It sees what you’ll see',
+        body: 'Testing an app shows it in light, in dark and on a phone, clicks through it and lists design problems with their fixes. Most changes then land in place, so a half-filled form stays as it was.',
+      },
+      {
+        title: 'Links out of an app',
+        body: 'An app’s links open in a new tab after a click: to the sites its permissions name, or to any website when its review says so.',
+      },
+      {
+        title: 'Build in a project folder',
+        body: 'With your Claude subscription, New app can build in a folder on your computer, as an Atelier React app or a Vite project, and an app from the Studio can move into one with its chat.',
+      },
+      {
+        title: 'Just the browser',
+        body: `${BRAND_NAME} now comes with only the browser. Image tools, Data tools, PDF tools, SEO and Worlds are signed packs in the community index: Browse › Featured adds them, and Your packs offers to bring back one you had on.`,
+      },
+      {
+        title: 'Dictation you can rely on',
+        body: 'Dictation starts without restarting the speech helper, keeps your last sentence, stops with Esc and says who is using the microphone when it can’t listen.',
+      },
+    ],
+  },
+  {
     version: '1.10.1',
     date: '2026-12-09',
     title: 'Sign-ins that close themselves',

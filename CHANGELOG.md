@@ -2,7 +2,7 @@
 
 All notable changes to Atelier. Versions follow [semantic versioning](https://semver.org/); dates are release dates.
 
-## Unreleased
+## 1.11.0 (2026-12-11) — Apps that look professional
 
 - **Apps that look professional.** Companions now build apps in React, TypeScript and Tailwind, with the components, icons, charts, tables and forms most web apps use today, all inside Atelier and with nothing to install. Atelier turns the code into a running app as it serves it (with oxc, written in Rust, or sucrase where oxc can't load), Tailwind classes with arbitrary variants work as written, and the pack holds only readable code you can review.
 - **A design system for every app.** Apps get a full set of parts in Atelier's look (a sidebar layout that becomes a menu on a phone, page headers, stat tiles, tables that sort, menus, sheets, toasts, skeletons), lucide icons, charts and twelve fonts. An app can wear a brand colour and fonts of its own for clients, or feel like part of Atelier for your own use. A brand is one block of CSS that also colours checkboxes, switches, progress and the first chart series, and comfortable density gives an app for clients bigger type, controls and spacing. Status colours are a step darker in light mode, so their text is easy to read.
