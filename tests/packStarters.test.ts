@@ -186,6 +186,16 @@ describe('project templates', () => {
     }
   })
 
+  it('takes an app name with $ in it as written, in every starter and the React template', () => {
+    const name = "Tom's $' $& $$ list"
+    for (const starter of REACT_STARTERS) {
+      const files = starterFiles(starter, { ...BASE, name })
+      expect(text(files, 'app/index.html'), starter).toContain("<title>Tom's $' $&amp; $$ list</title>")
+      for (const [path, data] of files) if (/\.tsx?$/.test(path)) expect(data.toString(), `${starter} ${path}`).not.toContain("'%APP_NAME%'")
+    }
+    expect(text(reactTemplateFiles({ ...BASE, name } as never), 'app/index.html')).toContain("<title>Tom's $' $&amp; $$ list</title>")
+  })
+
   it('the Vite template: the kit’s majors pinned, a relative base, the @ alias and a copy of the theme', () => {
     const files = viteTemplateFiles(BASE)
     const pkg = JSON.parse(text(files, 'package.json')) as { name: string; dependencies: Record<string, string>; devDependencies: Record<string, string> }
@@ -209,9 +219,12 @@ describe('project templates', () => {
     expect(text(files, 'tsconfig.json')).toContain('"@/*"')
     expect(text(files, 'src/app.css')).toContain('@import "./atelier-theme.css";')
     expect(text(files, 'src/app.css')).not.toContain('atelier-kit/')
+    // The theme comes from the built kit (npm run build); CI tests before building, and then the copy says where to get it.
     const theme = text(files, 'src/atelier-theme.css')
-    expect(theme).toContain('--color-primary')
-    expect(theme).toContain('--control-accent')
+    if (existsSync(join(ROOT, 'out', 'kit', '1', 'atelier-kit', 'tailwind.css'))) {
+      expect(theme).toContain('--color-primary')
+      expect(theme).toContain('--control-accent')
+    } else expect(theme).toContain('out/kit/1/atelier-kit/tailwind.css')
     expect(text(files, 'index.html')).toContain('<title>Field notes</title>')
     expect(files.has('src/components/ui/button.tsx')).toBe(true)
     expect(text(files, 'design.md')).toMatch(/^# Field notes\b/)

@@ -101,18 +101,21 @@ export const STUB = Buffer.alloc(0)
  * Reads a pack folder into memory, refusing anything past the limits (by
  * default, the ones its manifest picks). With `stub`, the files it names get
  * an empty stand-in and their sizes go into `sizes`, so start-up never reads
- * a game's assets; verifyOnDisk checks them later. node_modules and, by
- * folderSkipsTop, a project's dist/ are left out, so a project folder loads.
+ * a game's assets; verifyOnDisk checks them later. In a folder someone works
+ * in (linked, a draft, an import), node_modules and, by folderSkipsTop, a
+ * project's dist/ are left out, so a project folder loads. `whole` reads an
+ * installed pack's own copy as it was installed, those folders included, so
+ * its hash still matches after a restart.
  */
-export function readPackFolder(root: string, limits: PackFileLimits = limitsForFolder(root), options: { stub?(path: string): boolean; sizes?: Map<string, number> } = {}): PackFiles {
+export function readPackFolder(root: string, limits: PackFileLimits = limitsForFolder(root), options: { stub?(path: string): boolean; sizes?: Map<string, number>; whole?: boolean } = {}): PackFiles {
   const files: PackFiles = new Map()
   let total = 0
   if (!existsSync(root)) throw new PackFileError('The pack folder is missing.')
-  const skipTop = folderSkipsTop(folderManifest(root))
+  const skipTop = options.whole ? [] : folderSkipsTop(folderManifest(root))
   const walk = (dir: string): void => {
     for (const name of readdirSync(dir).sort()) {
       // A .env (a developer's keys) and .npmrc (a registry token) never become part of a pack.
-      if (IGNORED.has(name) || FOLDER_IGNORED.has(name) || isEnvFile(name) || name === '.npmrc') continue
+      if (IGNORED.has(name) || (!options.whole && FOLDER_IGNORED.has(name)) || isEnvFile(name) || name === '.npmrc') continue
       const full = join(dir, name)
       const rel = relative(root, full).split(sep).join('/')
       if (rel === PACK_RESERVED_DIR || skipTop.includes(rel)) continue

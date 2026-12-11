@@ -1849,6 +1849,10 @@ async function ownPacksFromIndex(ctx: SmokeContext): Promise<void> {
   assert(review.problems.some((p) => /own packs/.test(p)), `a file under pdf-tools that Atelier didn’t sign: ${review.problems.join('; ') || 'no problems'}`)
   const link = 'https://atelierbrowser.eu/add/?pack=pdf-tools'
   const page = packsPageUrl({ add: 'pdf-tools' })
+  // The Packs page these tabs open asks for the pack's review from the community index as it loads. A policy that
+  // lists only this machine's index makes it refuse before fetching, so nothing leaves the machine however fast it draws.
+  const { policy: localOnly } = parsePolicy({ PackIndexes: [`${ctx.server.http}/index.json`] }, 'smoke')
+  store.setPolicy(localOnly)
   const typed = ctx.tabs.create(link)
   try {
     assert(typed.internalUrl === page, `the Add link typed opened ${typed.internalUrl ?? typed.requestedUrl}`)
@@ -1869,6 +1873,7 @@ async function ownPacksFromIndex(ctx: SmokeContext): Promise<void> {
   } finally {
     if (opened && ctx.tabs.find(opened.id)) ctx.tabs.close(opened.id)
     if (ctx.tabs.find(site.id)) ctx.tabs.close(site.id)
+    store.setPolicy(NO_POLICY)
   }
 }
 

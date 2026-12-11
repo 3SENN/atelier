@@ -129,6 +129,8 @@ export const engines = {
   'engines.settings.projects.npm': '{brand} voert nooit npm uit. Als jij of Claude Code pakketten installeert, draaien hun installatiescripts ook: voeg alleen pakketten toe die je vertrouwt.',
   'engines.settings.projects.engineReady': 'Claude Code is klaar.',
   'engines.settings.projects.engineNotReady': 'Claude Code is niet klaar: {detail}',
+  'engines.settings.projects.engineNotReadyPlain': 'Claude Code is nog niet klaar.',
+  'engines.settings.projects.engineChecking': 'Claude Code controleren…',
   'engines.settings.projects.engineNotChosen': 'Nieuwe chats draaien op je API-sleutel. Kies hierboven je Claude-abonnement om in projectmappen te bouwen.',
   'engines.settings.projects.checking': 'Node.js en npm zoeken…',
   'engines.settings.projects.node': 'Node.js {version} gevonden.',

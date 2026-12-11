@@ -146,7 +146,7 @@ describe('playtest steps', () => {
 })
 
 /** pageStep in a small DOM: layout from data-rect ("x,y,w,h"), visibility from data-hidden. */
-function inPage(html: string, o: { hit?: string; focus?: string } = {}): (action: PageAction) => ReturnType<typeof pageStep> {
+function inPage(html: string, o: { hit?: string | ((x: number, y: number) => string | null); focus?: string } = {}): (action: PageAction) => ReturnType<typeof pageStep> {
   const { window, document } = parseHTML(`<!doctype html><html><body>${html}</body></html>`)
   const proto = (window as unknown as { Element: { prototype: Record<string, unknown> } }).Element.prototype
   proto.getBoundingClientRect = function (this: Element) {
@@ -156,7 +156,10 @@ function inPage(html: string, o: { hit?: string; focus?: string } = {}): (action
   proto.scrollIntoView = function () {}
   if (o.focus) Object.defineProperty(document, 'activeElement', { value: document.querySelector(o.focus), configurable: true })
   // What lies at a point: nothing (so the target is hit), or the element o.hit names.
-  ;(document as unknown as Record<string, unknown>).elementFromPoint = () => (o.hit ? document.querySelector(o.hit) : null)
+  ;(document as unknown as Record<string, unknown>).elementFromPoint = (x: number, y: number) => {
+    const at = typeof o.hit === 'function' ? o.hit(x, y) : o.hit
+    return at ? document.querySelector(at) : null
+  }
   const globals: Record<string, unknown> = {
     document,
     getComputedStyle: (el: Element) => ({ visibility: el.hasAttribute('data-hidden') ? 'hidden' : 'visible', display: 'block', opacity: '1', overflowY: 'visible' }),
@@ -211,6 +214,19 @@ describe('a step in the page', () => {
   it('won’t click what something else lies over', () => {
     const step = inPage('<button id="b">Save</button><div id="veil">veil</div>', { hit: '#veil' })
     expect(step({ do: 'find', target: { text: 'Save' }, why: 'click' })).toEqual({ ok: false, error: expect.stringMatching(/^button "Save" is covered by div "veil"/) })
+  })
+
+  it('clicks the open dialog’s control, not the one it hides', () => {
+    const page = '<main aria-hidden="true"><button id="a" data-rect="10,10,100,20">Save</button></main><div role="dialog" aria-modal="true"><button id="b" data-rect="10,300,100,20">Save</button></div>'
+    expect(inPage(page)({ do: 'find', target: { text: 'Save' }, why: 'click' })).toMatchObject({ ok: true, y: 310 })
+    // Not hidden from assistive tech, but a modal is open: its own control first.
+    expect(inPage(page.replace(' aria-hidden="true"', ''))({ do: 'find', target: { selector: 'button' }, why: 'click' })).toMatchObject({ ok: true, y: 310 })
+    expect(inPage('<p data-rect="10,10,100,20" inert>Morning run</p><div role="dialog" aria-modal="true" data-rect="0,200,400,300"><p data-rect="10,300,100,20">Morning run</p></div>')({ do: 'find', target: { text: 'Morning run' }, why: 'click' })).toMatchObject({ ok: true, y: 310 })
+  })
+
+  it('tries the next match when something lies over the first', () => {
+    const step = inPage('<button data-rect="10,10,100,20">Delete</button><button data-rect="10,100,100,20">Delete</button><div id="veil">veil</div>', { hit: (_x, y) => (y < 50 ? '#veil' : null) })
+    expect(step({ do: 'find', target: { text: 'Delete' }, why: 'click' })).toMatchObject({ ok: true, y: 110, note: expect.stringMatching(/^2 matches; used number 2/) })
   })
 
   it('types only into a field that has focus, and says when nothing scrolls', () => {
@@ -346,6 +362,16 @@ describe('a playtest’s steps', () => {
     expect(fake.state.typed).toEqual(['Read'])
     expect(outcome.images[0]?.label).toBe('start')
     expect(outcome.playtest).toMatchObject({ ok: true, notes: ['step 4 (scroll 300): Scrolled the page to 300 of 900 px.'] })
+  })
+
+  it('press Enter the way a keyboard does, so a form submits', async () => {
+    await check(setup(), { playtest: { steps: [{ type: 'Read' }, { key: 'Enter' }, { key: 'a' }] }, views: ['light'] })
+    expect(fake.state.inputs.filter((e) => e.type === 'keyDown' || e.type === 'char').map((e) => [e.type, e.keyCode])).toEqual([
+      ['keyDown', 'Enter'],
+      ['char', '\r'],
+      ['keyDown', 'a'],
+      ['char', 'a'],
+    ])
   })
 
   it('stop at a step that can’t be done, saying what the page shows, and still end with the views', async () => {

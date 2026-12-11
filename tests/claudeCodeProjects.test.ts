@@ -32,6 +32,7 @@ const input = (patch: Partial<LaunchPolicyInput> = {}): LaunchPolicyInput => ({
   atelierTools: ['navigate', 'test_pack', 'write_pack_file'],
   connectors: [],
   session: null,
+  cliVersion: '2.1.340',
   companionFolder: '/data/companions/pip',
   ...patch,
 })
@@ -213,7 +214,7 @@ function bridge(prompts?: PromptRecords) {
   const removed: string[] = []
   const backend = new ClaudeCodeBackend({
     ...(prompts ? { prompts } : {}),
-    cli: async () => ({ path: '/fake/bin/claude', source: 'override' }),
+    cli: async () => ({ path: '/fake/bin/claude', source: 'override', version: '2.1.340' }),
     env: async () => ({ HOME: root }),
     folder: (id) => join(root, 'companions', id),
     configDir: join(root, 'mcp'),
@@ -323,6 +324,13 @@ describe('the engine note on a resumed chat', () => {
     const moved = launchPolicy(input({ session: { id: 's-1' }, promptRecord: { session: 's-1', key: fresh.promptKey, at: 1 }, project: mac() }))
     expect(moved.snapshot).toBe('off')
     expect(value(moved.args, '--system-prompt-snapshot')).toBe('off')
+    // A Claude Code from before the flag records no prompt, and would stop at an option it doesn't know; one whose version is unknown isn't risked.
+    for (const cliVersion of ['2.1.300', null]) {
+      const old = launchPolicy(input({ session: { id: 's-1' }, promptRecord: { session: 's-1', key: fresh.promptKey, at: 1 }, project: mac(), cliVersion }))
+      expect(old.snapshot).toBe('off')
+      expect(old.args).not.toContain('--system-prompt-snapshot')
+    }
+    expect(value(launchPolicy(input({ session: { id: 's-1' }, cliVersion: '2.1.337' })).args, '--system-prompt-snapshot')).toBe('off')
     // A copy of a chat forks the session: Atelier knows no record of it.
     expect(launchPolicy(input({ session: { id: 's-1', fork: true } })).snapshot).toBe('off')
     expect(launchPolicy(input({ caps: caps({ private: true }), session: { id: 's-1' } })).snapshot).toBe('new')

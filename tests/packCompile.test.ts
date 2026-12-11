@@ -203,6 +203,15 @@ describe('rewriting imports', () => {
     expect(out).toContain('import { isWeekend } from "date-fns";')
   })
 
+  it('points a date-fns or lucide-react subpath at its file, as a bundler would find it', () => {
+    const out = rewriteImports("import { enUS } from 'date-fns/locale/en-US'\nimport format from 'date-fns/format'\nimport House from 'lucide-react/icons/house'\nimport { nl } from 'date-fns/locale'\n", ctx(files)).code
+    expect(out).toContain('import { enUS } from "/__atelier/kit/1/date-fns/locale/en-US.js"')
+    expect(out).toContain('import format from "/__atelier/kit/1/date-fns/format.js"')
+    expect(out).toContain('import House from "/__atelier/kit/1/lucide-react/icons/house.js"')
+    // date-fns/locale is in the import map as it is.
+    expect(out).toContain("import { nl } from 'date-fns/locale'")
+  })
+
   it('adds an imported stylesheet once and waits for it', () => {
     const out = rewriteImports("import './app.css'\nimport React from 'react'\n", ctx(files)).code
     expect(out).toMatch(/^await \(globalThis\[Symbol\.for\("atelier\.styles"\)\] \?\?= .*\)\("\/app\/src\/app\.css"\);\nimport React from 'react'\n$/)
@@ -253,9 +262,28 @@ describe('the error module and stylesheet', () => {
 
   it('declares the names its file exports, so the modules importing it still link and its own error is the one shown', () => {
     const source = "export function App() {\n  return <main>\n}\nexport const useThing = 1, other = 2\nexport { a as alias, b, type T }\nexport default App\nexport type P = { x: number }\nconst s = 'export const notThis = 1'\n"
-    expect(exportedNames(source)).toEqual({ names: ['App', 'useThing', 'alias', 'b'], hasDefault: true })
+    expect(exportedNames(source)).toEqual({ names: ['App', 'useThing', 'other', 'alias', 'b'], hasDefault: true })
     const code = errorModule([{ file: 'app/src/App.tsx', line: 3, message: 'Unexpected token' }], source)
-    expect(code).toMatch(/throw new Error\(__atelierProblem\)\nexport let App, useThing, alias, b\nexport default undefined\n$/)
+    expect(code).toMatch(/throw new Error\(__atelierProblem\)\nexport let App, useThing, other, alias, b\nexport default undefined\n$/)
+  })
+
+  it('reads every name a declaration list exports, past types, values and patterns', () => {
+    const source = [
+      'export const A = f(1, 2), B = { x: [1, 2] }, C = () => {',
+      '  const inner = 1, notExported = 2',
+      '  return inner',
+      '}',
+      'export let m: Map<string, number> = new Map(), n: (a: number, b: string) => void = () => {}',
+      'export var { p, q: renamed, r = 3, ...rest } = obj, [s, , t = 1, ...u] = list',
+      'export const v = 1 +',
+      '  2, w = 3',
+      'export declare const x: string, y: number',
+      'export const enum E { One }',
+      'let notThis = 1, norThis = 2',
+      'export const z = 1',
+      'other(a, b)',
+    ].join('\n')
+    expect(exportedNames(source).names.sort()).toEqual(['A', 'B', 'C', 'E', 'm', 'n', 'p', 'r', 'renamed', 'rest', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z'].sort())
   })
 
   it('puts a stylesheet’s problem in its first rule, as text that reads back as JSON', () => {
@@ -286,6 +314,12 @@ describe('Tailwind', () => {
     stamp,
   })
 
+  it('keeps the classes of every file when one of them is a big data file', () => {
+    const words = `export const WORDS = [${Array.from({ length: 120_000 }, (_, i) => `"w${i}"`).join(',')}]`
+    const c = tailwindCandidates([words, '<div className="bg-red-500 rounded-xl" />'])
+    expect(c).toEqual(expect.arrayContaining(['bg-red-500', 'rounded-xl']))
+  })
+
   it('splits class names out of code, keeping arbitrary values whole', () => {
     const c = tailwindCandidates(['<div className={cn("flex [&>svg]:size-4", on && "grid-cols-[repeat(3,1fr)]")}>'])
     expect(c).toEqual(expect.arrayContaining(['flex', '[&>svg]:size-4', 'grid-cols-[repeat(3,1fr)]']))
@@ -307,6 +341,14 @@ describe('Tailwind', () => {
     const out = await serveReactFile('app/src/app.css', pack.get('app/src/app.css') as Buffer, filesOf(pack))
     expect(out.body).toContain("font-family: 'Geist'")
     expect(out.body).toContain('url(/__atelier/kit/1/atelier-kit/fonts/geist.woff2)')
+  })
+
+  it('builds again when a stylesheet it imports from elsewhere in the pack changes', async () => {
+    const pack = app({ 'app/src/app.css': '@import "tailwindcss";\n@import "atelier-kit/tailwind.css";\n@import "/shared/theme.css";\n', 'shared/theme.css': '.brand-mark { color: red; }\n' })
+    const css = pack.get('app/src/app.css') as Buffer
+    expect((await serveReactFile('app/src/app.css', css, filesOf(pack))).body).toContain('color: red')
+    pack.set('shared/theme.css', Buffer.from('.brand-mark { color: blue; }\n'))
+    expect((await serveReactFile('app/src/app.css', css, filesOf(pack))).body).toContain('color: blue')
   })
 
   it('keeps a compiled stylesheet by its content and by the pack’s version', async () => {

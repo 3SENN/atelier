@@ -192,9 +192,10 @@ describe('the sandbox’s window-open handler', () => {
     expect(packLinkGesture(page.contents)).toBe(false)
     page.listeners.get('input-event')?.({}, { type: 'mouseMove' })
     expect(packLinkGesture(page.contents)).toBe(false)
-    page.listeners.get('input-event')?.({}, { type: 'mouseUp' })
-    // One click, one tab.
+    page.listeners.get('input-event')?.({}, { type: 'mouseDown' })
+    // One click, one tab: the click's mouse up doesn't count again.
     expect(packLinkGesture(page.contents)).toBe(true)
+    page.listeners.get('input-event')?.({}, { type: 'mouseUp' })
     expect(packLinkGesture(page.contents)).toBe(false)
     page.listeners.get('input-event')?.({}, { type: 'keyDown' })
     page.listeners.get('destroyed')?.()

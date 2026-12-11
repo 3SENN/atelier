@@ -9,7 +9,7 @@ import { EventEmitter } from 'node:events'
 import { Menu, WebContentsView, clipboard, shell, type BrowserWindow, type Session, type WebContents } from 'electron'
 import { PAGE, type AgentOverlay, type Bounds, type OrderEntry, type RailState, type TabInfo, type TabsSnapshot } from '@shared/ipc'
 import type { FindResult, LayoutBounds, NavigationEntry, SplitState } from '@shared/services'
-import { packAddLinkId, packsPageUrl } from '@shared/packs'
+import { addLinkGate, packAddLinkId, packsPageUrl } from '@shared/packs'
 import { chatUrl, internalTitle, isBlankUrl, isDestinationUrl, isInternalUrl, parseInternalUrl, resolveInternalUrl, type InternalNames } from '@shared/url'
 import type { HistoryStore } from './history'
 import { detachInput } from './input'
@@ -1658,11 +1658,11 @@ export class TabManager extends EventEmitter<TabManagerEvents> {
       if (tab.agentControlled) this.#sendOverlay(tab)
     })
     on('will-navigate', (event) => {
-      // PK-24: a pack's Add link opens its review beside the page, which stays (once per link in a short while, so a page can't stack them).
+      // PK-24: a pack's Add link opens its review beside the page, which stays (one every few seconds per page, so a page can't stack them).
       const added = event.isMainFrame ? packAddLinkId(event.url) : null
       if (added) {
         event.preventDefault()
-        if (!(tab.sandbox && /^atelier-pack:/i.test(tab.view.webContents.getURL())) && recentAddLink(added)) this.create(packsPageUrl({ add: added }), { afterId: tab.id })
+        if (!(tab.sandbox && /^atelier-pack:/i.test(tab.view.webContents.getURL())) && allowAddLink(tab.view.webContents.id)) this.create(packsPageUrl({ add: added }), { afterId: tab.id })
         return
       }
       const scheme = safeProtocol(event.url)
@@ -1742,11 +1742,5 @@ function addLinkPage(url: string): string {
   return id ? packsPageUrl({ add: id }) : url
 }
 
-const addLinksOpened = new Map<string, number>()
-/** Whether a page's Add link for this pack may open its review now: once per pack every few seconds, whatever the page does. */
-function recentAddLink(id: string, now = Date.now()): boolean {
-  const last = addLinksOpened.get(id) ?? 0
-  if (now - last < 3000) return false
-  addLinksOpened.set(id, now)
-  return true
-}
+/** Whether a page may open an Add link's review now: one every few seconds per page, whatever pack it names (PK-24). */
+export const allowAddLink = addLinkGate()

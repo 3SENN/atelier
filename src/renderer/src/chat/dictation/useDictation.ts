@@ -6,7 +6,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { atelier, call } from '../../api'
 import { useLatest } from '../../ui'
-import { DictationController, escapeCancels, type DictationError, type DictationPorts, type DictationView } from './machine'
+import { DictationController, escapeCancels, escapeForPopup, type DictationError, type DictationPorts, type DictationView } from './machine'
 
 // Dictation over the speech helper (MV-07), for any text field in the
 // chrome: the composer, the new tab's ask field, the rating note and setup.
@@ -80,18 +80,20 @@ export function useDictation(onFinal?: (text: string) => void, options: { single
     return () => window.removeEventListener('pagehide', leave)
   }, [machine])
 
-  // Esc while starting or listening throws the dictation away (the draft is untouched). It listens last, on the
-  // window, so an Esc that the @ list, a menu or a dialog handled first is left to them.
+  // Esc while starting or listening throws the dictation away (the draft is untouched). It listens first, on the
+  // window's capture, so a dialog, sheet or note around the field stays open; only the field's own open list or
+  // a menu takes the Esc before it (escapeForPopup), and the next Esc stops the dictation.
   const active = view.state === 'starting' || view.state === 'listening'
   useEffect(() => {
     if (!active) return
     const onKey = (e: KeyboardEvent): void => {
-      if (!escapeCancels(e, machine.view.state)) return
+      if (!escapeCancels(e, machine.view.state) || escapeForPopup(document.activeElement)) return
       e.preventDefault()
+      e.stopPropagation()
       machine.cancel()
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [active, machine])
 
   return { ...view, start: machine.start, stop: machine.stop, take: machine.take, cancel: machine.cancel, dismissError: machine.dismissError }

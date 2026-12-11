@@ -102,7 +102,17 @@ function ClaudeCodeProjects({ status, settings, update }: EngineSectionsProps): 
       live = false
     }
   }, [on])
-  const engine = settings.engine !== 'claude-code' ? { ok: false, text: t('engines.settings.projects.engineNotChosen') } : claude && claudeCodeReady(claude) ? { ok: true, text: t('engines.settings.projects.engineReady') } : { ok: false, text: t('engines.settings.projects.engineNotReady', { detail: claude?.detail ?? '' }) }
+  // Its status still on its way: checking, not "isn't ready" with nothing after it.
+  const engine: { ok: boolean | null; text: string } =
+    settings.engine !== 'claude-code'
+      ? { ok: false, text: t('engines.settings.projects.engineNotChosen') }
+      : claude === null
+        ? { ok: null, text: t('engines.settings.projects.engineChecking') }
+        : claudeCodeReady(claude)
+          ? { ok: true, text: t('engines.settings.projects.engineReady') }
+          : claude.detail
+            ? { ok: false, text: t('engines.settings.projects.engineNotReady', { detail: claude.detail }) }
+            : { ok: false, text: t('engines.settings.projects.engineNotReadyPlain') }
   return (
     <Section title={t('engines.settings.projects.title')}>
       <Card>

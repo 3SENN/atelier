@@ -52,4 +52,9 @@ export const projects = {
   'projects.studio.move': 'Verdergaan in een projectmap…',
   'projects.studio.moved': 'De app staat nu in {dir}. De chat gaat daar vanaf het volgende bericht verder met Claude Code.',
   'projects.studio.readOnly': 'Deze app staat in een map: bewerk hem daar, of vraag het de companion.',
+  'projects.studio.unsavedMove.title': 'Verplaatsen zonder de niet-bewaarde wijzigingen?',
+  'projects.studio.unsavedMove.message': '{count, plural, one {# bestand heeft een wijziging die niet is bewaard. De map krijgt de app zoals hij bewaard is, dus die wijziging blijft achter.} other {# bestanden hebben wijzigingen die niet zijn bewaard. De map krijgt de app zoals hij bewaard is, dus die wijzigingen blijven achter.}} Bewaar ze eerst in Bestanden om ze mee te nemen.',
+  'projects.studio.unsavedMove.confirm': 'Verplaatsen zonder',
+  'projects.studio.unsavedLeft': '{count, plural, one {# bestand had een wijziging die niet bewaard was toen de app naar zijn map ging. Die staat niet in de map.} other {# bestanden hadden wijzigingen die niet bewaard waren toen de app naar zijn map ging. Die staan niet in de map.}}',
+  'projects.studio.unsavedDiscard': 'Weggooien',
 } as const satisfies Dutch<typeof en>

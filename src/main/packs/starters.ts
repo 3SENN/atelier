@@ -430,7 +430,7 @@ export function starterFiles(starter: Starter, base: Pick<PackManifest, 'id' | '
     contributes: { apps: [app] },
     permissions,
   }
-  const named = (text: string): string => withBrand(text.replaceAll('%APP_NAME%', base.name).replaceAll('%APP_TITLE%', escapeHtml(base.name)))
+  const named = (text: string): string => withBrand(text.replaceAll('%APP_NAME%', () => base.name).replaceAll('%APP_TITLE%', () => escapeHtml(base.name)))
   const files = new Map<string, Buffer>([
     ['atelier-pack.json', Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`)],
     ['design.md', Buffer.from(named(DESIGN[starter]))],
@@ -441,7 +441,7 @@ export function starterFiles(starter: Starter, base: Pick<PackManifest, 'id' | '
     add('app/src/main.tsx', withBrand(reactMain))
     add('app/src/app.css', REACT_APP_CSS)
     // The app's name goes in as a string literal, quotes and all.
-    for (const [path, text] of Object.entries(REACT_OWN[starter] ?? {})) add(`app/src/${path}`, withBrand(text.replaceAll("'%APP_NAME%'", JSON.stringify(base.name))))
+    for (const [path, text] of Object.entries(REACT_OWN[starter] ?? {})) add(`app/src/${path}`, withBrand(text.replaceAll("'%APP_NAME%'", () => JSON.stringify(base.name))))
     for (const [path, text] of reactUiFiles('app/src')) add(path, text)
     return files
   }

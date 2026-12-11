@@ -93,6 +93,11 @@ interface IndexFile {
   seeded: boolean
   /** Packs an earlier version carried inside the app that were on here (PK-20), until added again or dismissed. */
   moved: string[]
+  /**
+   * Those packs' own entries as they were (what was granted, their folder, schedules and casts), so adding one again
+   * from the community index brings them back with its data.
+   */
+  carried: IndexEntry[]
 }
 
 const sourceSchema = z.object({ kind: z.enum(['file', 'link', 'index', 'draft', 'first-party', 'dev']), url: z.string().max(2048).optional() })
@@ -124,6 +129,7 @@ const indexSchema = z.object({
   lastUpdateCheck: z.number().nullable().default(null),
   seeded: z.boolean().default(false),
   moved: z.array(z.string().regex(PACK_ID_PATTERN)).max(50).default([]),
+  carried: z.array(z.unknown()).max(50).default([]),
 })
 
 /** A pack as the runtime sees it. */
@@ -203,7 +209,7 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
   readonly #logs: string
   readonly #now: () => number
   readonly #firstParty: Map<string, FirstPartyPack>
-  #index: IndexFile = { version: 1, packs: [], indexes: [], lastUpdateCheck: null, seeded: false, moved: [] }
+  #index: IndexFile = { version: 1, packs: [], indexes: [], lastUpdateCheck: null, seeded: false, moved: [], carried: [] }
   readonly #loaded = new LoadedMap(() => {
     this.#sorted = null
   })
@@ -264,7 +270,11 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
       const entry = entrySchema.safeParse(raw)
       if (entry.success) packs.push(entry.data as IndexEntry)
     }
-    this.#index = { version: 1, packs, indexes: parsed.data.indexes, lastUpdateCheck: parsed.data.lastUpdateCheck, seeded: parsed.data.seeded, moved: parsed.data.moved }
+    const carried = parsed.data.carried.flatMap((raw) => {
+      const entry = entrySchema.safeParse(raw)
+      return entry.success ? [entry.data as IndexEntry] : []
+    })
+    this.#index = { version: 1, packs, indexes: parsed.data.indexes, lastUpdateCheck: parsed.data.lastUpdateCheck, seeded: parsed.data.seeded, moved: parsed.data.moved, carried }
   }
 
   #writeIndex(): void {
@@ -292,6 +302,7 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
       // and one that was on is offered again on Yours, so adding it brings everything back.
       if (entry.source.kind === 'first-party') {
         if (entry.enabled && !this.#index.moved.includes(entry.id)) this.#index.moved.push(entry.id)
+        if (!this.#index.carried.some((c) => c.id === entry.id) && this.#index.carried.length < 50) this.#index.carried.push(entry)
         moved = true
         continue
       }
@@ -304,7 +315,8 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
       const icons = new Set(roots.length > 0 ? appIcons(raw) : [])
       const sizes = new Map<string, number>()
       try {
-        files = readPackFolder(dir, undefined, roots.length > 0 ? { stub: (p) => !icons.has(p) && roots.some((r) => p.startsWith(`${r}/`)), sizes } : {})
+        const whole = entry.source.kind !== 'dev'
+        files = readPackFolder(dir, undefined, roots.length > 0 ? { stub: (p) => !icons.has(p) && roots.some((r) => p.startsWith(`${r}/`)), sizes, whole } : { whole })
       } catch (err) {
         console.warn(`Pack ${entry.id} could not be read:`, err instanceof Error ? err.message : err)
         continue
@@ -478,7 +490,7 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
   allFiles(id: string): PackFiles {
     const pack = this.require(id)
     if (pack.onDisk.size === 0) return pack.files
-    return readPackFolder(this.#dirOf(pack.entry))
+    return readPackFolder(this.#dirOf(pack.entry), undefined, { whole: pack.entry.source.kind !== 'dev' })
   }
 
   /** Every file's path and size, in memory or on disk. */
@@ -501,13 +513,15 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
       writePackFolder(join(this.#installed, id), files)
     }
     const now = this.#now()
-    const before = this.#entry(id)
+    // One an earlier version carried inside the app comes back with what it had here (PK-20).
+    const before = this.#entry(id) ?? this.#index.carried.find((c) => c.id === id)
     // What was granted later carries over while the new version still lists it as optional.
     const kept = before?.granted ? keepGranted(before.granted, check.pack.manifest.optionalPermissions) : null
-    const entry: IndexEntry = { id, enabled: info.enable, source: info.source, installedAt: before?.installedAt ?? now, updatedAt: now, hash: packHash(files), signature: info.signature, keyId: info.keyId, update: null, granted: kept, assets: before?.assets ?? null, folder: before?.folder ?? null, schedules: before?.schedules ?? [], cast: before?.cast ?? null }
+    const entry: IndexEntry = { id, enabled: info.enable, source: info.source, installedAt: this.#entry(id)?.installedAt ?? now, updatedAt: now, hash: packHash(files), signature: info.signature, keyId: info.keyId, update: null, granted: kept, assets: before?.assets ?? null, folder: before?.folder ?? null, schedules: before?.schedules ?? [], cast: before?.cast ?? null }
     this.#index.packs = [...this.#index.packs.filter((e) => e.id !== id), entry]
-    // Added again: no longer one to offer on Yours.
+    // Added again: no longer one to offer on Yours, and what it carried is its own again.
     this.#index.moved = this.#index.moved.filter((m) => m !== id)
+    this.#index.carried = this.#index.carried.filter((c) => c.id !== id)
     if (info.signatureFile) writeAtomic(this.#signaturePath(id), JSON.stringify(info.signatureFile, null, 2))
     else rmSync(this.#signaturePath(id), { force: true })
     this.#writeIndex()

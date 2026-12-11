@@ -37,7 +37,7 @@ export function FeaturedPacks({ state, search, onReview }: { state: PacksState; 
   }, [packsKey])
 
   const q = search.trim().toLowerCase()
-  const shown = (items ?? []).filter((f) => !q || `${f.name} ${f.description} ${f.opens.join(' ')}`.toLowerCase().includes(q))
+  const shown = (items ?? []).filter((f) => !q || `${f.id} ${f.name} ${f.description} ${f.opens.join(' ')}`.toLowerCase().includes(q))
   if (shown.length === 0) return null
 
   const open = (f: FeaturedPackView): void => {

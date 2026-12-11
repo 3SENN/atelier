@@ -30,9 +30,23 @@ describe('the gesture clock', () => {
     expect(g.had(1, 31)).toBe(false)
   })
 
-  it('counts clicks, keys and taps, never moves or scrolls', () => {
-    for (const t of ['mouseDown', 'mouseUp', 'keyDown', 'rawKeyDown', 'char', 'gestureTap', 'touchStart', 'touchEnd']) expect(isGestureInput(t), t).toBe(true)
+  it('counts clicks, keys and taps once each, never moves or scrolls', () => {
+    for (const t of ['mouseDown', 'keyDown', 'rawKeyDown', 'touchEnd']) expect(isGestureInput(t), t).toBe(true)
+    // The other halves of one press: counting them would let one click open two pop-ups.
+    for (const t of ['mouseUp', 'char', 'gestureTap', 'touchStart']) expect(isGestureInput(t), t).toBe(false)
     for (const t of ['mouseMove', 'mouseWheel', 'mouseEnter', 'gestureScrollBegin', 'keyUp']) expect(isGestureInput(t), t).toBe(false)
+    expect(isGestureInput('rawKeyDown', 'Escape')).toBe(false)
+    expect(isGestureInput('rawKeyDown', 'Enter')).toBe(true)
+  })
+
+  it('opens one pop-up per click, however many events the click sends', () => {
+    const g = new GestureClock()
+    let opened = 0
+    for (const type of ['mouseDown', 'mouseUp']) {
+      if (isGestureInput(type)) g.note(7, 1000)
+      if (g.consume(7, 1001)) opened++
+    }
+    expect(opened).toBe(1)
   })
 })
 

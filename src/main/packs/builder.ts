@@ -105,6 +105,8 @@ const PICTURES = CLIENT_TOOL_IMAGES_MAX
 /** Time for a theme switch or a new width to settle before a picture. */
 const VIEW_SETTLE_MS = 450
 const SNAPSHOT_MS = 4_000
+/** How long switching a page to light or dark may take before the run goes on without it. */
+const SCHEME_MS = 3_000
 
 type Shot = { label: string; mediaType: 'image/jpeg'; data: string }
 
@@ -120,10 +122,14 @@ async function snapshot(wc: WebContents): Promise<DesignSnapshot | null> {
   }
 }
 
-/** Shows a page in light or dark (prefers-color-scheme), through the page's debugger; false when it can't. */
+/**
+ * Shows a page in light or dark (prefers-color-scheme), through the page's debugger; false when it can't. The page's
+ * renderer answers the command, so a page whose script never yields (a game stuck in a loop) gets a few seconds.
+ */
 async function emulateScheme(wc: WebContents, value: 'light' | 'dark'): Promise<boolean> {
   try {
-    await cdp.send(wc, 'Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] })
+    const answered = await Promise.race([cdp.send(wc, 'Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] }).then(() => true), sleep(SCHEME_MS).then(() => false)])
+    if (!answered) return false
     await sleep(VIEW_SETTLE_MS)
     return true
   } catch {
@@ -253,7 +259,10 @@ async function runStep(wc: WebContents, s: Exclude<PlayStep, { capture: string }
   if ('key' in s) {
     const code = keyCode(s.key)
     wc.sendInputEvent({ type: 'keyDown', keyCode: code })
+    // The character is what types a letter, and for Enter what submits a form or presses a focused button.
     if (code.length === 1) wc.sendInputEvent({ type: 'char', keyCode: code })
+    else if (code === 'Enter' || code === 'Return') wc.sendInputEvent({ type: 'char', keyCode: '\r' })
+    else if (code === 'Space') wc.sendInputEvent({ type: 'char', keyCode: ' ' })
     await sleep(s.holdMs ?? 60)
     wc.sendInputEvent({ type: 'keyUp', keyCode: code })
     return {}
@@ -447,75 +456,85 @@ async function playtest(
     if (stepShots >= stepRoom) skipped++
     else if (await capture(label)) stepShots++
   }
-  let loaded = true
-  try {
-    await Promise.race([win.loadURL(packUrl(packId, packAppEntryPath(app))), sleep(PAGE_LOAD_MS).then(() => Promise.reject(new Error('did not load in time')))])
-    await sleep(PLAY_SETTLE_MS)
-  } catch (err) {
-    loaded = false
-    errors.push(`Load failed: ${err instanceof Error ? err.message : String(err)}`)
-  }
+  const wcId = wc.id
   const steps = o.steps ?? []
   const explicit = steps.some((s) => 'capture' in s)
   const notes: string[] = []
   let failed: { step: number; did: string; error: string } | null = null
-  if (loaded) {
-    if (!explicit && steps.length > 0) await stepCapture('start')
-    for (const [i, s] of steps.entries()) {
-      if (signal.aborted || wc.isDestroyed()) break
-      if ('capture' in s) {
-        await stepCapture(s.capture)
-        continue
-      }
-      const done = await runStep(wc, s, scale)
-      if (done.note) notes.push(`step ${i + 1} (${describeStep(s)}): ${done.note}`)
-      if (done.error) {
-        // The rest would play on a screen the companion didn't expect: the views show where it stopped.
-        failed = { step: i + 1, did: describeStep(s), error: done.error }
-        break
-      }
-    }
-  }
   let frames: { average: number; p95: number; count: number } | null = null
   let design: DesignFinding[] = []
-  if (loaded && !wc.isDestroyed()) {
-    // Frame times measured in the page: sixty frames, average and the slow end.
-    frames = (await Promise.race([
-      wc.executeJavaScript('new Promise((resolve) => { const t = []; let last = performance.now(); const tick = (now) => { t.push(now - last); last = now; if (t.length < 60) requestAnimationFrame(tick); else { const s = [...t].sort((a, b) => a - b); resolve({ average: Math.round((t.reduce((a, b) => a + b, 0) / t.length) * 10) / 10, p95: Math.round(s[Math.floor(s.length * 0.95)] * 10) / 10, count: t.length }) } }; requestAnimationFrame(tick) })'),
-      sleep(4_000).then(() => null),
-    ])) as typeof frames
-    // The views, and the design check's look at each: light, dark, then a phone's width.
-    let release: (() => void) | null = null
+  let loaded = true
+  // Any throw (an app that closes its own window mid-run, a crash) becomes part of the report; cleanup always runs.
+  try {
     try {
-      release = cdp.acquire(wc)
-    } catch {
-      release = null
+      await Promise.race([win.loadURL(packUrl(packId, packAppEntryPath(app))), sleep(PAGE_LOAD_MS).then(() => Promise.reject(new Error('did not load in time')))])
+      await sleep(PLAY_SETTLE_MS)
+    } catch (err) {
+      loaded = false
+      errors.push(`Load failed: ${err instanceof Error ? err.message : String(err)}`)
     }
-    try {
-      const themed = release ? await emulateScheme(wc, 'light') : false
-      if (o.views.includes('light')) await capture(themed ? 'light' : 'end')
-      const light = await snapshot(wc)
-      let dark: DesignSnapshot | null = null
-      if (themed && (await emulateScheme(wc, 'dark'))) {
-        if (o.views.includes('dark')) await capture('dark')
-        dark = await snapshot(wc)
+    await playAndLook()
+  } catch (err) {
+    errors.push(`The test stopped: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  const state = runtime.testStates.get(wcId) ?? null
+  runtime.testStates.delete(wcId)
+  if (!win.isDestroyed()) win.destroy()
+  /** The steps, the frame timing and the views with their design check, on the loaded page. */
+  async function playAndLook(): Promise<void> {
+    if (loaded) {
+      if (!explicit && steps.length > 0) await stepCapture('start')
+      for (const [i, s] of steps.entries()) {
+        if (signal.aborted || wc.isDestroyed()) break
+        if ('capture' in s) {
+          await stepCapture(s.capture)
+          continue
+        }
+        const done = await runStep(wc, s, scale)
+        if (done.note) notes.push(`step ${i + 1} (${describeStep(s)}): ${done.note}`)
+        if (done.error) {
+          // The rest would play on a screen the companion didn't expect: the views show where it stopped.
+          failed = { step: i + 1, did: describeStep(s), error: done.error }
+          break
+        }
       }
-      let phone: DesignSnapshot | null = null
-      if (o.views.includes('phone') && !win.isDestroyed()) {
-        if (themed) await emulateScheme(wc, 'light')
-        win.setContentSize(PHONE.width, PHONE.height)
-        await sleep(VIEW_SETTLE_MS)
-        await capture(`phone ${PHONE.width}×${PHONE.height}`, PHONE.width)
-        phone = await snapshot(wc)
+    }
+    if (loaded && !wc.isDestroyed()) {
+      // Frame times measured in the page: sixty frames, average and the slow end.
+      frames = (await Promise.race([
+        wc.executeJavaScript('new Promise((resolve) => { const t = []; let last = performance.now(); const tick = (now) => { t.push(now - last); last = now; if (t.length < 60) requestAnimationFrame(tick); else { const s = [...t].sort((a, b) => a - b); resolve({ average: Math.round((t.reduce((a, b) => a + b, 0) / t.length) * 10) / 10, p95: Math.round(s[Math.floor(s.length * 0.95)] * 10) / 10, count: t.length }) } }; requestAnimationFrame(tick) })'),
+        sleep(4_000).then(() => null),
+      ])) as typeof frames
+      // The views, and the design check's look at each: light, dark, then a phone's width.
+      let release: (() => void) | null = null
+      try {
+        release = cdp.acquire(wc)
+      } catch {
+        release = null
       }
-      if (light) design = lintRenderedPage({ light, dark, phone }, o.design)
-    } finally {
-      release?.()
+      try {
+        const themed = release ? await emulateScheme(wc, 'light') : false
+        if (o.views.includes('light')) await capture(themed ? 'light' : 'end')
+        const light = await snapshot(wc)
+        let dark: DesignSnapshot | null = null
+        if (themed && (await emulateScheme(wc, 'dark'))) {
+          if (o.views.includes('dark')) await capture('dark')
+          dark = await snapshot(wc)
+        }
+        let phone: DesignSnapshot | null = null
+        if (o.views.includes('phone') && !win.isDestroyed()) {
+          if (themed) await emulateScheme(wc, 'light')
+          win.setContentSize(PHONE.width, PHONE.height)
+          await sleep(VIEW_SETTLE_MS)
+          await capture(`phone ${PHONE.width}×${PHONE.height}`, PHONE.width)
+          phone = await snapshot(wc)
+        }
+        if (light) design = lintRenderedPage({ light, dark, phone }, o.design)
+      } finally {
+        release?.()
+      }
     }
   }
-  const state = runtime.testStates.get(wc.id) ?? null
-  runtime.testStates.delete(wc.id)
-  if (!win.isDestroyed()) win.destroy()
   // The cards' picture (a proposal, the Studio): the light view; without one, a frame at the app's own size
   // (a step's capture, then dark), and the phone's only when it's all there is: cut to a card, it showed a zoomed strip.
   const phoneView = `phone ${PHONE.width}×${PHONE.height}`

@@ -273,3 +273,21 @@ describe('putting findings together', () => {
     expect(designFindingLine({ ...f('b'), where: 'p.x' })).toBe('b (p.x): fix')
   })
 })
+
+describe('the design check’s words in every language', () => {
+  it('lists every rule it reports, and each has its words in English and Dutch', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { DESIGN_RULES } = await import('../src/shared/appDesign')
+    const { EN } = await import('@shared/i18n/en')
+    const { NL } = await import('@shared/i18n/nl')
+    const source = readFileSync(new URL('../src/shared/appDesign.ts', import.meta.url), 'utf8')
+    const reported = [...new Set([...source.matchAll(/rule: '([a-z-]+)'/g)].map((m) => m[1] as string))].sort()
+    expect([...DESIGN_RULES].sort()).toEqual(reported)
+    for (const rule of DESIGN_RULES) {
+      for (const key of [`studio.design.${rule}`, `studio.design.${rule}.fix`]) {
+        expect((EN as Record<string, string>)[key], key).toBeTruthy()
+        expect((NL as Record<string, string>)[key], key).toBeTruthy()
+      }
+    }
+  })
+})

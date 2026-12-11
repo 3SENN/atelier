@@ -366,6 +366,17 @@ describe('start-up with big apps', () => {
     expect(changed).toBe(1)
   })
 
+  it('keeps an installed pack’s node_modules and dist: they are part of it, so it still checks out after a restart', async () => {
+    const dir = tmp()
+    const files = pack(manifest([game()]), { 'app/index.html': PAGE, 'app/node_modules/lib/index.js': 'export const x = 1', 'dist/notes.txt': 'kept' })
+    new PackStore(dir).install(files, { source: { kind: 'file' }, signature: 'unsigned', keyId: null, enable: true })
+    const again = new PackStore(dir, { verifyDelayMs: 60_000 })
+    await again.verifyNow()
+    expect(again.get('cafe')?.problems).toEqual([])
+    expect(again.isActive('cafe')).toBe(true)
+    expect([...again.allFiles('cafe').keys()]).toEqual(expect.arrayContaining(['app/node_modules/lib/index.js', 'dist/notes.txt']))
+  })
+
   /** An app pack installed in a fresh data folder, with its big file then changed on disk. */
   const tamperedApp = async (over: Partial<PackManifest> = {}, extra: Record<string, string> = {}): Promise<string> => {
     const { writeFileSync } = await import('node:fs')

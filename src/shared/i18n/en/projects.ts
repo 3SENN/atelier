@@ -51,4 +51,9 @@ export const projects = {
   'projects.studio.move': 'Continue in a project folder…',
   'projects.studio.moved': 'The app is in {dir} now. Its chat goes on there with Claude Code from the next message.',
   'projects.studio.readOnly': 'This app lives in a folder: edit it there, or ask the companion.',
+  'projects.studio.unsavedMove.title': 'Move without the edits not saved?',
+  'projects.studio.unsavedMove.message': '{count, plural, one {# file has an edit that isn’t saved. The folder gets the app as it is saved, so that edit stays behind.} other {# files have edits that aren’t saved. The folder gets the app as it is saved, so those edits stay behind.}} Save them in Files first to take them along.',
+  'projects.studio.unsavedMove.confirm': 'Move without them',
+  'projects.studio.unsavedLeft': '{count, plural, one {# file had an edit that wasn’t saved when the app moved to its folder. It isn’t in the folder.} other {# files had edits that weren’t saved when the app moved to its folder. They aren’t in the folder.}}',
+  'projects.studio.unsavedDiscard': 'Discard',
 } as const

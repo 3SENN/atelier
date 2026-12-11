@@ -279,7 +279,7 @@ export class ClaudeCodeBackend implements AgentBackend {
     // Claude Code takes its tools, folder and note at launch: a chat whose launch would differ now (tools that joined,
     // a project folder linked, changed or gone, its settings changed) needs a fresh process, which resumes the conversation.
     const project = this.#deps.projects?.launch(turn.chatId) ?? null
-    const planned = this.#plan(turn, session, project)
+    const planned = this.#plan(turn, session, project, cli.version ?? null)
     if (entry && entry.launchKey !== launchKey(planned.plan.cwd, planned.plan.args)) {
       await this.#drop(turn.chatId)
       entry = undefined
@@ -366,7 +366,7 @@ export class ClaudeCodeBackend implements AgentBackend {
    * documents), its project folder, and the prompt its session recorded.
    * Spawns nothing and writes no config; #launch does both.
    */
-  #plan(turn: BackendTurn, session: BackendTurn['session'], project: ProjectLaunch | null): { plan: LaunchPlan; tools: McpTool[]; configPath: string; project: ProjectLaunch | null } {
+  #plan(turn: BackendTurn, session: BackendTurn['session'], project: ProjectLaunch | null, cliVersion: string | null): { plan: LaunchPlan; tools: McpTool[]; configPath: string; project: ProjectLaunch | null } {
     const caps = turn.capabilities
     const clientSpecs = clientToolSpecs(caps.clientTools ?? [])
     const cSpecs = replyMcpTools(caps) // The extra client tools and local connector tools, with the same approvals
@@ -389,6 +389,7 @@ export class ClaudeCodeBackend implements AgentBackend {
       documentsNote: documents?.note ?? '',
       project,
       promptRecord: session ? this.#prompts.get(turn.chatId) : null,
+      cliVersion,
     })
     return { plan, tools, configPath, project }
   }

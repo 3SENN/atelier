@@ -208,7 +208,7 @@ describe('Atelier’s own packs and the website’s Add link (PK-20, PK-24)', ()
     expect(service.reviewArchive(encodeArchive(files('mine'), author.sign(packHash(files('mine')))), { kind: 'file' }).problems).toEqual([])
   })
 
-  it('opens the website’s Add link as that pack’s review from the community index, or the pack when it’s here', async () => {
+  it('opens the website’s Add link as that pack’s review from the community index, or the pack when it’s here, never switching it on', async () => {
     const { author } = setup([])
     const archive = encodeArchive(files('cafe'), author.sign(packHash(files('cafe'))))
     const online = setup([listed('cafe', archive)], { 'https://x.test/cafe-1.0.0.atelierpack': archive })
@@ -217,7 +217,9 @@ describe('Atelier’s own packs and the website’s Add link (PK-20, PK-24)', ()
     online.service.confirmInstall(review.token)
     online.service.setEnabled('cafe', false)
     const before = online.fetched.length
-    expect(await online.service.reviewListed('cafe')).toMatchObject({ kind: 'added', pack: { id: 'cafe', enabled: true } })
+    // Any page can open an Add link: it shows the pack, and only its own switch turns it back on.
+    expect(await online.service.reviewListed('cafe')).toMatchObject({ kind: 'added', pack: { id: 'cafe', enabled: false } })
+    expect(online.store.get('cafe')?.entry.enabled).toBe(false)
     expect(online.fetched.length).toBe(before)
   })
 
@@ -244,6 +246,17 @@ describe('Atelier’s own packs and the website’s Add link (PK-20, PK-24)', ()
     packs.splice(0, 1, listed('cafe', v2, '1.1.0'))
     await service.checkUpdates()
     expect(store.get('cafe')?.manifest.version).toBe('1.1.0')
+  })
+
+  it('updates a pack from the index it came from when that index isn’t under Sources any more', async () => {
+    const first = setup([])
+    const v1 = encodeArchive(files('cafe'), first.author.sign(packHash(files('cafe'))))
+    const v2 = encodeArchive(files('cafe', '1.1.0'), first.author.sign(packHash(files('cafe', '1.1.0'))))
+    const online = setup([listed('cafe', v2, '1.1.0')], { 'https://x.test/cafe-1.1.0.atelierpack': v2 })
+    for (const source of online.store.indexes()) online.store.removeIndex(source.url)
+    online.service.confirmInstall(online.service.reviewArchive(v1, { kind: 'index', url: COMMUNITY }).token)
+    await online.service.checkUpdates()
+    expect(online.store.get('cafe')?.manifest.version).toBe('1.1.0')
   })
 })
 

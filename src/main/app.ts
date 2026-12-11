@@ -50,7 +50,7 @@ import { setServiceRouter } from './services'
 import { setOverlayLayers } from './smokeKit'
 import type { SettingsStore } from './settings'
 import { routeShortcut, shortcuts, type InputSource } from './shortcuts'
-import type { Tab } from './tabs'
+import { allowAddLink, type Tab } from './tabs'
 import type { ThemeController } from './theme'
 import { createWindowContext, restoreSaved, type WindowFactoryDeps } from './windowContext'
 import { applyWindowMaterial, windowMaterial } from './windowMaterial'
@@ -537,11 +537,16 @@ export function startCore(deps: CoreDeps): CoreHandle {
 
   const windowOpen = (contents: WebContents, details: HandlerDetails): WindowOpenHandlerResponse => {
     const { url, disposition } = details
-    // PK-24: a pack's Add link opened as a new tab or window is that pack's review, in a tab of this window.
+    // PK-24: a pack's Add link opened as a new tab or window is that pack's review, in a tab of this window: after a
+    // click, never from an app's own page, and one every few seconds per page, so a page can't stack them.
     if (packAddLinkId(url)) {
       const at = windows.fromWebContents(contents.id)
+      const opener = at?.tabs.byWebContents(contents)
+      if (opener?.sandbox && /^atelier-pack:/i.test(contents.getURL())) return { action: 'deny' }
+      if (contents !== at?.chrome && !gestures.consume(contents.id)) return { action: 'deny' }
+      if (!allowAddLink(contents.id)) return { action: 'deny' }
       const home = at?.kind === 'normal' ? at : (windows.byRecent().find((w) => w.kind === 'normal') ?? null)
-      if (home) home.tabs.create(url, { activate: true, afterId: home === at ? home.tabs.byWebContents(contents)?.id : undefined })
+      if (home) home.tabs.create(url, { activate: true, afterId: home === at ? opener?.id : undefined })
       return { action: 'deny' }
     }
     const web = /^https?:/i.test(url)

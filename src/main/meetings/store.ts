@@ -147,7 +147,7 @@ export interface MeetingStoreOptions {
 
 const KINDS: readonly MeetingKind[] = ['meeting', 'recording']
 const STATUSES: readonly MeetingStatus[] = ['live', 'finishing', 'recorded', 'transcribed', 'summarizing', 'summarized', 'summary-pending', 'failed']
-const AUDIO_ONLY: readonly AudioOnlyReason[] = ['chosen', 'speech-denied', 'locale-unsupported']
+const AUDIO_ONLY: readonly AudioOnlyReason[] = ['chosen', 'speech-denied', 'locale-unsupported', 'recognizer-unavailable']
 const WARNINGS: readonly MeetingWarning[] = ['screen-missing', 'device-fallback', 'interrupted', 'mic-lost']
 
 function str(value: unknown, max: number, fallback = ''): string {

@@ -466,7 +466,7 @@ export function createSafety(app: AppContext): SafetyRuntime {
       update(e.tracker.responsive())
     }
     const onInput = (_ev: Event, input: Electron.InputEvent): void => {
-      if (isGestureInput(input.type)) gestures.note(wc.id)
+      if (isGestureInput(input.type, 'key' in input ? String(input.key) : undefined)) gestures.note(wc.id)
     }
     const onWillNavigate = (details: Event<WebContentsWillNavigateEventParams>): void => {
       if (!details.isMainFrame) return

@@ -12,6 +12,7 @@
 import { watch, type FSWatcher } from 'node:fs'
 import type { PackManifest } from '@shared/packs'
 import { log } from '../log'
+import { readPackFolder } from './files'
 import type { PackFiles } from './manifest'
 import type { PackStore } from './store'
 
@@ -27,7 +28,7 @@ const SETTLE_MS = 300
 export class DevLinks {
   readonly #store: PackStore
   readonly #onReloaded: (id: string, change: LinkedChange | null) => void
-  readonly #watchers = new Map<string, { dir: string; watcher: FSWatcher; timer: ReturnType<typeof setTimeout> | null }>()
+  readonly #watchers = new Map<string, { dir: string; watcher: FSWatcher; timer: ReturnType<typeof setTimeout> | null; files: PackFiles | null }>()
 
   constructor(store: PackStore, onReloaded: (id: string, change: LinkedChange | null) => void) {
     this.#store = store
@@ -50,7 +51,9 @@ export class DevLinks {
           this.#schedule(id)
         })
         watcher.on('error', () => this.#stop(id))
-        this.#watchers.set(id, { dir, watcher, timer: null })
+        // The folder as it is now, whole: the store keeps an app's own files on disk, not in memory, so what a change
+        // did to them is told by comparing with this.
+        this.#watchers.set(id, { dir, watcher, timer: null, files: readWhole(dir) })
       } catch (err) {
         log.warn('packs', 'A linked pack folder could not be watched', { error: err instanceof Error ? err.message : String(err) })
       }
@@ -64,11 +67,13 @@ export class DevLinks {
     w.timer = setTimeout(() => {
       w.timer = null
       const before = this.#store.get(id)
+      const beforeFiles = w.files
       let change: LinkedChange | null = null
       try {
         const now = this.#store.reloadLinked(id)
+        w.files = readWhole(w.dir)
         // Only a pack that ran before and runs now (no problems) can take a change in place.
-        if (before && before.problems.length === 0 && now.problems.length === 0) change = { manifest: now.manifest, before: before.files, after: now.files }
+        if (before && before.problems.length === 0 && now.problems.length === 0 && beforeFiles && w.files) change = { manifest: now.manifest, before: beforeFiles, after: w.files }
       } catch (err) {
         log.warn('packs', 'A linked pack folder could not be read again', { error: err instanceof Error ? err.message : String(err) })
         return
@@ -87,5 +92,14 @@ export class DevLinks {
 
   dispose(): void {
     for (const id of [...this.#watchers.keys()]) this.#stop(id)
+  }
+}
+
+/** A linked folder's files as served (node_modules and a project's dist/ left out), or null when it can't be read now. */
+function readWhole(dir: string): PackFiles | null {
+  try {
+    return readPackFolder(dir)
+  } catch {
+    return null
   }
 }

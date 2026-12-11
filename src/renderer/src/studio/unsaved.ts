@@ -52,6 +52,14 @@ export function moveUnsavedEdit(draftId: string, from: string, to: string): void
   changed()
 }
 
+/** Forgets every unsaved edit of a draft (it moved to a folder, where they can't be saved). */
+export function forgetUnsavedEdits(draftId: string): void {
+  const prefix = `${draftId}\u0000`
+  let gone = false
+  for (const key of [...edits.keys()]) if (key.startsWith(prefix)) gone = edits.delete(key) || gone
+  if (gone) changed()
+}
+
 /** The files of a draft with an unsaved edit, sorted. */
 export function unsavedPaths(draftId: string): string[] {
   const prefix = `${draftId}\u0000`

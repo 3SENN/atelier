@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { CaptionsOff, GripVertical, Mic, Pause, Play, Square } from 'lucide-react'
 import { formatElapsed, type RecordingPayload } from '@shared/meetingCapture'
+import type { AudioOnlyFallback } from '@shared/meetings'
 import type { FloatEvent } from '@shared/float'
 import { t } from '../../i18n/useT'
 import { isWindows } from '../../system/platform'
@@ -27,8 +28,9 @@ const BAR_SCALE = [0.55, 0.8, 1, 0.75, 0.5]
 const LEVEL_DECAY_MS = 400
 
 /** Why only audio is recorded, as this system says it (Windows has online speech recognition, not a Mac's). */
-function audioOnlyTip(fallback: 'speech-denied' | 'locale-unsupported') {
+function audioOnlyTip(fallback: AudioOnlyFallback) {
   if (fallback === 'speech-denied') return isWindows() ? 'capture.widget.audioOnlySpeech.win' : 'capture.widget.audioOnlySpeech'
+  if (fallback === 'recognizer-unavailable') return 'capture.widget.audioOnlyUnavailable'
   return isWindows() ? 'capture.widget.audioOnlyLocale.win' : 'capture.widget.audioOnlyLocale'
 }
 
@@ -94,7 +96,7 @@ function LiveWidget({ payload }: { payload: RecordingPayload }): ReactElement {
   const micLost = status.warnings.includes('mic-lost')
   const micOnly = status.warnings.includes('screen-missing')
   // Audio only because this Mac couldn't transcribe (not because you chose it).
-  const fallback = status.audioOnly === 'speech-denied' || status.audioOnly === 'locale-unsupported' ? status.audioOnly : null
+  const fallback = status.audioOnly && status.audioOnly !== 'chosen' ? status.audioOnly : null
   const settling = status.state === 'starting' || status.state === 'stopping'
   let note: string | null = null
   if (status.state === 'starting') note = t('capture.widget.starting')

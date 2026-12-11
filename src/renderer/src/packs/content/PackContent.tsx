@@ -58,7 +58,7 @@ export function PackContent({ packId, enabled }: { packId: string; enabled: bool
 }
 
 /** The Studio's Content section: edit mode and notes on the running draft, then its fields. */
-export function StudioContent({ packId, showable }: { packId: string; showable: boolean }): ReactElement {
+export function StudioContent({ packId, showable, readOnly = false }: { packId: string; showable: boolean; readOnly?: boolean }): ReactElement {
   const t = useT()
   const toast = useToast()
   const { view, setView } = useContent(packId, true)
@@ -68,9 +68,11 @@ export function StudioContent({ packId, showable }: { packId: string; showable: 
     <div className="ct-studio">
       {showable && (
         <div className="ct-studio__actions">
-          <Button size="sm" variant="secondary" icon={<PencilLine size={14} />} onClick={() => start('edit')}>
-            {t('content.studio.edit')}
-          </Button>
+          {!readOnly && (
+            <Button size="sm" variant="secondary" icon={<PencilLine size={14} />} onClick={() => start('edit')}>
+              {t('content.studio.edit')}
+            </Button>
+          )}
           {(view?.canAsk ?? true) && (
             <Button size="sm" variant="secondary" icon={<MessageSquarePlus size={14} />} onClick={() => start('note')}>
               {t('content.studio.note')}
@@ -80,7 +82,9 @@ export function StudioContent({ packId, showable }: { packId: string; showable: 
       )}
       {view && view.canAsk && <DraftNotes packId={packId} view={view} />}
       {view && view.apps.length === 0 && <p className="pk-muted pk-small">{t('content.studio.none', { companion: view.companion })}</p>}
-      {view?.apps.map((app) => (
+      {/* A project's draft is its folder's copy: its content changes there (notes to the companion still go). */}
+      {readOnly && view && view.apps.length > 0 && <p className="pk-muted pk-small">{t('projects.studio.readOnly')}</p>}
+      {!readOnly && view?.apps.map((app) => (
         <section key={app.appId} className="ct-studio__app" aria-label={app.name}>
           {view.apps.length > 1 && <h4 className="pk-block__title">{app.name}</h4>}
           <ContentFields packId={packId} draft app={app} onView={setView} />

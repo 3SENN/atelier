@@ -19,7 +19,8 @@ export interface StartComposerProps {
   /** While a companion is dragged: its colour, and whether it is over the composer. */
   drop: { tint: string; over: boolean } | null
   /** The send button's label and icon, e.g. "Add" on the add entry. */
-  action?: { label: string; icon?: ReactNode; enabled: boolean }
+  /** label names the button; note, when there is one, is its tooltip and description (why it waits, say). */
+  action?: { label: string; icon?: ReactNode; enabled: boolean; note?: string }
   onChange(value: string, field: HTMLTextAreaElement): void
   onCaret(field: HTMLTextAreaElement): void
   onBlur(): void
@@ -114,7 +115,7 @@ export const StartComposer = forwardRef<HTMLFormElement, StartComposerProps>(fun
         )}
         <div className="nt-composer__actions">
           {lead}
-          <button type="submit" className="nt-composer__send" disabled={!enabled} aria-label={action?.label ?? t('tabs.newTabStartComposer.send')} title={action?.label ?? t('tabs.newTabStartComposer.send')}>
+          <button type="submit" className="nt-composer__send" disabled={!enabled} aria-label={action?.label ?? t('tabs.newTabStartComposer.send')} aria-description={action?.note} title={action?.note ?? action?.label ?? t('tabs.newTabStartComposer.send')}>
             {opening ? <LoaderCircle className="nt-composer__spin" aria-hidden /> : (action?.icon ?? <ArrowUp aria-hidden />)}
           </button>
         </div>

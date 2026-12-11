@@ -46,9 +46,15 @@ export class GestureClock {
 /** The app's clock; popups.ts asks it for PopupRequest.userGesture. */
 export const gestures = new GestureClock()
 
-/** Input types that count as the person asking for something. */
-export function isGestureInput(type: string): boolean {
-  return type === 'mouseDown' || type === 'mouseUp' || type === 'keyDown' || type === 'rawKeyDown' || type === 'char' || type === 'gestureTap' || type === 'touchStart' || type === 'touchEnd'
+/**
+ * Input that counts as the person asking for something, once per press as in
+ * Chromium: a mouse press, a key press other than Esc, a finger lifted. The
+ * other halves of the same press (mouse up, the key's char, touch start, the
+ * tap after it) would arm the clock again, and one click would open two tabs.
+ */
+export function isGestureInput(type: string, key?: string): boolean {
+  if (type === 'keyDown' || type === 'rawKeyDown') return key !== 'Escape'
+  return type === 'mouseDown' || type === 'touchEnd'
 }
 
 /**

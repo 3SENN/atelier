@@ -365,7 +365,6 @@ export class VoiceTurns {
         for (const abort of this.#rewrites.values()) abort.abort()
         this.#cancelTurn()
         for (const turn of [...this.#turns.values()]) this.#drop(turn)
-        this.#missed.length = 0
         this.close()
         return
       case 'open-chat': {
@@ -402,7 +401,9 @@ export class VoiceTurns {
     }
   }
 
+  /** The HUD goes away; errors that waited for it go too, so none turns up turns later. */
   close(): void {
+    this.#missed.length = 0
     this.#clearCountdown()
     this.#setWatch(null)
     this.#hovered = false
@@ -475,8 +476,8 @@ export class VoiceTurns {
       if (!this.#ctx.float.isOpen('voice-hud')) this.#ctx.float.open('voice-hud', this.#hud)
       return
     }
-    // A quick press: nothing to say.
-    this.close()
+    // A quick press: nothing to say, unless an older turn's error waited for the HUD.
+    if (!this.#showMissed()) this.close()
   }
 
   #onSession(turn: Turn, e: SpeechSessionEvent): void {

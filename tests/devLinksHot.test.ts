@@ -4,7 +4,7 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // A linked folder's reload hands over what changed, so its tabs can take a React change in place (devLinks.ts).
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -31,23 +31,24 @@ function fakeStore(dir: string, runs: Array<{ files: Map<string, Buffer>; proble
 }
 
 describe('DevLinks', () => {
-  it('hands the files before and after a reload to its listener', async () => {
+  it('hands the folder’s files before and after a reload to its listener, an app’s own files included', async () => {
+    // The store keeps an app's files on disk, not in memory: the change is told from the folder itself.
     const dir = mkdtempSync(join(tmpdir(), 'devlinks-'))
     dirs.push(dir)
-    const v1 = new Map([['app/App.tsx', Buffer.from('export default function App() { return null }')]])
-    const v2 = new Map([['app/App.tsx', Buffer.from('export default function App() { return <b /> }')]])
-    const store = fakeStore(dir, [{ files: v1, problems: [] }, { files: v2, problems: [] }])
+    mkdirSync(join(dir, 'app'))
+    writeFileSync(join(dir, 'app', 'App.tsx'), 'export default function App() { return null }')
+    const store = fakeStore(dir, [{ files: new Map(), problems: [] }, { files: new Map(), problems: [] }])
     const got = new Promise<LinkedChange | null>((resolve) => {
       const links = new DevLinks(store as never, (_id, change) => {
         links.dispose()
         resolve(change)
       })
       links.sync()
-      setTimeout(() => writeFileSync(join(dir, 'touch.txt'), 'x'), 50)
+      setTimeout(() => writeFileSync(join(dir, 'app', 'App.tsx'), 'export default function App() { return <b /> }'), 50)
     })
     const change = await got
-    expect(change?.before).toBe(v1)
-    expect(change?.after).toBe(v2)
+    expect(change?.before.get('app/App.tsx')?.toString()).toBe('export default function App() { return null }')
+    expect(change?.after.get('app/App.tsx')?.toString()).toBe('export default function App() { return <b /> }')
   })
 
   it('hands over nothing when the folder has problems, so its tabs reload', async () => {

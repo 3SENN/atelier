@@ -38,7 +38,7 @@ vi.mock('../src/renderer/src/studio/useStudio', () => ({
 }))
 // Rendered on the server, where an external store needs a snapshot for it: the edits not saved yet are none.
 vi.mock('react', async (original) => ({ ...(await original<typeof import('react')>()), useSyncExternalStore: (_subscribe: unknown, snapshot: () => unknown) => snapshot() }))
-vi.mock('../src/renderer/src/i18n/useT', () => ({ useT: () => (key: string) => key }))
+vi.mock('../src/renderer/src/i18n/useT', () => ({ useT: () => (key: string) => key, useLanguage: () => ({ language: 'en', locale: 'en-GB', pseudo: false }) }))
 vi.mock('../src/renderer/src/packs/PermissionList', () => ({ PermissionList: () => null }))
 vi.mock('../src/renderer/src/ui', () => {
   const plain = ({ children }: { children?: ReactNode }) => createElement('span', null, children)

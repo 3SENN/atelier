@@ -353,6 +353,33 @@ describe('a second hold while the first is finishing (MV-05)', () => {
     await vi.advanceTimersByTimeAsync(3000)
     expect(t.turns.hud()).toMatchObject({ state: 'error', error: { code: 'no-field', text: expect.stringMatching(/lost words/i) } })
   })
+
+  it('an error that waited goes with the HUD it waited for, not into a later turn', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    platform.focus = [{ ...FIELD, editable: false }, FIELD, FIELD]
+    const t = setup({ target: 'field', stopMs: 50 })
+    t.heard.push('lost words', 'kept words', 'later words')
+    t.turns.start(t.key, false)
+    await vi.advanceTimersByTimeAsync(10)
+    const first = t.turns.end(false)
+    t.turns.start(t.key, false)
+    await vi.advanceTimersByTimeAsync(100)
+    await first
+    const second = t.turns.end(false)
+    await vi.advanceTimersByTimeAsync(100)
+    await second
+    expect(t.turns.hud().state).toBe('answered')
+    // Closed before its countdown ran out: the waiting error goes with it.
+    t.turns.close()
+    t.turns.start(t.key, false)
+    await vi.advanceTimersByTimeAsync(10)
+    const third = t.turns.end(false)
+    await vi.advanceTimersByTimeAsync(100)
+    await third
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(t.turns.hud().error).toBeNull()
+    expect(t.turns.hud().state).toBe('idle')
+  })
 })
 
 describe('the microphone failing during a hold (MV-04, MV-08)', () => {

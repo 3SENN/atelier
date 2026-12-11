@@ -94,6 +94,7 @@ export function WrapUpCard({ wrapUp }: { wrapUp: WrapUp }): ReactElement {
     if (wrapUp.phase === 'failed') body = t('capture.wrap.recordingFailedBody')
     else if (wrapUp.phase === 'ready' && audioOnly === 'speech-denied') body = t((isWindows() ? 'capture.wrap.recordingSavedSpeech.win' : 'capture.wrap.recordingSavedSpeech'))
     else if (wrapUp.phase === 'ready' && audioOnly === 'locale-unsupported') body = t((isWindows() ? 'capture.wrap.recordingSavedLocale.win' : 'capture.wrap.recordingSavedLocale'))
+    else if (wrapUp.phase === 'ready' && audioOnly === 'recognizer-unavailable') body = t('capture.wrap.recordingSavedUnavailable')
   } else {
     switch (wrapUp.phase) {
       case 'processing':

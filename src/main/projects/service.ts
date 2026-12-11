@@ -102,7 +102,11 @@ export function createProjectsService(deps: ProjectsServiceDeps): ProjectsServic
     return found
   }
   // A project's draft is its folder's copy: the store refuses every other write to it, naming the folder.
-  store.lockProjectDrafts?.((id) => registry.forPack(id)?.record.dir ?? null)
+  // Only while that copy is kept: with project folders turned off, or the folder gone, the draft is editable again.
+  store.lockProjectDrafts?.((id) => {
+    const dir = registry.forPack(id)?.record.dir ?? null
+    return dir && offered() && isDir(dir) ? dir : null
+  })
   const chatEngine =
     deps.chatEngine ??
     ((chatId: string): string | null => {
@@ -145,7 +149,7 @@ export function createProjectsService(deps: ProjectsServiceDeps): ProjectsServic
   }
 
   return {
-    defaultFolder: (name) => defaultProjectFolder(deps.home, name.trim() || 'My app'),
+    defaultFolder: (name, description) => defaultProjectFolder(deps.home, name.trim() || (description.trim() ? nameFromDescription(description) : '') || 'My app'),
 
     start(input: ProjectStartInput) {
       if (!offered()) throw new Error(mainT('projects.error.off'))
@@ -215,7 +219,7 @@ export function createProjectsService(deps: ProjectsServiceDeps): ProjectsServic
       const chatId = movable(packId, from)
       const draft = store.draft(packId)
       if (!draft.files) throw new Error(mainT('projects.error.noDraft'))
-      const template: ProjectTemplate = templateForDraft(draft.manifest)
+      const template: ProjectTemplate = templateForDraft(draft.manifest, draft.files)
       const written = writeDraftToFolder(dir, draft.files, template, { id: packId, name, description: (draft.manifest?.description ?? '').slice(0, 300) })
       log.info('packs', 'A draft moved into a project folder', { files: written.files.length, added: written.added.length })
       // The folder is the source from here: the draft is its copy, and the chat's next message runs Claude Code there.

@@ -107,7 +107,7 @@ export function watchPackGestures(contents: WebContents): void {
   watched.add(contents)
   const id = contents.id
   contents.on('input-event', (_event, input) => {
-    if (isGestureInput(input.type)) gestures.note(id)
+    if (isGestureInput(input.type, 'key' in input ? String(input.key) : undefined)) gestures.note(id)
   })
   contents.once('destroyed', () => gestures.forget(id))
 }

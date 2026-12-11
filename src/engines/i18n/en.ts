@@ -128,6 +128,8 @@ export const engines = {
   'engines.settings.projects.npm': '{brand} never runs npm. When you or Claude Code install packages, their install scripts run too: add only packages you trust.',
   'engines.settings.projects.engineReady': 'Claude Code is ready.',
   'engines.settings.projects.engineNotReady': 'Claude Code isn’t ready: {detail}',
+  'engines.settings.projects.engineNotReadyPlain': 'Claude Code isn’t ready yet.',
+  'engines.settings.projects.engineChecking': 'Checking Claude Code…',
   'engines.settings.projects.engineNotChosen': 'New chats run on your API key. Choose your Claude subscription above to build in project folders.',
   'engines.settings.projects.checking': 'Looking for Node.js and npm…',
   'engines.settings.projects.node': 'Node.js {version} found.',

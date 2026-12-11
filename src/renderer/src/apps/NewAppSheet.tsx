@@ -29,6 +29,7 @@ export function NewAppSheet({ open, onClose }: { open: boolean; onClose(chatId: 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const field = useRef<HTMLTextAreaElement>(null)
+  const starting = useRef(false)
   const id = useId()
   const settings = useSettingsView()
   const offered = projectsOffered(settings)
@@ -50,15 +51,19 @@ export function NewAppSheet({ open, onClose }: { open: boolean; onClose(chatId: 
     setChosen(null)
   }, [open])
 
-  // The folder it gets unless one is chosen: ~/Atelier Projects/<name>.
+  // The folder it gets unless one is chosen: ~/Atelier Projects/<name>, named from the description while the name is empty (as start does).
+  const described = name.trim() ? '' : text.trim().slice(0, 300)
   useEffect(() => {
     if (!inFolder) return
     let live = true
-    call('projectFolders', 'defaultFolder', name.trim()).then((dir) => live && setFallback(dir), () => undefined)
+    const timer = setTimeout(() => {
+      call('projectFolders', 'defaultFolder', name.trim(), described).then((dir) => live && setFallback(dir), () => undefined)
+    }, 150)
     return () => {
       live = false
+      clearTimeout(timer)
     }
-  }, [inFolder, name])
+  }, [inFolder, name, described])
 
   // A Vite project needs npm on this computer: say so before it starts, without stopping it.
   useEffect(() => {
@@ -80,12 +85,15 @@ export function NewAppSheet({ open, onClose }: { open: boolean; onClose(chatId: 
   }
 
   const start = async (): Promise<void> => {
+    // One start at a time: a second click, or ⌘↩ again, while the first is on its way would make a second app.
+    if (starting.current) return
     const description = text.trim()
     if (!description) {
       setError(t('platform.apps.new.empty'))
       field.current?.focus()
       return
     }
+    starting.current = true
     setBusy(true)
     setError(null)
     try {
@@ -102,6 +110,8 @@ export function NewAppSheet({ open, onClose }: { open: boolean; onClose(chatId: 
     } catch (err) {
       setError(errorText(err))
       setBusy(false)
+    } finally {
+      starting.current = false
     }
   }
 
@@ -153,7 +163,9 @@ export function NewAppSheet({ open, onClose }: { open: boolean; onClose(chatId: 
             </Field>
             <Field label={t('projects.new.folder')} hint={t('projects.new.folderHint')}>
               <div className="sp-field__row">
-                <code className="pl-path">{chosen ?? fallback}</code>
+                <code className="pl-path" title={chosen ?? fallback}>
+                  {chosen ?? fallback}
+                </code>
                 <Button size="sm" variant="secondary" onClick={() => void chooseFolder()}>
                   {t('projects.new.choose')}
                 </Button>
@@ -180,7 +192,7 @@ export function NewAppSheet({ open, onClose }: { open: boolean; onClose(chatId: 
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault()
-                void start()
+                if (!e.repeat) void start()
               }
             }}
           />

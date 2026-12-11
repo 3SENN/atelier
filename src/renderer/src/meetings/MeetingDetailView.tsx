@@ -352,7 +352,7 @@ function LocalEngineOffer({ onReady }: { onReady(): void }): ReactElement | null
  */
 function AudioOnlyNotice({ meeting, reason, message: own, transcribeLabel: label, transcribing, onTranscribe }: { meeting: MeetingDetail; reason: AudioOnlyReason; message?: string; transcribeLabel?: string; transcribing: boolean; onTranscribe(): void }): ReactElement {
   const t = useT()
-  const message = own ?? (reason === 'speech-denied' ? t((isWindows() ? 'meetings.detail.audioOnlySpeech.win' : 'meetings.detail.audioOnlySpeech')) : reason === 'locale-unsupported' ? t((isWindows() ? 'meetings.detail.audioOnlyLocale.win' : 'meetings.detail.audioOnlyLocale')) : t('meetings.detail.audioOnly'))
+  const message = own ?? (reason === 'speech-denied' ? t((isWindows() ? 'meetings.detail.audioOnlySpeech.win' : 'meetings.detail.audioOnlySpeech')) : reason === 'locale-unsupported' ? t((isWindows() ? 'meetings.detail.audioOnlyLocale.win' : 'meetings.detail.audioOnlyLocale')) : reason === 'recognizer-unavailable' ? t('meetings.detail.audioOnlyUnavailable') : t('meetings.detail.audioOnly'))
   // macOS asks only once; after that the switch is in System Settings.
   const allowSpeech = async (): Promise<void> => {
     const now = await call('speech', 'request', 'speech').catch(() => null)

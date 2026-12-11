@@ -210,6 +210,21 @@ export function packAddLinkId(url: string): string | null {
   return id && PACK_ID_PATTERN.test(id) ? id : null
 }
 
+/**
+ * How often a page may open Add-link reviews (PK-24): one every `windowMs` per page, whatever pack it names, so a page
+ * that loops over Add links (a redirect loop, `window.open` on a timer) can't stack tabs. Keyed by the page's
+ * webContents id; old entries are forgotten.
+ */
+export function addLinkGate(windowMs = 3000): (sourceId: number, now?: number) => boolean {
+  const last = new Map<number, number>()
+  return (sourceId, now = Date.now()) => {
+    if (now - (last.get(sourceId) ?? Number.NEGATIVE_INFINITY) < windowMs) return false
+    if (last.size > 64) for (const [id, at] of last) if (now - at >= windowMs) last.delete(id)
+    last.set(sourceId, now)
+    return true
+  }
+}
+
 /** The bridge's IPC channels (src/preload/pack.ts ↔ src/main/packs/bridge.ts). */
 export const PACK_IPC = {
   /** sendSync at boot: the pack's id, name and version, or null outside a pack page. */
@@ -2033,7 +2048,7 @@ export interface PacksServices {
     featured(): FeaturedPackView[]
     /** Switches an added featured pack on, or fetches it from the community index for its review. */
     addFeatured(id: string): Promise<FeaturedAdd>
-    /** PK-24: the review of a pack in the community index by its id (the website's add link); its summary when it's installed already. */
+    /** PK-24: the review of a pack in the community index by its id (the website’s add link); its summary when it’s installed already, never switched on by the link. */
     reviewListed(id: string): Promise<FeaturedAdd>
     /** Packs that came with an earlier version and were on: "add again" on Yours, their data kept (PK-20). Dismissing one forgets it. */
     dismissMoved(id: string): void

@@ -101,7 +101,27 @@ export function pageStep(action: PageAction): PageAnswer {
     return `${kindOf(el)}${name ? ` "${short(name)}"` : ''}`
   }
   /** The element a target names: the first visible match, preferring controls and exact words. */
-  const find = (target: PageTarget): { el: Element; matches: number } | { error: string } => {
+  // What a person can reach: not what an open modal hides (aria-hidden, inert), and the top modal's own controls first.
+  const topModal = (): Element | null => {
+    const open = [...document.querySelectorAll('dialog[open], [role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]')].filter((el) => {
+      if (!shown(el)) return false
+      if (el.tagName !== 'DIALOG') return true
+      try {
+        return el.matches(':modal')
+      } catch {
+        return true
+      }
+    })
+    return open[open.length - 1] ?? null
+  }
+  const reachable = (els: Element[]): Element[] => {
+    const live = els.filter((el) => !el.closest('[aria-hidden="true"], [inert]'))
+    const list = live.length > 0 ? live : els
+    const top = topModal()
+    if (!top) return list
+    return [...list.filter((el) => top.contains(el)), ...list.filter((el) => !top.contains(el))]
+  }
+  const find = (target: PageTarget): { el: Element; matches: number; others: Element[] } | { error: string } => {
     if ('selector' in target) {
       let all: Element[] = []
       let valid = true
@@ -110,8 +130,8 @@ export function pageStep(action: PageAction): PageAnswer {
       } catch {
         valid = false
       }
-      const visible = all.filter(shown)
-      if (visible.length > 0) return { el: visible[0] as Element, matches: visible.length }
+      const visible = reachable(all.filter(shown))
+      if (visible.length > 0) return { el: visible[0] as Element, matches: visible.length, others: visible.slice(1) }
       if (target.orText) return find({ text: target.selector })
       if (!valid) return { error: `${JSON.stringify(target.selector)} is not a valid CSS selector` }
       return { error: all.length > 0 ? `${all.length} element${all.length === 1 ? '' : 's'} match ${JSON.stringify(target.selector)}, but none is visible; ${onScreen()}` : `nothing matches ${JSON.stringify(target.selector)}; ${onScreen()}` }
@@ -143,12 +163,11 @@ export function pageStep(action: PageAction): PageAnswer {
         return ea - eb || ra.width * ra.height - rb.width * rb.height
       })
     }
-    const pool = exact.length > 0 ? exact : partial.length > 0 ? partial : texts
-    if (pool.length === 0) return { error: `nothing on the page says "${short(norm(target.text))}"; ${onScreen()}` }
-    const first = pool[0] as Element
+    const found = exact.length > 0 ? exact : partial.length > 0 ? partial : texts
+    if (found.length === 0) return { error: `nothing on the page says "${short(norm(target.text))}"; ${onScreen()}` }
     // A piece of text inside a control stands for the control.
-    const el = pool === texts ? (first.closest(INTERACTIVE) ?? first) : first
-    return { el, matches: pool === texts ? 1 : pool.length }
+    const pool = reachable(found === texts ? [...new Set(texts.map((t) => t.closest(INTERACTIVE) ?? t))] : found)
+    return { el: pool[0] as Element, matches: found === texts ? 1 : pool.length, others: pool.slice(1) }
   }
   const inView = (r: DOMRect): boolean => r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth
 
@@ -188,31 +207,45 @@ export function pageStep(action: PageAction): PageAnswer {
 
   const found = find(action.target)
   if ('error' in found) return { ok: false, error: found.error }
-  const { el, matches } = found
-  let r = el.getBoundingClientRect()
-  if (!inView(r)) {
+  const { el: first, matches, others } = found
+  const noteFor = (name: string, nth: number): string | undefined => (matches > 1 ? `${matches} matches; used ${nth === 0 ? 'the first' : `number ${nth + 1}`}, ${name}. Give { selector } to pick another.` : undefined)
+  const bring = (el: Element): DOMRect => {
+    const r = el.getBoundingClientRect()
+    if (inView(r)) return r
     el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' as ScrollBehavior })
-    r = el.getBoundingClientRect()
+    return el.getBoundingClientRect()
   }
-  const name = describe(el)
-  const note = matches > 1 ? `${matches} matches; used the first, ${name}. Give { selector } to pick another.` : undefined
-  if (action.why === 'scroll') return { ok: true, name, ...(note ? { note } : {}) }
-  // The centre, or another point of it when something lies over the centre.
-  const points: Array<[number, number]> = [
-    [r.left + r.width / 2, r.top + r.height / 2],
-    [r.left + Math.min(8, r.width / 4), r.top + r.height / 2],
-    [r.right - Math.min(8, r.width / 4), r.top + r.height / 2],
-    [r.left + r.width / 2, r.top + Math.min(6, r.height / 4)],
-  ]
+  if (action.why === 'scroll') {
+    bring(first)
+    const name = describe(first)
+    const note = noteFor(name, 0)
+    return { ok: true, name, ...(note ? { note } : {}) }
+  }
+  // The first match a click reaches: its centre, or another point of it when something lies over the centre.
   let cover: Element | null = null
-  for (const [px, py] of points) {
-    const x = Math.round(Math.min(Math.max(px, 1), innerWidth - 2))
-    const y = Math.round(Math.min(Math.max(py, 1), innerHeight - 2))
-    const hit = document.elementFromPoint(x, y)
-    // A styled checkbox is often drawn by its label, over the input.
-    const byLabel = !!hit && el instanceof HTMLInputElement && [...(el.labels ?? [])].some((l) => l.contains(hit))
-    if (!hit || el.contains(hit) || hit.contains(el) || byLabel) return { ok: true, x, y, name, ...(note ? { note } : {}) }
-    cover ??= hit
+  const tries = [first, ...others].slice(0, 8)
+  for (const [nth, el] of tries.entries()) {
+    const r = bring(el)
+    const points: Array<[number, number]> = [
+      [r.left + r.width / 2, r.top + r.height / 2],
+      [r.left + Math.min(8, r.width / 4), r.top + r.height / 2],
+      [r.right - Math.min(8, r.width / 4), r.top + r.height / 2],
+      [r.left + r.width / 2, r.top + Math.min(6, r.height / 4)],
+    ]
+    for (const [px, py] of points) {
+      const x = Math.round(Math.min(Math.max(px, 1), innerWidth - 2))
+      const y = Math.round(Math.min(Math.max(py, 1), innerHeight - 2))
+      const hit = document.elementFromPoint(x, y)
+      // A styled checkbox is often drawn by its label, over the input.
+      const byLabel = !!hit && el instanceof HTMLInputElement && [...(el.labels ?? [])].some((l) => l.contains(hit))
+      if (!hit || el.contains(hit) || hit.contains(el) || byLabel) {
+        const name = describe(el)
+        const note = noteFor(name, nth)
+        return { ok: true, x, y, name, ...(note ? { note } : {}) }
+      }
+      if (nth === 0) cover ??= hit
+    }
   }
-  return { ok: false, error: `${name} is covered by ${cover ? describe(cover) : 'something'}, so it can't be ${action.why === 'hover' ? 'pointed at' : 'clicked'}; close what lies over it first` }
+  if (tries.length > 1) bring(first)
+  return { ok: false, error: `${describe(first)} is covered by ${cover ? describe(cover) : 'something'}, so it can't be ${action.why === 'hover' ? 'pointed at' : 'clicked'}; close what lies over it first` }
 }

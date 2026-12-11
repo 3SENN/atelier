@@ -57,6 +57,9 @@ ${APP_DESIGN_RULES}
 
 // ---- the design check ----
 
+/** Every rule the design check reports; each has its words in every language (studio.design.<rule> and .fix). */
+export const DESIGN_RULES: readonly string[] = ['kit', 'colours', 'gradient', 'gradient-text', 'glass', 'glow', 'emoji', 'stripe', 'focus', 'transition', 'unlabelled', 'contrast', 'small-text', 'narrow', 'icons', 'primary', 'cut-off', 'native-controls', 'phone-width', 'phone-table', 'tight-cards', 'palette']
+
 /** One thing the design check found: what is off, where, and how to fix it. A hint is a nudge, not a problem. */
 export interface DesignFinding {
   /** The rule; a rule found both in the rendered page and in the source is reported once. */

@@ -18,14 +18,18 @@ export type MeetingStatus = 'live' | 'finishing' | 'recorded' | 'transcribed' | 
 
 /**
  * Why a meeting is recorded as audio only: you chose Record audio only, or
- * this Mac couldn't transcribe it (Speech Recognition is off for Atelier, or the
- * language isn't supported), so Atelier recorded the audio instead of failing.
+ * this Mac couldn't transcribe it (Speech Recognition is off for Atelier, the
+ * language isn't supported, or its recognizer couldn't listen then: offline,
+ * or Dictation off), so Atelier recorded the audio instead of failing.
  */
-export type AudioOnlyReason = 'chosen' | 'speech-denied' | 'locale-unsupported'
+export type AudioOnlyReason = 'chosen' | 'speech-denied' | 'locale-unsupported' | 'recognizer-unavailable'
+
+/** The reasons Atelier fell back to audio only (not ones you chose). */
+export type AudioOnlyFallback = Exclude<AudioOnlyReason, 'chosen'>
 
 /** The audio-only reason a failed transcription start falls back to; null when recording can't help either. */
-export function audioOnlyFallback(code: SpeechErrorCode): AudioOnlyReason | null {
-  return code === 'speech-denied' || code === 'locale-unsupported' ? code : null
+export function audioOnlyFallback(code: SpeechErrorCode): AudioOnlyFallback | null {
+  return code === 'speech-denied' || code === 'locale-unsupported' || code === 'recognizer-unavailable' ? code : null
 }
 
 /** `mic-lost`: the microphone went away mid-call and none could take over; the other side was still recorded. */

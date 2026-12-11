@@ -4,7 +4,7 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest'
-import { packAddLinkId, packsPageUrl } from '../src/shared/packs'
+import { addLinkGate, packAddLinkId, packsPageUrl } from '../src/shared/packs'
 
 describe('the website’s Add link (PK-24)', () => {
   it('reads the pack id from the site’s /add/ page', () => {
@@ -33,5 +33,14 @@ describe('the website’s Add link (PK-24)', () => {
 
   it('opens the Packs page’s review address', () => {
     expect(packsPageUrl({ add: 'pdf-tools' })).toBe('atelier://packs?add=pdf-tools')
+  })
+
+  it('lets a page open one Add link review every few seconds, whatever pack it names', () => {
+    const allow = addLinkGate(3000)
+    expect(allow(1, 0)).toBe(true)
+    expect(allow(1, 10)).toBe(false)
+    expect(allow(1, 2999)).toBe(false)
+    expect(allow(2, 20)).toBe(true)
+    expect(allow(1, 3000)).toBe(true)
   })
 })

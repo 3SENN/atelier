@@ -359,7 +359,7 @@ export function NewTabPage({ tabId, onAsk }: NewTabPageProps) {
                     webMode && !text.trim()
                     ? { label: tr('newTabSearch.action.search', { engine: search.engine.name }), icon: <Search aria-hidden />, enabled: false }
                     : !text.trim()
-                      ? { label: heldTip ?? tStatic('meetings.dictation.talkTo', { name }), icon: <Mic aria-hidden className={heldTip ? 'dict-held-icon' : undefined} />, enabled: dictation.available }
+                      ? { label: tStatic('meetings.dictation.talkTo', { name }), ...(heldTip ? { note: heldTip } : {}), icon: <Mic aria-hidden className={heldTip ? 'dict-held-icon' : undefined} />, enabled: dictation.available }
                       : search.plan.enter && search.plan.enter.kind !== 'ask'
                         ? { label: enterLabel(search.plan.enter, name, tr) ?? '', icon: search.plan.enter.kind === 'go' ? <ArrowRight aria-hidden /> : <Search aria-hidden />, enabled: !opening }
                         : undefined

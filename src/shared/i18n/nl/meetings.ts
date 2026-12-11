@@ -124,6 +124,7 @@ export const meetings = {
   'meetings.detail.audioOnlySpeech': 'Alleen als audio opgenomen, omdat Spraakherkenning uit staat voor {brand}. Sta het toe en transcribeer de opname dan.',
   'meetings.detail.audioOnlySpeech.win': 'Alleen als audio opgenomen, omdat online spraakherkenning uit staat in Windows. Zet het aan, of laat {brand} de opname op deze computer transcriberen.',
   'meetings.detail.audioOnlyLocale': 'Alleen als audio opgenomen, omdat deze Mac de taal van de vergadering niet kan transcriberen. Kies een andere taal in Instellingen › Transcriptie en transcribeer het dan.',
+  'meetings.detail.audioOnlyUnavailable': 'Alleen als audio opgenomen, omdat spraakherkenning toen niet kon luisteren (misschien was er internet nodig, of moest Dicteren aan staan). Transcribeer het nu.',
   'meetings.detail.audioOnlyLocale.win': 'Alleen als audio opgenomen, omdat deze pc de taal van de vergadering niet kan transcriberen. Kies een andere taal in Instellingen › Transcriptie, of laat {brand} het op deze computer transcriberen.',
   'meetings.detail.allowSpeech': 'Sta Spraakherkenning toe',
   'meetings.detail.allowSpeech.win': 'Zet online spraakherkenning aan',

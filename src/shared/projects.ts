@@ -77,8 +77,8 @@ export interface ProjectStartInput {
 /** The projectFolders service namespace (src/shared/services.ts merges it). */
 export interface ProjectFoldersServices {
   projectFolders: {
-    /** Where a new project called `name` goes by default (not created yet). */
-    defaultFolder(name: string): string
+    /** Where a new project goes by default (not created yet): called `name`, or named from `description` as start() does when it has none. */
+    defaultFolder(name: string, description: string): string
     /** Picks or creates a folder with a dialog; null when cancelled. */
     chooseFolder(): Promise<string | null>
     /**

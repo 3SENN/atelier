@@ -16,7 +16,7 @@ import { call, errorText, formatBytes } from '../api'
 import { useT } from '../i18n/useT'
 import { Button, EmptyState, IconButton, InlineRename, SkeletonRows, cx, isMac, showMenu, toast, useConfirm } from '../ui'
 import { useStudioData } from './useStudio'
-import { moveUnsavedEdit, setUnsavedEdit, subscribeUnsaved, unsavedEdit, unsavedPaths, unsavedVersion } from './unsaved'
+import { forgetUnsavedEdits, moveUnsavedEdit, setUnsavedEdit, subscribeUnsaved, unsavedEdit, unsavedPaths, unsavedVersion } from './unsaved'
 
 const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif|ico|bmp)$/i
 
@@ -77,6 +77,15 @@ export function StudioFiles({ view, focus, readOnly = false }: { view: StudioDra
             draftId={view.id}
           />
         )}
+        {/* Moved to a folder (from the chat) with edits not saved: they can't be saved here any more, so say so once. */}
+        {readOnly && unsaved.size > 0 && (
+          <div className="studio-toolbar">
+            <p className="studio-muted studio-small">{t('projects.studio.unsavedLeft', { count: unsaved.size })}</p>
+            <Button size="sm" variant="ghost" onClick={() => forgetUnsavedEdits(view.id)}>
+              {t('projects.studio.unsavedDiscard')}
+            </Button>
+          </div>
+        )}
         {list.error && !list.data ? (
           <p className="studio-error">{list.error}</p>
         ) : !list.data ? (
@@ -93,7 +102,7 @@ export function StudioFiles({ view, focus, readOnly = false }: { view: StudioDra
                       {folder && <span className="studio-file__folder">{folder}/</span>}
                       {f.path.slice(folder ? folder.length + 1 : 0)}
                     </span>
-                    {unsaved.has(f.path) && <span className="studio-unsaved">{t('studio.files.unsaved')}</span>}
+                    {!readOnly && unsaved.has(f.path) && <span className="studio-unsaved">{t('studio.files.unsaved')}</span>}
                   </button>
                 </li>
               )

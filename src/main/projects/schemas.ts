@@ -15,7 +15,7 @@ const folder = z.string().trim().min(2).max(1024).refine((p) => !p.includes('\0'
 
 export const PROJECTS_SCHEMAS = {
   projectFolders: {
-    defaultFolder: z.tuple([z.string().max(PROJECT_NAME_MAX)]),
+    defaultFolder: z.tuple([z.string().max(PROJECT_NAME_MAX), z.string().max(10_000)]),
     chooseFolder: z.tuple([]),
     start: z.tuple([
       z

@@ -213,6 +213,7 @@ describe('Atelier’s own packs (PK-20)', () => {
     const before = new PackStore(dataDir, { firstParty: [carried('seo', true), carried('image-tools', false)] })
     before.setEnabled('seo', true)
     before.writeStorage('seo', { projects: [1] })
+    before.setFolder('seo', '/Users/someone/Reports')
     before.flush()
     const after = new PackStore(dataDir)
     expect(after.get('seo')).toBeUndefined()
@@ -222,6 +223,8 @@ describe('Atelier’s own packs (PK-20)', () => {
     // Added again from the index: everything it kept is there.
     after.install(files(manifest({ id: 'seo', name: 'SEO' })), { source: { kind: 'index', url: 'https://index.test/index.json' }, signature: 'unsigned', keyId: null, enable: true })
     expect(after.storage('seo')).toEqual({ projects: [1] })
+    // And what it was given here, such as its folder, comes back with it.
+    expect(after.get('seo')?.entry.folder).toBe('/Users/someone/Reports')
     expect(after.moved()).toEqual([])
     const other = new PackStore(tmp(), { firstParty: [carried('pdf-tools', true)] })
     expect(other.get('pdf-tools')).toBeDefined()

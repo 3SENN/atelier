@@ -10,14 +10,20 @@
 // draft's chat.
 import { useState, type ReactElement } from 'react'
 import { CircleAlert, CircleCheck, PlayCircle } from 'lucide-react'
+import { DESIGN_RULES } from '@shared/appDesign'
 import type { StudioCheck, StudioDraftView } from '@shared/studio'
 import { atelier, call, errorText } from '../api'
-import { useT } from '../i18n/useT'
+import { useLanguage, useT, type T } from '../i18n/useT'
 import { PermissionList } from '../packs/PermissionList'
 import { Button, cx, formatRelative, toast, useNow } from '../ui'
 import { closeStudioSheet } from './useStudio'
 
 /** Everything a check found wrong, one line each. */
+/** A rule's words (`rule` or `rule.fix`) in the app's language; the check's own English for a rule it doesn't know. */
+function designText(t: T, key: string, english: string): string {
+  return DESIGN_RULES.includes(key.replace(/\.fix$/, '')) ? t(`studio.design.${key}` as Parameters<T>[0]) : english
+}
+
 export function checkProblems(check: StudioCheck | null, problems: readonly string[]): string[] {
   const out = [...problems]
   if (!check) return out
@@ -36,6 +42,8 @@ export function StudioChecks({ view }: { view: StudioDraftView }): ReactElement 
   const problems = checkProblems(check, view.problems)
   // A check kept from before the design check has none.
   const design = check?.design ?? []
+  // The check writes its findings in English, with counts and CSS for the companion; other languages get each rule's own words.
+  const english = useLanguage().locale.toLowerCase().startsWith('en')
 
   const run = async (): Promise<void> => {
     setRunning(true)
@@ -115,14 +123,14 @@ export function StudioChecks({ view }: { view: StudioDraftView }): ReactElement 
             {design.map((f, i) => (
               <li key={`${f.rule}:${i}`} className={cx(f.hint && 'studio-muted')}>
                 {f.hint && `${t('studio.checks.hint')}: `}
-                {f.what}
+                {english ? f.what : designText(t, f.rule, f.what)}
                 {f.where && (
                   <>
                     {' · '}
                     <span className="studio-mono">{f.where}</span>
                   </>
                 )}
-                {` · ${f.fix}`}
+                {` · ${english ? f.fix : designText(t, `${f.rule}.fix`, f.fix)}`}
               </li>
             ))}
           </ul>

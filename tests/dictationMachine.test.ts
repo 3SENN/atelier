@@ -3,10 +3,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { parseHTML } from 'linkedom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { t } from '@shared/i18n/core'
 import type { SpeechPermissions, SpeechSessionEvent, SpeechStatus } from '@shared/speech'
-import { BUSY_RETRY_MS, DictationController, STOP_GRACE_MS, STOP_WAIT_MS, TIDY_WAIT_MS, codeFromError, errorFromRejection, escapeCancels, type DictationPorts } from '../src/renderer/src/chat/dictation/machine'
+import { BUSY_RETRY_MS, DictationController, STOP_GRACE_MS, STOP_WAIT_MS, TIDY_WAIT_MS, codeFromError, errorFromRejection, escapeCancels, escapeForPopup, type DictationPorts } from '../src/renderer/src/chat/dictation/machine'
 import { dictationErrorCopy, errorMessage, heldMessage } from '../src/renderer/src/chat/dictation/logic'
 
 // Chrome dictation's state machine (MV-07, MV-08, MV-15): starting and its
@@ -488,6 +489,20 @@ describe('Esc and error codes', () => {
     expect(escapeCancels({ ...esc, defaultPrevented: true }, 'listening')).toBe(false)
     expect(escapeCancels({ ...esc, isComposing: true }, 'listening')).toBe(false)
     expect(escapeCancels({ key: 'Enter', defaultPrevented: false }, 'listening')).toBe(false)
+  })
+
+  it('leaves an Esc to the field’s own open list or a menu, never to a dialog or note around it', () => {
+    const { document } = parseHTML(`<div role="dialog"><textarea id="open" aria-expanded="true"></textarea><textarea id="shut" aria-expanded="false"></textarea><button id="disclosure" aria-expanded="true">More</button></div>
+      <div role="menu"><div id="item" role="menuitem">Copy</div></div><ul role="listbox"><li id="option" role="option">Pip</li></ul><input id="combo" role="combobox" aria-expanded="true">`)
+    const at = (id: string): Element => document.getElementById(id) as Element
+    expect(escapeForPopup(at('open'))).toBe(true)
+    expect(escapeForPopup(at('item'))).toBe(true)
+    expect(escapeForPopup(at('option'))).toBe(true)
+    expect(escapeForPopup(at('combo'))).toBe(true)
+    // In a dialog with no list open, or on a disclosure button: the Esc stops the dictation.
+    expect(escapeForPopup(at('shut'))).toBe(false)
+    expect(escapeForPopup(at('disclosure'))).toBe(false)
+    expect(escapeForPopup(null)).toBe(false)
   })
 
   it('reads codes and holders out of IPC errors', () => {

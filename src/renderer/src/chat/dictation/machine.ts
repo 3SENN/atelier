@@ -100,11 +100,23 @@ export function joinWords(parts: readonly string[]): string {
 
 /**
  * Whether an Esc keydown throws the dictation away: only while it starts or
- * listens, and only when nothing else (the @ list, a menu, a dialog) took it
- * first, which marks it handled.
+ * listens, and only when nothing took it first (marked handled).
  */
 export function escapeCancels(e: { key: string; defaultPrevented: boolean; isComposing?: boolean }, state: DictationState): boolean {
   return e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && (state === 'starting' || state === 'listening')
+}
+
+/**
+ * Whether the focused control's own open list or menu takes an Esc before
+ * dictation does: the @ list or skills list of a field (aria-expanded), a
+ * menu or a list box. A dialog or a note around the field doesn't: the Esc
+ * stops the dictation, and the next one closes it.
+ */
+export function escapeForPopup(active: { tagName: string; getAttribute(name: string): string | null; closest(selector: string): unknown; isContentEditable?: boolean } | null): boolean {
+  if (!active) return false
+  if (active.closest('[role="menu"], [role="menubar"], [role="listbox"]')) return true
+  const field = active.tagName === 'TEXTAREA' || active.tagName === 'INPUT' || active.isContentEditable === true || active.getAttribute('role') === 'combobox'
+  return field && active.getAttribute('aria-expanded') === 'true'
 }
 
 /** Who gets the words when the session ends: a take() caller, and stop() callers waiting for it to be over. */

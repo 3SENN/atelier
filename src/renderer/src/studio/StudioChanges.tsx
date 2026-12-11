@@ -21,7 +21,7 @@ function authorName(change: StudioChangeSummary, t: ReturnType<typeof useT>): st
   return change.author.name ?? t('studio.changes.companion')
 }
 
-export function StudioChanges({ view, focus }: { view: StudioDraftView; focus: string | null }): ReactElement {
+export function StudioChanges({ view, focus, readOnly = false }: { view: StudioDraftView; focus: string | null; readOnly?: boolean }): ReactElement {
   const t = useT()
   const list = useStudioData(view.id, (id) => call('studio', 'changes', id))
   const [selected, setSelected] = useState<number | null>(focus !== null && /^\d+$/.test(focus) ? Number(focus) : null)
@@ -61,12 +61,12 @@ export function StudioChanges({ view, focus }: { view: StudioDraftView; focus: s
         </ol>
         <p className="studio-foot">{t('studio.changes.kept', { count: STUDIO_LIMITS.changes })}</p>
       </div>
-      <div className="studio-split__main">{current ? <ChangeView key={`${current.seq}:${current.open}:${current.files.length}`} draftId={view.id} change={current} /> : <EmptyState compact title={t('studio.changes.pick')} />}</div>
+      <div className="studio-split__main">{current ? <ChangeView key={`${current.seq}:${current.open}:${current.files.length}`} draftId={view.id} change={current} readOnly={readOnly} /> : <EmptyState compact title={t('studio.changes.pick')} />}</div>
     </div>
   )
 }
 
-function ChangeView({ draftId, change }: { draftId: string; change: StudioChangeSummary }): ReactElement {
+function ChangeView({ draftId, change, readOnly }: { draftId: string; change: StudioChangeSummary; readOnly: boolean }): ReactElement {
   const t = useT()
   const confirm = useConfirm()
   const diff = useStudioData(draftId, (id) => call('studio', 'diff', id, change.seq), [change.seq])
@@ -90,9 +90,12 @@ function ChangeView({ draftId, change }: { draftId: string; change: StudioChange
         <span className="studio-change-view__title">
           {t('studio.changes.number', { seq: change.seq })} · {authorName(change, t)}
         </span>
-        <Button size="sm" variant="secondary" icon={<Undo2 />} loading={busy} disabled={change.open} onClick={() => void goBack()}>
-          {t('studio.changes.goBack')}
-        </Button>
+        {/* A project's draft is its folder's copy: going back happens in the folder (git, or the companion). */}
+        {!readOnly && (
+          <Button size="sm" variant="secondary" icon={<Undo2 />} loading={busy} disabled={change.open} onClick={() => void goBack()}>
+            {t('studio.changes.goBack')}
+          </Button>
+        )}
       </div>
       {diff.error && !diff.data ? <p className="studio-error">{diff.error}</p> : !diff.data ? <SkeletonRows rows={6} /> : diff.data.map((file) => <FileDiff key={file.path} file={file} />)}
     </div>

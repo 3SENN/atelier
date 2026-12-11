@@ -140,6 +140,20 @@ describe('a project’s draft takes writes from its folder only', () => {
     expect(existsSync(join(dir, PACK_MANIFEST_FILE))).toBe(true)
   })
 
+  it('lets the draft be edited again with project folders off, or its folder gone', () => {
+    const w = world()
+    const dir = projectDraft(w)
+    w.settings.claudeCodeProjects = false
+    expect(w.store.projectFolderOf('tide-clock')).toBeNull()
+    w.store.writeDraftFile('tide-clock', 'app/src/off.ts', 'export {}\n')
+    w.settings.claudeCodeProjects = true
+    expect(() => w.store.writeDraftFile('tide-clock', 'app/src/on.ts', 'export {}\n')).toThrow(locked(dir))
+    rmSync(dir, { recursive: true, force: true })
+    expect(w.store.projectFolderOf('tide-clock')).toBeNull()
+    w.store.writeDraftFile('tide-clock', 'app/src/gone.ts', 'export {}\n')
+    expect(w.store.readDraftBytes('tide-clock', 'app/src/gone.ts')?.toString()).toBe('export {}\n')
+  })
+
   it('refuses the companion’s pack tools in every chat, its own included', async () => {
     const w = world()
     const dir = projectDraft(w)
@@ -304,6 +318,12 @@ describe('Continue in a project folder', () => {
     expect(templateForDraft({ contributes: { apps: [{ build: 'bundled' }, { build: 'react' }] } })).toBe('react')
     expect(templateForDraft({ contributes: {} })).toBe('react')
     expect(templateForDraft(null)).toBe('react')
+    // Built apps without the project that builds them: nothing for Vite to build, so they go as they are.
+    const built = new Map([[PACK_MANIFEST_FILE, Buffer.from('{}')], ['app/dist/index.html', Buffer.from('<p>hi</p>')]])
+    expect(templateForDraft({ contributes: { apps: [{ build: 'bundled' }] } }, built)).toBe('react')
+    expect(templateForDraft({ contributes: { apps: [{ build: 'bundled' }] } }, new Map([...built, ['package.json', Buffer.from('{}')]]))).toBe('vite')
+    const moved = writeDraftToFolder(temp(), built, templateForDraft({ contributes: { apps: [{ build: 'bundled' }] } }, built), base)
+    expect(moved.added).toContain('CLAUDE.md')
   })
 
   it('gives a draft with no React app a CLAUDE.md about plain modules, and one with no app no brief', () => {

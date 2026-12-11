@@ -106,6 +106,8 @@ describe('capture helpers', () => {
   it('falls back to audio only only when transcription is what failed', () => {
     expect(audioOnlyFallback('speech-denied')).toBe('speech-denied')
     expect(audioOnlyFallback('locale-unsupported')).toBe('locale-unsupported')
+    // Offline, or Dictation off: the recognizer can't listen now, but the audio can still be kept and transcribed later.
+    expect(audioOnlyFallback('recognizer-unavailable')).toBe('recognizer-unavailable')
     for (const code of ['mic-denied', 'mic-busy', 'device-missing', 'helper-missing', 'failed'] as const) expect(audioOnlyFallback(code)).toBeNull()
   })
 

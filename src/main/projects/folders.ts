@@ -101,10 +101,17 @@ export function scaffoldProject(dir: string, template: ProjectTemplate, base: Te
 
 // ---- a Studio draft into a folder ----
 
-/** The template a draft continues as in a folder: Vite for a draft whose apps are all bundled builds, Atelier React for any other. */
-export function templateForDraft(manifest: { contributes?: { apps?: ReadonlyArray<{ build?: unknown }> } } | null): ProjectTemplate {
+/**
+ * The template a draft continues as in a folder: Vite for a draft whose apps
+ * are all bundled builds and that has the project to build them (its
+ * package.json), Atelier React for any other. A draft of built apps alone has
+ * nothing for Vite to build: its notes would send Claude Code to a build that
+ * isn't there, and the copy back would look for output the folder never makes.
+ */
+export function templateForDraft(manifest: { contributes?: { apps?: ReadonlyArray<{ build?: unknown }> } } | null, files?: ReadonlyMap<string, unknown>): ProjectTemplate {
   const apps = manifest?.contributes?.apps ?? []
-  return apps.length > 0 && apps.every((a) => a.build === 'bundled') ? 'vite' : 'react'
+  const bundled = apps.length > 0 && apps.every((a) => a.build === 'bundled')
+  return bundled && (files === undefined || files.has('package.json')) ? 'vite' : 'react'
 }
 
 /** The template's files a moved draft gets when it has none of its own: what Claude Code reads first, the design brief, and what git leaves out. */

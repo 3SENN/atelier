@@ -24,6 +24,7 @@ import { Button, IconButton, Sheet, TabList, TabPanel, showMenu, toast, useConfi
 import { StudioChanges } from './StudioChanges'
 import { StudioChecks } from './StudioChecks'
 import { StudioFiles } from './StudioFiles'
+import { forgetUnsavedEdits, unsavedPaths } from './unsaved'
 import { StudioState } from './StudioPill'
 import { closeStudioSheet, openStudio, setStudioSection, useDraftProject, useStudioSheet, type StudioSection } from './useStudio'
 import { PackConnections } from '../packs/connect/PackConnections'
@@ -65,7 +66,17 @@ export function StudioSheet({ chatId, view, held }: { chatId: string; view: Stud
   }
   // The folder picker opens in main, so the person picks and confirms there; the chat goes on in the folder from its next message.
   const moveToFolder = async (): Promise<void> => {
+    // Edits typed in Files and not saved can't follow: the folder takes the draft as it is saved.
+    const unsaved = unsavedPaths(view.id).length
+    if (unsaved > 0) {
+      const go = await confirm({ title: t('projects.studio.unsavedMove.title'), message: t('projects.studio.unsavedMove.message', { count: unsaved }), confirmLabel: t('projects.studio.unsavedMove.confirm'), destructive: true })
+      if (!go) {
+        setStudioSection('files')
+        return
+      }
+    }
     const moved = await call('projectFolders', 'continueInFolder', view.id)
+    if (moved) forgetUnsavedEdits(view.id)
     if (moved) toast.show({ tone: 'success', message: t('projects.studio.moved', { dir: moved.dir }) })
   }
   const more = async (anchor: HTMLElement): Promise<void> => {
@@ -153,9 +164,9 @@ export function StudioSheet({ chatId, view, held }: { chatId: string; view: Stud
         {section === 'files' ? (
           <StudioFiles view={view} focus={sheet.focus} readOnly={project !== null} />
         ) : section === 'changes' ? (
-          <StudioChanges view={view} focus={sheet.focus} />
+          <StudioChanges view={view} focus={sheet.focus} readOnly={project !== null} />
         ) : section === 'content' ? (
-          <StudioContent packId={view.id} showable={view.showable} />
+          <StudioContent packId={view.id} showable={view.showable} readOnly={project !== null} />
         ) : section === 'connect' ? (
           <div className="studio-connect">
             <PackConnections packId={view.id} draft showEmpty />

@@ -47,7 +47,7 @@ export const escapeHtml = (text: string): string => text.replace(/&/g, '&amp;').
 
 /** The app's name in a template file: as text, in HTML, and as the string literal '%APP_NAME%' in code; the product's name for %BRAND%. */
 export function withAppName(text: string, name: string): string {
-  return withBrand(text.replaceAll("'%APP_NAME%'", JSON.stringify(name)).replaceAll('%APP_NAME%', name).replaceAll('%APP_TITLE%', escapeHtml(name)))
+  return withBrand(text.replaceAll("'%APP_NAME%'", () => JSON.stringify(name)).replaceAll('%APP_NAME%', () => name).replaceAll('%APP_TITLE%', () => escapeHtml(name)))
 }
 
 const GITIGNORE = `node_modules/

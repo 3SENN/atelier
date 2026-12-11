@@ -332,8 +332,8 @@ export function exportedNames(text: string): { names: string[]; hasDefault: bool
   const masked = maskCode(text)
   const names = new Set<string>()
   let hasDefault = false
-  for (const m of masked.matchAll(/(?<![\w$.])export\s+(?:declare\s+)?(?:async\s+)?(?:function\s*\*?|abstract\s+class|class|const\s+enum|enum|const|let|var)\s*([\w$]+)/g)) names.add(m[1] as string)
-  for (const m of masked.matchAll(/(?<![\w$.])export\s+(?:const|let|var)\s*\{([^}]*)\}/g)) for (const part of (m[1] ?? '').split(',')) names.add((part.split(':').pop() ?? '').replace(/=.*$/, '').trim())
+  for (const m of masked.matchAll(/(?<![\w$.])export\s+(?:declare\s+)?(?:async\s+)?(?:function\s*\*?|abstract\s+class|class|const\s+enum|enum)\s*([\w$]+)/g)) names.add(m[1] as string)
+  for (const m of masked.matchAll(/(?<![\w$.])export\s+(?:declare\s+)?(?:const|let|var)(?![\w$])(?!\s+enum\b)/g)) for (const name of declaredNames(masked, m.index + m[0].length)) names.add(name)
   if (/(?<![\w$.])export\s+default\b/.test(masked)) hasDefault = true
   for (const m of masked.matchAll(/(?<![\w$.])export\s*(?!type\b)\{([^}]*)\}/g)) {
     for (const part of (m[1] ?? '').split(',')) {
@@ -345,6 +345,99 @@ export function exportedNames(text: string): { names: string[]; hasDefault: bool
   }
   for (const m of masked.matchAll(/(?<![\w$.])export\s*\*\s*as\s+([\w$]+)/g)) names.add(m[1] as string)
   return { names: [...names].filter((n) => /^[A-Za-z_$][\w$]*$/.test(n) && n !== 'default'), hasDefault }
+}
+
+/** The names bound by a destructuring pattern's text, from its opening bracket to its closing one. */
+function patternNames(pattern: string): string[] {
+  const inner = pattern.slice(1, -1)
+  const parts: string[] = []
+  let depth = 0
+  let from = 0
+  for (let i = 0; i <= inner.length; i++) {
+    const c = inner[i]
+    if (c === '{' || c === '[' || c === '(') depth++
+    else if (c === '}' || c === ']' || c === ')') depth--
+    else if ((c === ',' || c === undefined) && depth === 0) {
+      parts.push(inner.slice(from, i))
+      from = i + 1
+    }
+  }
+  const names: string[] = []
+  for (const raw of parts) {
+    let part = raw.replace(/^\s*\.\.\./, '')
+    // A key with a pattern after it: the names are in the pattern.
+    const nested = /^[^{[]*:\s*([{[][\s\S]*[}\]])/.exec(part)?.[1] ?? (/^\s*[{[]/.test(part) ? part.trim().replace(/\s*=[^}\]]*$/, '') : null)
+    if (nested) {
+      names.push(...patternNames(nested))
+      continue
+    }
+    if (pattern.startsWith('{')) part = part.split(':').pop() ?? ''
+    names.push(part.replace(/=[\s\S]*$/, '').trim())
+  }
+  return names
+}
+
+/**
+ * The names a `const`/`let`/`var` list declares, read from `at` (just past
+ * the keyword) to the end of the statement: every declarator, not only the
+ * first (`export const A = 1, B = 2` exports both).
+ */
+function declaredNames(masked: string, at: number): string[] {
+  const names: string[] = []
+  const n = masked.length
+  const opens = '([{'
+  const closes = ')]}'
+  let i = at
+  for (;;) {
+    while (i < n && /\s/.test(masked[i] as string)) i++
+    const c = masked[i]
+    if (c === '{' || c === '[') {
+      // A pattern: read to its closing bracket.
+      let depth = 0
+      let j = i
+      for (; j < n; j++) {
+        const d = masked[j] as string
+        if (opens.includes(d)) depth++
+        else if (closes.includes(d) && --depth === 0) break
+      }
+      names.push(...patternNames(masked.slice(i, j + 1)))
+      i = j + 1
+    } else {
+      const name = /^[A-Za-z_$][\w$]*/.exec(masked.slice(i, i + 256))?.[0]
+      if (!name) return names
+      i += name.length
+      // A name, not a word inside an expression: what follows has to fit a declarator.
+      if (!/^\s*(?:[!:=,;]|\n|$)/.test(masked.slice(i, i + 64))) return names
+      names.push(name)
+    }
+    // Skip the type and the value, to the next declarator at this level or the statement's end.
+    let depth = 0
+    let angle = 0
+    let typed = /^\s*!?\s*:/.test(masked.slice(i, i + 64))
+    for (;;) {
+      if (i >= n) return names
+      const d = masked[i] as string
+      if (opens.includes(d)) depth++
+      else if (closes.includes(d)) {
+        if (--depth < 0) return names
+      } else if (depth === 0) {
+        if (typed && d === '<') angle++
+        else if (typed && d === '>' && masked[i - 1] !== '=' && angle > 0) angle--
+        else if (d === '=' && masked[i + 1] !== '>' && angle === 0) typed = false
+        else if (d === ',' && angle === 0) {
+          i++
+          break
+        } else if (d === ';') return names
+        else if (d === '\n' && angle === 0) {
+          // A line break ends the statement unless the code goes on across it.
+          const before = /(\S)\s*$/.exec(masked.slice(Math.max(at, i - 200), i))?.[1] ?? ''
+          const after = /^\s*(\S)/.exec(masked.slice(i, i + 200))?.[1] ?? ''
+          if (!',=+-*/%&|^!?:<>(.[{'.includes(before) && !',.?:+-*/%&|^=<>'.includes(after)) return names
+        }
+      }
+      i++
+    }
+  }
 }
 
 // ---- hot updates (React Fast Refresh) ----
@@ -788,6 +881,10 @@ function rewriteOne(imp: FoundImport, code: string, ctx: ImportContext, errors: 
     const named = c.named.map((s) => (s.name === s.local ? s.name : `${s.name}: ${s.local}`))
     return `import { ${name} as ${local} } from "radix-ui";${named.length > 0 ? ` const { ${named.join(', ')} } = ${local};` : ''}${c.def ? ` const ${c.def} = ${local};` : ''}`
   }
+  // A subpath of a package the kit vendors one module per file (date-fns/format, date-fns/locale/en-US,
+  // lucide-react/icons/house): that file, which ends in .js where a bundler would have found it without.
+  const sub = /^(date-fns|lucide-react)\/([\w-]+(?:\/[\w-]+)*)$/.exec(spec)
+  if (sub && spec !== 'date-fns/locale') return head(`${ctx.kitBase}/${sub[1]}/${sub[2]}.js`)
   if (imp.kind !== 'import' || !clause) return null
   if (spec === 'lucide-react' && ctx.lucide) {
     const lucide = ctx.lucide
@@ -833,6 +930,8 @@ export const isTailwindCss = (text: string): boolean => /@import\s+(?:url\(\s*)?
 /** The files an app's class names are found in. */
 const CANDIDATE_FILE = /\.(html?|tsx?|jsx|m?js|mts|css)$/i
 const CANDIDATES_MAX = 80_000
+/** One file adds at most this many new ones, so a big data file (a word list, a catalogue) can't use up the room. */
+const CANDIDATES_PER_FILE = 16_000
 
 const CANDIDATE_MAX_LENGTH = 200
 
@@ -851,14 +950,21 @@ const STRING_LITERAL = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*
  */
 export function tailwindCandidates(texts: Iterable<string>): string[] {
   const out = new Set<string>()
+  let fromThis = 0
+  const keep = (token: string): void => {
+    if (out.has(token) || fromThis >= CANDIDATES_PER_FILE || out.size >= CANDIDATES_MAX) return
+    out.add(token)
+    fromThis++
+  }
   const add = (token: string): void => {
     if (!token || token.length > CANDIDATE_MAX_LENGTH) return
-    out.add(token)
+    keep(token)
     // `{ hidden: open }` and "… use flex." name classes too.
     const bare = token.replace(/[:.,]+$/, '')
-    if (bare && bare !== token) out.add(bare)
+    if (bare && bare !== token) keep(bare)
   }
   for (const text of texts) {
+    fromThis = 0
     splitCandidates(text, true, add)
     for (const m of text.matchAll(STRING_LITERAL)) {
       const inner = m[0].slice(1, -1)
@@ -866,7 +972,7 @@ export function tailwindCandidates(texts: Iterable<string>): string[] {
       // A template's ${…} holds strings of its own.
       if (m[0][0] === '`' && inner.includes('${')) for (const n of inner.matchAll(STRING_LITERAL)) splitCandidates(n[0].slice(1, -1), false, add)
     }
-    if (out.size > CANDIDATES_MAX) break
+    if (out.size >= CANDIDATES_MAX) break
   }
   return [...out]
 }
@@ -1170,10 +1276,12 @@ async function servedStylesheet(path: string, css: string, files: ReactAppFiles)
   const syntax = cssSyntaxProblems(path, css)
   if (syntax.length > 0) return errorStylesheet(syntax[0] as CompileError)
   // The class names: every token in the app's text files.
+  // Markup first (components, pages, stylesheets), then plain scripts, where big data usually lives.
+  const markup = (p: string): number => (/\.(tsx|jsx|html?|css)$/i.test(p) ? 0 : 1)
   const sources = files
     .list()
     .filter((p) => p.startsWith(`${files.root}/`) && CANDIDATE_FILE.test(p))
-    .sort()
+    .sort((a, b) => markup(a) - markup(b) || (a < b ? -1 : a > b ? 1 : 0))
   const texts: string[] = []
   const hashes: string[] = []
   for (const p of sources) {
@@ -1184,6 +1292,11 @@ async function servedStylesheet(path: string, css: string, files: ReactAppFiles)
     hashes.push(`${p} ${sha(text)}`)
   }
   if (!sources.includes(path)) texts.push(css)
+  // A stylesheet can @import one from elsewhere in the pack (a shared theme): those are part of what it's built from.
+  for (const p of files.list().filter((f) => !f.startsWith(`${files.root}/`) && /\.css$/i.test(f)).sort()) {
+    const data = await files.read(p)
+    if (data) hashes.push(`${p} ${sha(data.toString('utf8'))}`)
+  }
   const key = sha(`tailwindcss ${tailwindVersion()}`, path, css, ...hashes)
   let body = stylesByContent.get(key)
   if (body === undefined) {

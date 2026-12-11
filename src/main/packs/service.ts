@@ -629,6 +629,18 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
     // The indexes first, so a pack one of them withdrew gets no update offered; only for people who installed from one,
     // so no one else's Atelier starts fetching an index in the background.
     const listed = store.all().some((p) => p.entry.source.kind === 'index') ? await browse() : []
+    // A pack added from an index that isn't under Sources (Featured adds from the community index even after it was
+    // removed there) still updates from the index it came from, unless the organisation's policy closes that index.
+    const read = new Set(store.indexes().map((i) => i.url))
+    const elsewhere = new Set(store.all().flatMap((p) => (p.entry.source.kind === 'index' && p.entry.source.url && !read.has(p.entry.source.url) ? [p.entry.source.url] : [])))
+    for (const url of elsewhere) {
+      if (store.policy.indexes && !store.policy.indexes.includes(url)) continue
+      try {
+        for (const p of (await fetchIndex(url, doFetch)).packs) listed.push(indexEntry(url, p))
+      } catch {
+        // Offline or gone: no update from it this time.
+      }
+    }
     for (const pack of store.all()) if (!pack.firstParty && !pack.entry.withdrawn && (pack.manifest.updateUrl || pack.entry.source.kind === 'index')) await checkUpdate(pack, listed)
     store.noteUpdateCheck()
     return store.all().map(summary)
@@ -680,6 +692,24 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
   const lastIndexes = new Map<string, PackIndexFile>()
   const images = new Map<string, string | null>()
 
+  /** One pack an index lists, as Browse and the update check use it. */
+  const indexEntry = (indexUrl: string, p: PackIndexFile['packs'][number]): PackIndexEntry => ({
+    indexUrl,
+    id: p.id,
+    name: p.name,
+    description: p.description,
+    version: p.version,
+    url: p.url,
+    sha256: p.sha256,
+    author: p.author ?? null,
+    installedVersion: store.get(p.id)?.manifest.version ?? null,
+    kind: p.kind,
+    category: p.category ?? null,
+    size: p.size ?? null,
+    color: p.color ?? null,
+    hasImage: Boolean(p.image),
+  })
+
   const browse = async (): Promise<PackIndexEntry[]> => {
     const out: PackIndexEntry[] = []
     const read: Array<{ name: string; index: PackIndexFile }> = []
@@ -693,24 +723,7 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
         lastIndexes.set(source.url, index)
         read.push({ name: index.name ?? source.name ?? source.url, index })
         if (source.lastError || source.name !== index.name) store.saveIndex({ ...source, name: index.name, lastError: null })
-        for (const p of index.packs) {
-          out.push({
-            indexUrl: source.url,
-            id: p.id,
-            name: p.name,
-            description: p.description,
-            version: p.version,
-            url: p.url,
-            sha256: p.sha256,
-            author: p.author ?? null,
-            installedVersion: store.get(p.id)?.manifest.version ?? null,
-            kind: p.kind,
-            category: p.category ?? null,
-            size: p.size ?? null,
-            color: p.color ?? null,
-            hasImage: Boolean(p.image),
-          })
-        }
+        for (const p of index.packs) out.push(indexEntry(source.url, p))
       } catch (err) {
         failed = true
         const message = err instanceof Error ? err.message : String(err)
@@ -769,10 +782,14 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
     win?.tabs.openInternal(packsPageUrl({ add: id }), { newTab: true })
   }
 
-  /** A pack in the community index by its id: its summary when it's here already (switched on), else its review. */
-  const addListed = async (id: string): Promise<FeaturedAdd> => {
+  /**
+   * A pack in the community index by its id: its summary when it's here already, else its review. Only a click on
+   * Add (`enable`) switches an installed pack back on; a link (the website's Add link, `?add=`) never does, since any
+   * page can open one: the person turns it on with its own switch.
+   */
+  const addListed = async (id: string, enable: boolean): Promise<FeaturedAdd> => {
     const have = store.get(id)
-    if (have && !have.firstParty) return { kind: 'added', pack: have.entry.enabled ? summary(have) : summary(store.setEnabled(id, true)) }
+    if (have && !have.firstParty) return { kind: 'added', pack: enable && !have.entry.enabled ? summary(store.setEnabled(id, true)) : summary(have) }
     if (!COMMUNITY_INDEX_URL) throw new PackFileError(mainT('packs.error.notInIndex'))
     // The organisation decides where packs come from: an index it doesn't list is closed here too.
     if (store.policy.indexes && !store.policy.indexes.includes(COMMUNITY_INDEX_URL)) throw new PackFileError(mainT('packs.policy.indexesLocked'))
@@ -1081,9 +1098,9 @@ export function createPacksService(deps: PacksServiceDeps): Omit<Ns, 'openedRevi
     },
     async addFeatured(id) {
       if (!isFeaturedPackId(id)) throw new PackFileError(mainT('packs.error.notInIndex'))
-      return addListed(id)
+      return addListed(id, true)
     },
-    reviewListed: (id) => addListed(id),
+    reviewListed: (id) => addListed(id, false),
     dismissMoved(id) {
       store.dismissMoved(id)
     },
@@ -1202,7 +1219,7 @@ export const BUILD_CONTEXT = [
   `Panels, tools and kit apps are plain, readable JavaScript modules with relative imports; a React app is TSX and Tailwind that ${BRAND_NAME} compiles as it serves it (guide "react"). No npm packages beyond the kit, no bundlers, no minified code. Panels run no inline code: put every script in a .js file (<script type="module" src="panel.js">) and attach handlers with addEventListener, never onclick="…" (an app's own HTML may hold inline scripts: they're allowed by hash). Panels follow prefers-color-scheme for light and dark, work with the keyboard, and label their controls. Scripts, pages and SVG together stay under 1 MB.`,
   'atelier.open(url) opens an http or https address in a tab, on hosts in permissions.network (5 a minute). For links to any website (a reading list, search results, sources), ask for permissions.links: "any" (apps and panels only): then atelier.open and the page\'s own <a target="_blank"> links and window.open open any public website in a new tab, after the person clicks (one tab a click); without it a page\'s own links reach only hosts in permissions.network. In test_pack nothing opens: its links field lists what would. In test_pack, atelier.fetch reaches only localhost and hosts an installed version of the same pack may already use, atelier.ask returns a stand-in answer unless the installed version may ask the model, and test pages open signed out (no cookies).',
   `Limits: ${PACK_LIMITS.files} files, ${PACK_LIMITS.fileBytes / 1024 / 1024} MB per file, ${PACK_LIMITS.packBytes / 1024 / 1024} MB per pack; a pack with an app may hold ${APP_PACK_LIMITS.files} files, ${APP_PACK_LIMITS.fileBytes / 1024 / 1024} MB per file and ${APP_PACK_LIMITS.packBytes / 1024 / 1024} MB in all. Ids: ${PACK_ID_PATTERN.source}.`,
-  `For a working example, call read_pack_file on the draft after create_pack, or on a pack list_packs shows: the "${'atelier-example-reading-time'}" pack in ${BRAND_NAME}'s community index has a skill, a panel, a command and a tool, and the starters are working apps.`,
+  `For a working example, call read_pack_file on the draft after create_pack (the starters are working apps), or on a pack list_packs shows as installed. The "${'atelier-example-reading-time'}" pack has a skill, a panel, a command and a tool together; it's in ${BRAND_NAME}'s community index, so it's there to read only once the person has added it from Browse.`,
   'Work in steps: create_pack, write the files (write_pack_files for several at once, edit_pack_file to change part of one), then test_pack (fix every problem, compile problem and design finding it reports, and run each tool once), then propose_pack. You can never install or turn on a pack yourself: the person reviews the permissions in the card and installs it. Say in two or three sentences what the pack does and what it asks for.',
   `Built-in skills are a pack too ("${BUILTIN_SKILLS_PACK_ID}"); it can't be changed.`,
 ].join('\n')

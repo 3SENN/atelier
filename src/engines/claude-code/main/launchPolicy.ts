@@ -11,6 +11,7 @@ import type { ResolvedConnector } from '../../../../src/main/stores'
 import { launchArgs, type LaunchOptions } from './process'
 import type { ProjectLaunch } from './projectWorkspace'
 import { promptKey, type PromptRecord } from './promptRecords'
+import { compareVersions } from '../shared/status'
 
 // What a chat may do on the Claude subscription engine, decided in one place from
 // its fixed capabilities: the same switches as the API-key engine, written
@@ -107,6 +108,16 @@ export interface LaunchPolicyInput {
   project?: ProjectLaunch | null
   /** What the chat's stored session recorded as its prompt (promptRecords.ts), when known. */
   promptRecord?: PromptRecord | null
+  /** The installed Claude Code's version, when known: a flag newer than it is left out, since it would stop the launch. */
+  cliVersion?: string | null
+}
+
+/** The first Claude Code with `--system-prompt-snapshot` (promptRecords.ts); an older one records no prompt, so needs no flag. */
+export const SNAPSHOT_FLAG_SINCE = '2.1.337'
+
+/** Whether this Claude Code takes `--system-prompt-snapshot`; an unknown version is not given it (an unknown option ends the launch). */
+export function takesSnapshotFlag(version: string | null | undefined): boolean {
+  return !!version && compareVersions(version, SNAPSHOT_FLAG_SINCE) >= 0
 }
 
 /**
@@ -179,7 +190,7 @@ export function launchPolicy(input: LaunchPolicyInput): LaunchPlan {
     resume,
     fork: persist && input.session?.fork === true,
     // A resume runs with the note of this launch, whatever the session recorded at its start.
-    systemPromptSnapshot: snapshot === 'off' ? 'off' : null,
+    systemPromptSnapshot: snapshot === 'off' && takesSnapshotFlag(input.cliVersion) ? 'off' : null,
   }
   return {
     args: launchArgs(options),

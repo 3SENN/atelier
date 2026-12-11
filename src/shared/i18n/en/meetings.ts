@@ -121,6 +121,7 @@ export const meetings = {
   'meetings.detail.audioOnlySpeech': 'Recorded as audio only, because Speech Recognition is off for {brand}. Allow it, then transcribe the recording.',
   'meetings.detail.audioOnlySpeech.win': 'Recorded as audio only, because online speech recognition is off in Windows. Turn it on, or have {brand} transcribe it on this computer.',
   'meetings.detail.audioOnlyLocale': 'Recorded as audio only, because this Mac can’t transcribe the meeting’s language. Pick another language in Settings › Transcription, then transcribe it.',
+  'meetings.detail.audioOnlyUnavailable': 'Recorded as audio only, because speech recognition couldn’t listen then (it may have needed the internet, or Dictation turned on). Transcribe it now.',
   'meetings.detail.audioOnlyLocale.win': 'Recorded as audio only, because this PC can’t transcribe the meeting’s language. Pick another language in Settings › Transcription, or have {brand} transcribe it on this computer.',
   'meetings.detail.allowSpeech': 'Allow Speech Recognition',
   'meetings.detail.allowSpeech.win': 'Turn on online speech recognition',
