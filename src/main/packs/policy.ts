@@ -77,6 +77,8 @@ const PARTS = {
       render: z.boolean(),
       jobs: z.boolean(),
       companion: z.boolean(),
+      // permissions.links "any": links out to any website, in a new tab.
+      links: z.boolean(),
     })
     .partial()
     .strict(),
@@ -249,6 +251,7 @@ export function ceilingProblems(ceiling: PackPolicy['ceiling'], m: Pick<PackMani
   if (ceiling.render === false && m.permissions.render) out.push(mainT('packs.policy.over.render'))
   if (ceiling.jobs === false && (m.contributes.jobs?.length ?? 0) > 0) out.push(mainT('packs.policy.over.jobs'))
   if (ceiling.companion === false && m.permissions.companion) out.push(mainT('packs.policy.over.companion'))
+  if (ceiling.links === false && m.permissions.links) out.push(mainT('packs.policy.over.links'))
   return out
 }
 

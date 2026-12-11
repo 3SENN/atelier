@@ -19,6 +19,7 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { z } from 'zod'
 import { APP_PACK_LIMITS, PACK_ID_PATTERN, PACK_MANIFEST_FILE, PACK_RESERVED_DIR, isPackAssetPath, isPackPath } from '@shared/packs'
 import { PROJECT_NAME_MAX, PROJECT_TEMPLATES, type ProjectPackResult, type ProjectTemplate } from '@shared/projects'
+import { mainT } from '../i18n/mainT'
 import { log } from '../log'
 import { writeAtomic } from '../settings'
 import { readJson } from '../stores'
@@ -54,7 +55,7 @@ export function defaultProjectFolder(home: string, name: string): string {
   throw new Error('Too many projects with this name.')
 }
 
-function isEmptyDir(dir: string): boolean {
+export function isEmptyDir(dir: string): boolean {
   try {
     return readdirSync(dir).filter((n) => n !== '.DS_Store').length === 0
   } catch {
@@ -96,6 +97,89 @@ export function scaffoldProject(dir: string, template: ProjectTemplate, base: Te
     writeFileSync(full, text, { flag: 'wx' })
   }
   return { created: true, files: [...files.keys()] }
+}
+
+// ---- a Studio draft into a folder ----
+
+/** The template a draft continues as in a folder: Vite for a draft whose apps are all bundled builds, Atelier React for any other. */
+export function templateForDraft(manifest: { contributes?: { apps?: ReadonlyArray<{ build?: unknown }> } } | null): ProjectTemplate {
+  const apps = manifest?.contributes?.apps ?? []
+  return apps.length > 0 && apps.every((a) => a.build === 'bundled') ? 'vite' : 'react'
+}
+
+/** The template's files a moved draft gets when it has none of its own: what Claude Code reads first, the design brief, and what git leaves out. */
+const MOVE_EXTRAS = ['CLAUDE.md', 'design.md', '.gitignore'] as const
+
+/** The apps' builds a draft's manifest names (none when it has no app, or no manifest that parses). */
+function draftBuilds(files: ReadonlyMap<string, Buffer>): string[] {
+  try {
+    const manifest = JSON.parse(files.get(PACK_MANIFEST_FILE)?.toString('utf8') ?? 'null') as { contributes?: { apps?: Array<{ build?: unknown }> } } | null
+    return (manifest?.contributes?.apps ?? []).map((a) => (typeof a.build === 'string' ? a.build : 'kit'))
+  } catch {
+    return []
+  }
+}
+
+/** What Claude Code reads first in a folder whose draft has no React app: a kit app, or panels, skills and tools. */
+export const PLAIN_CLAUDE = (name: string): string => `# ${name}
+
+A pack for ${BRAND_NAME}, moved here from the Studio. This file is for whoever builds it, a person
+or Claude Code.
+
+## How it runs
+- \`${PACK_MANIFEST_FILE}\` is the pack's manifest: what it contributes (apps, panels, skills,
+  tools, commands) and the permissions it asks for. Ask only for what the pack uses.
+- Its pages and modules are plain, readable JavaScript with relative imports, run as they are: no
+  npm, no bundler and no build step. A kit app (\`build: "kit"\`) uses ${BRAND_NAME}'s design system
+  from the kit.
+- ${BRAND_NAME} copies this folder into its draft a moment after each save, and the Studio beside
+  the chat shows it with its checks.
+
+## Seeing it
+- \`atelier_inspect\` lists what window.atelier offers and has the guides ("apps", "ui", "design").
+- \`test_pack\` runs it in its sandbox: pictures in light, dark and at 390 px, clicks, the console.
+- \`propose_pack\` hands the person the review card to install or share it.
+
+## Don't
+- add a package.json or import a package: only relative files and the kit resolve;
+- put a key in a file: the person enters the pack's keys in ${BRAND_NAME}.
+`
+
+/**
+ * Writes a Studio draft into a project folder ("Continue in a project
+ * folder…"): its files as they are, then the template's CLAUDE.md, design
+ * brief and .gitignore where the draft has none (a design.md anywhere in it
+ * counts). The folder must be empty or not there yet: nothing of the
+ * person's is ever overwritten.
+ */
+export function writeDraftToFolder(dir: string, files: ReadonlyMap<string, Buffer>, template: ProjectTemplate, base: TemplateBase): { files: string[]; added: string[] } {
+  if (!isAbsolute(dir)) throw new Error(mainT('projects.error.folder'))
+  if (existsSync(dir)) {
+    if (!statSync(dir).isDirectory()) throw new Error(mainT('projects.error.notFolder'))
+    if (!isEmptyDir(dir)) throw new Error(mainT('projects.error.notEmpty'))
+  }
+  mkdirSync(dir, { recursive: true })
+  const write = (path: string, data: string | Buffer): boolean => {
+    const full = join(dir, ...path.split('/'))
+    const rel = relative(dir, full)
+    // A pack's paths never climb out; this keeps it so whatever a draft holds.
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) return false
+    mkdirSync(dirname(full), { recursive: true })
+    // 'wx': a file that appeared meanwhile is never overwritten.
+    writeFileSync(full, data, { flag: 'wx' })
+    return true
+  }
+  const written = [...files].filter(([path, data]) => write(path, data)).map(([path]) => path)
+  const extras = templateFiles(template, base)
+  // The React template's CLAUDE.md speaks of React files a kit app or a pack of panels doesn't have; one with no app has no screens to brief.
+  const builds = draftBuilds(files)
+  if (template === 'react' && !builds.includes('react')) {
+    extras.set('CLAUDE.md', PLAIN_CLAUDE(base.name))
+    if (builds.length === 0) extras.delete('design.md')
+  }
+  const hasBrief = [...files.keys()].some((path) => /(^|\/)design\.md$/i.test(path))
+  const added = MOVE_EXTRAS.filter((path) => !files.has(path) && !(path === 'design.md' && hasBrief) && extras.has(path) && write(path, extras.get(path) as string))
+  return { files: written, added: [...added] }
 }
 
 // ---- Pack it ----
@@ -315,6 +399,11 @@ export interface MirrorStore {
   writeDraftFile(id: string, path: string, content: string | Uint8Array): void
   deleteDraftFile(id: string, path: string): void
   draft(id: string): { files: Map<string, Buffer> | null }
+  /**
+   * The same writes past the lock a project's draft has (PackStore.projectWriter):
+   * the copy is the one thing that writes a project's draft, so it uses them when the store has them.
+   */
+  projectWriter?(): Omit<MirrorStore, 'projectWriter'>
 }
 
 /** How long a burst of saves (a build writing many files) settles before the copy runs once. */
@@ -326,12 +415,13 @@ export const MIRROR_SETTLE_MS = 300
  * change and reloads the app, as it does for a companion's writes.
  */
 export class ProjectMirror {
-  readonly #store: MirrorStore
+  readonly #store: Omit<MirrorStore, 'projectWriter'>
   readonly #onSynced: (packId: string, result: ProjectPackResult) => void
   readonly #watchers = new Map<string, { dir: string; watcher: FSWatcher; timer: ReturnType<typeof setTimeout> | null }>()
 
   constructor(store: MirrorStore, onSynced: (packId: string, result: ProjectPackResult) => void = () => undefined) {
-    this.#store = store
+    // A project's draft refuses every other write (PackStore's lock): the copy writes past it.
+    this.#store = store.projectWriter?.() ?? store
     this.#onSynced = onSynced
   }
 

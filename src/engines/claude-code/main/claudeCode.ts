@@ -23,8 +23,9 @@ import type { PreparedAttachment } from '../../../../src/main/intake/types'
 import { claudeCodeBlocks } from './blocks'
 import { looksSignedOut, type CliLookup } from './cli'
 import { classifyClaudeCodeFailure, claudeCodeErrorCode, parseCliApiError, tooOldFacts } from './errors'
-import { connectorServerList, launchPolicy } from './launchPolicy'
-import { ClaudeProcess, type ProcessExit, type SpawnSpec } from './process'
+import { connectorServerList, launchPolicy, type LaunchPlan } from './launchPolicy'
+import { ClaudeProcess, launchKey, type ProcessExit, type SpawnSpec } from './process'
+import { MemoryPromptRecords, type PromptRecords } from './promptRecords'
 // CH-19
 import type { AgentEvent } from '@shared/ipc'
 import { summarizeInput, summarizeResult, toolKind } from '../../../../src/main/agent/toolEvents'
@@ -43,6 +44,9 @@ import type { Effort } from '@shared/ipc' // DC-15
 // stored session id after an idle shutdown or a restart. Its only tools are
 // Atelier's, served by the local MCP server under a per-chat token, and every
 // browser action runs through the chat's own executor, guard and approvals.
+// A process runs with what its launch said (tools, folder, the engine note):
+// when the chat's next launch would say anything else, the process starts
+// again and resumes, with that launch's note (promptRecords.ts).
 
 export const IDLE_MS = 10 * 60_000
 export const MAX_PROCESSES = 8
@@ -75,6 +79,8 @@ export interface ClaudeCodeDeps {
     removed(chatId: string): void
     duplicated(fromChatId: string, toChatId: string): void
   }
+  /** The prompt each chat's session recorded (promptRecords.ts); kept in memory when absent. */
+  prompts?: PromptRecords
   idleMs?: number
   maxProcesses?: number
 }
@@ -108,10 +114,17 @@ interface ChatProcess {
   chatId: string
   proc: ClaudeProcess
   tools: McpTool[]
-  /** The chat's client tools when it launched; a chat whose list grew since (Creator mode, a pack installed) relaunches. */
-  clientTools: string
-  /** The project folder it runs in, or null; a chat whose folder changed (or project folders went off) relaunches. */
-  projectDir: string | null
+  /**
+   * What it launched with (launchKey: folder, tools, settings, the engine
+   * note). A chat whose next launch differs relaunches: tools that joined
+   * (Creator mode, a pack installed), a project folder linked, changed or
+   * gone, project settings changed.
+   */
+  launchKey: string
+  /** The fingerprint of the prompt it appended, recorded for its session when that session is new. */
+  promptKey: string
+  /** A new conversation: its session's first init records promptKey. */
+  recordsPrompt: boolean
   configPath: string
   /** MCP server names of the chat's connectors, for the steps' connector icons. */
   connectorServers: Map<string, { id: string; name: string }>
@@ -141,9 +154,11 @@ export class ClaudeCodeBackend implements AgentBackend {
   readonly #chats = new Map<string, ChatProcess>()
   /** CH-26: the compaction card of each chat that is condensing now. */
   readonly #compactions = new Map<string, string>()
+  readonly #prompts: PromptRecords
 
   constructor(deps: ClaudeCodeDeps) {
     this.#deps = deps
+    this.#prompts = deps.prompts ?? new MemoryPromptRecords()
     mkdirSync(deps.configDir, { recursive: true })
   }
 
@@ -202,6 +217,7 @@ export class ClaudeCodeBackend implements AgentBackend {
   removed(chatId: string): void {
     removeDocumentsWorkspace(chatId)
     this.#deps.projects?.removed(chatId)
+    this.#prompts.remove(chatId)
   }
 
   async #run(turn: BackendTurn): Promise<BackendResult> {
@@ -260,15 +276,17 @@ export class ClaudeCodeBackend implements AgentBackend {
     }
     if (entry?.draining) await entry.draining.promise
     if (entry && !entry.proc.alive) entry = undefined
-    // Claude Code takes its tools and folder at launch: tools that joined the chat, or a project folder that changed, need a fresh process, which resumes the conversation.
+    // Claude Code takes its tools, folder and note at launch: a chat whose launch would differ now (tools that joined,
+    // a project folder linked, changed or gone, its settings changed) needs a fresh process, which resumes the conversation.
     const project = this.#deps.projects?.launch(turn.chatId) ?? null
-    if (entry && (entry.clientTools !== (turn.capabilities.clientTools ?? []).join(' ') || entry.projectDir !== (project?.cwd ?? null))) {
+    const planned = this.#plan(turn, session, project)
+    if (entry && entry.launchKey !== launchKey(planned.plan.cwd, planned.plan.args)) {
       await this.#drop(turn.chatId)
       entry = undefined
     }
     turn.signal.throwIfAborted()
     const fresh = !entry
-    if (!entry) entry = await this.#launch(turn, cli, session, project)
+    if (!entry) entry = await this.#launch(turn, cli, planned)
     if (entry.idleTimer) clearTimeout(entry.idleTimer)
     entry.idleTimer = null
     entry.lastUsed = Date.now()
@@ -342,19 +360,19 @@ export class ClaudeCodeBackend implements AgentBackend {
     return outcome
   }
 
-  async #launch(turn: BackendTurn, cli: CliLookup, session: BackendTurn['session'], project: ProjectLaunch | null): Promise<ChatProcess> {
-    await this.#makeRoom()
+  /**
+   * The launch a chat would get now: its tools, folder and arguments, from
+   * its capabilities (web reading, connector tools that are off, private,
+   * documents), its project folder, and the prompt its session recorded.
+   * Spawns nothing and writes no config; #launch does both.
+   */
+  #plan(turn: BackendTurn, session: BackendTurn['session'], project: ProjectLaunch | null): { plan: LaunchPlan; tools: McpTool[]; configPath: string; project: ProjectLaunch | null } {
     const caps = turn.capabilities
     const clientSpecs = clientToolSpecs(caps.clientTools ?? [])
     const cSpecs = replyMcpTools(caps) // The extra client tools and local connector tools, with the same approvals
     const names = [...(caps.browser ? BROWSER_TOOL_NAMES : []), ...(caps.memory ? ['memory'] : []), ...clientSpecs.map((t) => t.name), ...cSpecs.map((t) => t.name)]
     const tools = [...(caps.browser ? browserToolSpecs() : []), ...(caps.memory ? [MEMORY_TOOL] : []), ...clientSpecs, ...cSpecs]
-    const { url, token } = await this.#deps.endpoint(turn.chatId)
-    // Bearer tokens (Atelier's and the connectors') live in a 0600 file, never in the process arguments.
-    const servers = mcpServers({ url, token }, turn.connectors)
     const configPath = join(this.#deps.configDir, `${turn.chatId}.json`)
-    writeAtomic(configPath, JSON.stringify({ mcpServers: servers }, null, 2))
-    // What the chat may do, from its capabilities (web reading, connector tools that are off, private, documents) and its project folder.
     const documents = caps.documents === true && !project ? (this.#deps.documents ?? documentsLaunch)(turn.chatId) : null
     const plan = launchPolicy({
       caps,
@@ -370,7 +388,18 @@ export class ClaudeCodeBackend implements AgentBackend {
       pluginDirs: documents?.pluginDirs ?? [],
       documentsNote: documents?.note ?? '',
       project,
+      promptRecord: session ? this.#prompts.get(turn.chatId) : null,
     })
+    return { plan, tools, configPath, project }
+  }
+
+  async #launch(turn: BackendTurn, cli: CliLookup, planned: { plan: LaunchPlan; tools: McpTool[]; configPath: string; project: ProjectLaunch | null }): Promise<ChatProcess> {
+    await this.#makeRoom()
+    const { plan, tools, configPath, project } = planned
+    const { url, token } = await this.#deps.endpoint(turn.chatId)
+    // Bearer tokens (Atelier's and the connectors') live in a 0600 file, never in the process arguments.
+    const servers = mcpServers({ url, token }, turn.connectors)
+    writeAtomic(configPath, JSON.stringify({ mcpServers: servers }, null, 2))
     // A project folder is the person's: it is never made here (projectFor only offers one that exists).
     if (!plan.project) mkdirSync(plan.cwd, { recursive: true })
     const spec: SpawnSpec = {
@@ -381,7 +410,7 @@ export class ClaudeCodeBackend implements AgentBackend {
       args: plan.args,
     }
     const proc = this.#deps.spawn ? this.#deps.spawn(spec) : new ClaudeProcess(spec)
-    const entry: ChatProcess = { chatId: turn.chatId, proc, tools, clientTools: (caps.clientTools ?? []).join(' '), projectDir: plan.project ? plan.cwd : null, configPath, connectorServers: connectorServerNames(turn.connectors), turn: null, draining: null, idleTimer: null, lastUsed: Date.now(), sessionId: plan.persist ? (session?.id ?? null) : null, persist: plan.persist, cliVersion: cli.version ?? null, chatEffort: plan.options.effort, effort: plan.options.effort, effortRequest: null, effortRefused: false }
+    const entry: ChatProcess = { chatId: turn.chatId, proc, tools, launchKey: launchKey(plan.cwd, plan.args), promptKey: plan.promptKey, recordsPrompt: plan.persist && plan.snapshot === 'new', configPath, connectorServers: connectorServerNames(turn.connectors), turn: null, draining: null, idleTimer: null, lastUsed: Date.now(), sessionId: plan.persist ? (plan.options.resume ?? null) : null, persist: plan.persist, cliVersion: cli.version ?? null, chatEffort: plan.options.effort, effort: plan.options.effort, effortRequest: null, effortRefused: false }
     this.#chats.set(turn.chatId, entry)
     proc.on('event', (event) => this.#onEvent(entry, event))
     proc.on('exit', () => {
@@ -415,6 +444,11 @@ export class ClaudeCodeBackend implements AgentBackend {
       entry.sessionId = event.sessionId
       // Even an interrupted turn's session is worth keeping; a private chat's isn't kept anywhere.
       if (entry.persist) (active?.turn ?? null)?.setSession({ id: event.sessionId })
+    }
+    // A new conversation records this launch's prompt at its first request: a later resume with the same prompt keeps that record.
+    if (event.kind === 'init' && event.sessionId && entry.recordsPrompt) {
+      entry.recordsPrompt = false
+      this.#prompts.set(entry.chatId, { session: event.sessionId, key: entry.promptKey, at: Date.now() })
     }
     if (event.kind === 'rate-limit') {
       const note: RateLimitNote | null = event.status === 'allowed' ? null : { status: event.status, resetsAt: event.resetsAt, at: Date.now() }

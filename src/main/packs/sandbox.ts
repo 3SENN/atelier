@@ -27,7 +27,7 @@
 // reach now (an optional host only once granted). Code still comes only from
 // the pack, and WebRTC stays off.
 import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
+import { createReadStream, readFileSync } from 'node:fs'
 import { open, readFile, stat } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { session as electronSession, type Session, type WebContents, type WebPreferences } from 'electron'
@@ -40,6 +40,8 @@ import { permissionPolicy } from '../permissionPolicy'
 import type { SessionInfo } from '../features/types'
 import { webRequest } from '../webRequest'
 import { REACT_KIT_MAJOR, compiledInReactApp, serveReactFile, setCheckKit } from './compile'
+import { HOT_CLIENT_PATH, HOT_KIT_FILE, hotClientScript, hotClientTag, hotImportMap } from './hotClient'
+import { hardenPackLinks } from './links'
 
 export const PACK_CSP = [
   "default-src 'none'",
@@ -248,6 +250,17 @@ export type PackMode = 'installed' | 'test' | 'draft'
 /** A draft under test or in the Studio: not installed, so it gets a test's limits and keeps nothing. */
 export const isTrial = (mode: PackMode): boolean => mode !== 'installed'
 
+/**
+ * Whether a pack's React pages are served for hot updates (docs/studio.md ›
+ * Hot updates): a Studio draft's (a project folder's too, which runs as one),
+ * and a linked folder's in developer mode, the installed pack whose files
+ * change under it, so it has no version (PackFileSource.version). Never an
+ * installed pack's own files, nor a test run's.
+ */
+export function servedHot(mode: PackMode, version: string | null | undefined): boolean {
+  return mode === 'draft' || (mode === 'installed' && version === null)
+}
+
 /** Each mode's partition: an installed pack's is kept on disk, a test's and a draft's live in memory only. */
 export function packPartition(packId: string, mode: PackMode): string {
   if (mode === 'test') return `atelier-pack-test-${packId}`
@@ -392,10 +405,14 @@ const keptPages = new Map<string, { html: string; hashes: string[] }>()
 const PAGES_KEPT = 16
 const PAGE_KEEP_CHARS = 512 * 1024
 
-/** A kit app's page with the kit's import map first in its head (before any module script), so bare imports resolve. */
-export function withImportMap(html: string, map: string | null): string {
+/**
+ * A kit app's page with the kit's import map first in its head (before any
+ * module script), so bare imports resolve; `after` goes right after it (a hot
+ * page's client, which must run before the app's own modules).
+ */
+export function withImportMap(html: string, map: string | null, after = ''): string {
   if (!map) return html
-  const tag = `<script type="importmap">${map}</script>`
+  const tag = `<script type="importmap">${map}</script>${after}`
   const head = /<head\b[^>]*>/i.exec(html)
   if (head) return html.slice(0, head.index + head[0].length) + tag + html.slice(head.index + head[0].length)
   const doctype = /<!doctype[^>]*>/i.exec(html)
@@ -422,6 +439,24 @@ export function resolveAppPath(app: Pick<PackApp, 'root' | 'entry'>, path: strin
   return at
 }
 
+/** Each kit's hot.json (the import-map entries a hot page gets instead), by where it is on disk; null where there is none. */
+const hotKits = new Map<string, string | null>()
+
+function hotKitEntries(source: PackFileSource, major: number): string | null {
+  const file = source.kit?.(`${major}/${HOT_KIT_FILE}`) ?? null
+  if (!file) return null
+  if (!hotKits.has(file)) {
+    let text: string | null = null
+    try {
+      text = readFileSync(file, 'utf8')
+    } catch {
+      // A kit built before hot updates: its pages are served as they were.
+    }
+    hotKits.set(file, text)
+  }
+  return hotKits.get(file) ?? null
+}
+
 /** What an atelier-pack request inside pack `packId`'s partition gets back. Anything outside that one pack is a 404. */
 export async function servePack(source: PackFileSource, packId: string, url: string, mode: PackMode = 'installed', rangeHeader: string | null = null, accept: string | null = null): Promise<Response> {
   const target = parsePackUrl(url)
@@ -430,6 +465,10 @@ export async function servePack(source: PackFileSource, packId: string, url: str
   // A pack changed on disk since it was installed serves nothing: one not checked yet is checked first (and is then off).
   const checking = mode === 'installed' ? (source.verified?.(packId) ?? null) : null
   if (checking) await checking
+  // Whether a React app's files are served for hot updates; the version is asked for once, here.
+  const version = source.version ? source.version(packId, mode) : undefined
+  const hot = servedHot(mode, version)
+  if (target.path === HOT_CLIENT_PATH) return hot ? new Response(hotClientScript(), { headers: packResponseHeaders(target.path) }) : notFound()
   if (target.path === PACK_TOOL_HOST_PATH || target.path === PACK_TOOL_HOST_SCRIPT) {
     const host = source.toolHost(packId, mode)
     if (!host) return notFound()
@@ -493,7 +532,6 @@ export async function servePack(source: PackFileSource, packId: string, url: str
       return notFound()
     }
     const major = appKitMajor(app) ?? REACT_KIT_MAJOR
-    const version = source.version?.(packId, mode) ?? null
     const served = await serveReactFile(path, bytes, {
       root: app.root,
       kitBase: `/${PACK_KIT_DIR}/${major}`,
@@ -506,14 +544,14 @@ export async function servePack(source: PackFileSource, packId: string, url: str
       },
       list: () => source.list?.(packId, mode) ?? [],
       kitFile: (rel) => source.kit?.(rel ? `${major}/${rel}` : String(major)) ?? null,
-      stamp: version === null ? null : `${mode}\u0000${packId}\u0000${version}`,
+      stamp: version == null ? null : `${mode}\u0000${packId}\u0000${version}`,
+      hot,
     })
     return new Response(served.body, { headers: { ...packResponseHeaders(path, app, [], hosts), 'content-type': served.type } })
   }
   // An app's pages are read whole, so their inline scripts can be allowed by hash.
   if (app && isHtml(path)) {
-    const version = source.version?.(packId, mode) ?? null
-    const key = version === null ? null : `${mode}\u0000${packId}\u0000${version}\u0000${path}`
+    const key = version == null ? null : `${mode}\u0000${packId}\u0000${version}\u0000${path}`
     let kept = key === null ? undefined : keptPages.get(key)
     if (kept && key !== null) {
       // The most recently served last, so the one that goes is the one served longest ago.
@@ -527,7 +565,10 @@ export async function servePack(source: PackFileSource, packId: string, url: str
         return notFound()
       }
       const major = appKitMajor(app)
-      const html = major ? withImportMap(page.toString('utf8'), source.kitImportMap?.(major) ?? null) : page.toString('utf8')
+      const map = major ? (source.kitImportMap?.(major) ?? null) : null
+      // A hot React page: React's development build and Fast Refresh's runtime, and the client before the app's modules.
+      const hotMap = major && hot && app.build === 'react' ? hotImportMap(map, hotKitEntries(source, major)) : null
+      const html = hotMap ? withImportMap(page.toString('utf8'), hotMap, hotClientTag()) : major ? withImportMap(page.toString('utf8'), map) : page.toString('utf8')
       kept = { html, hashes: inlineScriptHashes(html) }
       if (key !== null && html.length <= PAGE_KEEP_CHARS) {
         if (keptPages.size >= PAGES_KEPT) keptPages.delete(keptPages.keys().next().value as string)
@@ -596,6 +637,8 @@ export function createPackSandbox(deps: {
   isActive(packId: string): boolean
   preload: string
   installSession: () => ((session: Session, info: SessionInfo) => void) | null
+  /** A page's own target="_blank" link or window.open (links.ts decides; the window itself is always refused). */
+  windowOpen?(contents: WebContents, details: Electron.HandlerDetails): void
 }): PackSandbox {
   const sessions = new Map<string, SessionEntry>()
   // compileProblemsAsync checks a React app's stylesheets against the kit packs are served with.
@@ -715,7 +758,7 @@ export function createPackSandbox(deps: {
       return prefs(sessionFor(target.packId))
     },
     harden(contents, packId) {
-      contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+      hardenPackLinks(contents, (details) => deps.windowOpen?.(contents, details))
       // No WebRTC path around the proxy (STUN and TURN servers are the other way out).
       contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
       const keep = (event: { preventDefault(): void; url: string }): void => {

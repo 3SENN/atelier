@@ -25,6 +25,7 @@ import { cdp } from '../cdp'
 import type { AppContext } from '../features/types'
 import { mainT } from '../i18n/mainT'
 import { compileProblems, type PackFileLookup } from './compile'
+import { linkLogLines } from './links'
 import { validatePack, type PackFiles } from './manifest'
 import { pageStepScript, type PageAction, type PageAnswer, type PageTarget } from './playPage'
 import { SEARCH_LIMITS, searchLines } from './searchFiles'
@@ -81,6 +82,8 @@ export interface DraftCheckOutcome {
   compile?: string[]
   /** What the design check found in the rendered app and panels and in the draft's own CSS. */
   design?: DesignFinding[]
+  /** Links the run clicked or opened: "would open <url>" (nothing opens in a test), or why one was refused (links.ts). */
+  links?: string[]
 }
 
 const id = z.string().regex(PACK_ID_PATTERN)
@@ -691,11 +694,9 @@ export async function runDraftChecks(
         page?.close()
       }
     }
-    const log = store
-      .logLines(id)
-      .filter((l) => l.at >= startedAt)
-      .slice(-30)
-      .map((l) => `${l.level} ${l.source}: ${l.message}`)
+    const lines = store.logLines(id).filter((l) => l.at >= startedAt)
+    const log = lines.slice(-30).map((l) => `${l.level} ${l.source}: ${l.message}`)
+    const links = linkLogLines(lines.map((l) => l.message)).slice(-20)
     const playedImages = play?.images ?? []
     return {
       ok: panels.report.every((p) => p.ok) && results.every((r) => r.ok) && (!play || play.report.ok) && compile.length === 0,
@@ -713,6 +714,7 @@ export async function runDraftChecks(
       ...(playedImages.length > 0 ? { still: play?.still ?? playedImages.length - 1 } : {}),
       compile,
       design: mergeDesignFindings(play?.design ?? [], panels.design, lintAppSource(source, { react, tailwind })),
+      ...(links.length > 0 ? { links } : {}),
     }
   } finally {
     runtime.endTestRun(id)
@@ -1142,7 +1144,7 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
     name: 'test_pack',
     group: 'packs',
     description:
-      "Checks a draft pack: validates the manifest and files (every problem is listed with where it is), compiles its TypeScript, JSX and Tailwind CSS, shows the permission lines the person will see, loads each panel off-screen (with a picture of it) to catch errors, and runs the tool calls you give in a throwaway sandbox (nothing it stores is kept; notifications and new tabs are skipped). Give url to run a tool against that page, opened in a background tab. Returns the results, the design problems found in the rendered app and panels (each with where it is and the fix), and the draft's recent log. One call shows at most 8 pictures; pictures lists what each is.",
+      "Checks a draft pack: validates the manifest and files (every problem is listed with where it is), compiles its TypeScript, JSX and Tailwind CSS, shows the permission lines the person will see, loads each panel off-screen (with a picture of it) to catch errors, and runs the tool calls you give in a throwaway sandbox (nothing it stores is kept; notifications and new tabs are skipped, and links lists each link that would open, \"would open <url>\", or why it couldn't). Give url to run a tool against that page, opened in a background tab. Returns the results, the design problems found in the rendered app and panels (each with where it is and the fix), and the draft's recent log. One call shows at most 8 pictures; pictures lists what each is.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -1205,6 +1207,8 @@ export function registerPackBuilderTools(deps: BuilderDeps): void {
           results: outcome.results,
           ...(outcome.playtest ? { playtest: outcome.playtest } : {}),
           ...(outcome.worlds ? { worlds: outcome.worlds } : {}),
+          // Links (links.ts): nothing opens in a test, so the companion checks its links here.
+          ...(outcome.links?.length ? { links: outcome.links } : {}),
           ...(design.length > 0 ? { design: designFindingsOut(design) } : {}),
           ...(images.length > 0 ? { pictures: images.map((i, n) => `image ${n + 1}: ${i.label}`) } : {}),
           log: outcome.log,

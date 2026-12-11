@@ -117,7 +117,9 @@ Rules, all checked by `validatePack` (`src/main/packs/manifest.ts`):
   own line. A tweak always names its sites.
 - Only panels, apps, tools and cards may use `network`, `model`,
   `notifications` and `clipboard`; `pageScripts` needs a tweak with `js`;
-  `companion` needs an app or a panel.
+  `companion` and `links` need an app or a panel.
+- `links` is `"any"` or left out: with it, the pack's pages open links to any
+  public website in a new tab, after a click ([apps.md](apps.md) › Links out).
 - `secrets` (manifest version 2): keys the person enters, which Atelier adds to
   requests to their hosts and the pack's code never reads; `env`: public values
   its pages read as `atelier.env`. The rules are in [apps.md](apps.md) › Your own
@@ -180,7 +182,8 @@ lines the install card shows, each with a level:
   (`companion`); asks you for a key and says where it goes (`secrets`); runs a small web server
   on this computer (`server`); connects to servers you choose (`connections`); opens pages in a
   hidden browser without your sign-ins (`render`); works in the background while Atelier is
-  open, and how often (`contributes.jobs`).
+  open, and how often (`contributes.jobs`); opens links to any website in a new tab (`links`,
+  a warning instead when the pack also reads pages).
 - *warning*: reads pages on listed sites; runs scripts on listed sites; uses your
   model account (`model`); adds a connector; adds agent tools; runs a web server
   that phones and computers on your Wi-Fi can open (`server.lan`); may ask to
@@ -241,7 +244,7 @@ Each pack gets `persist:atelier-pack-<id>`, served only from its own files at
 | `atelier.notify({ title, body })` | `notifications` |
 | `atelier.ask(prompt, { system })` | `model` (a one-shot call on your chosen engine) |
 | `atelier.clipboard.write(text)` | `clipboard` |
-| `atelier.open(url)` | the host in `network` (an address can carry what a pack read; 5 a minute) |
+| `atelier.open(url)` | the host in `network` or a connection (an address can carry what a pack read; 5 a minute), or any public website with `"links": "any"`, right after a click; a page's own `target=_blank` links and `window.open` take the same path ([apps.md](apps.md) › Links out) |
 | `atelier.companion.draft(text)` | `companion` (an app's or panel's page, right after a click; see [Questions for your companion](#questions-for-your-companion)) |
 | `atelier.connections.get/all/onChange/setUp` | `connections` in the manifest (the addresses the person or the organisation set; see studio.md › Connections) |
 | `atelier.log(...values)` | – (the pack's log) |

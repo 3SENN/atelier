@@ -32,5 +32,6 @@ export const PROJECTS_SCHEMAS = {
     forDraft: z.tuple([packId]),
     packIt: z.tuple([packId]),
     reveal: z.tuple([packId]),
+    continueInFolder: z.tuple([packId]),
   },
 }

@@ -81,7 +81,13 @@ Real elements: buttons for actions, links for places, a label for every field. E
 
 ## Links out
 
-A pack's page can't leave itself: `<a target="_blank">`, `window.open` and navigating away do nothing. To open an address in a tab, call `atelier.open(url)` from the click: an http or https address on a host in the manifest's `permissions.network` (or one granted from `optionalPermissions.network`), up to 5 a minute; in test_pack it opens nothing. An address on a host the pack doesn't list (a link the person saved) can't be opened: show it, selectable, with a copy button.
+A pack's page never navigates away: a link opens in a new tab. Make it a real link, `<a href="https://…" target="_blank" rel="noreferrer">`, so it reads and behaves like one; `atelier.open(url)` in a click handler does the same. A link without `target`, and `javascript:`, `file:` and `data:` addresses, do nothing.
+
+- **Hosts you know ahead** (your own site, the docs, a service's pages): name them in `permissions.network`. Their links open from a click, up to 5 a minute.
+- **Any website** (a reading list, a link collection, bookmarks, search results, a dashboard that links out to whatever its rows point at): ask for `"permissions": { "links": "any" }`. The review card says "Opens links to any website in a new tab". Links open only right after a click or key press, only to public http and https sites (this computer and the local network stay in `permissions.network`), 5 a minute.
+- **Neither**: show the address, selectable, with a copy button.
+
+test_pack opens nothing: its result's `links` lists "would open <url>" for each link a playtest clicked, or why one was refused. Click your links in a playtest and check that list.
 
 ## React: code to start from
 

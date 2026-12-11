@@ -118,6 +118,14 @@ describe('who may come in', () => {
     expect(policyRefusal(parsePolicy({ PackPermissionCeiling: ceiling }, 't').policy, m({ permissions: { ...NO_PACK_PERMISSIONS, model: true } }), null, { kind: 'file' })).toMatch(/using a model account/)
   })
 
+  it('lets an organisation forbid links out to any website', () => {
+    const links = m({ permissions: { ...NO_PACK_PERMISSIONS, links: 'any' } })
+    expect(ceilingProblems({ links: false }, links)).toEqual(['opening links to any website'])
+    expect(ceilingProblems({ links: true }, links)).toEqual([])
+    expect(ceilingProblems({ links: false }, m())).toEqual([])
+    expect(parsePolicy({ PackPermissionCeiling: { links: false } }, 't').policy.ceiling).toEqual({ links: false })
+  })
+
   it('holds websites the person names to the ceiling’s hosts too', () => {
     const ceiling = { network: ['*.corp.example', 'api.partner.example'] }
     // A pack asking for websites fits the ceiling as long as it doesn't forbid anyHost…

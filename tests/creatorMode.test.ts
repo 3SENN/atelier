@@ -79,6 +79,41 @@ describe('which chats get the builder', () => {
     expect(description()).toMatch(/New app › Build in a project folder/)
   })
 
+  it('move_to_project_folder moves a draft into a folder from a Creator chat, while project folders are offered', async () => {
+    let offered = false
+    const asked: Array<[string, string]> = []
+    let outcome: { dir: string; packId: string } | null | Error = { dir: '/Users/me/Atelier Projects/Tide clock', packId: 'tide-clock' }
+    registerPackAgentTools({
+      ...fakeDeps,
+      projectsOffered: () => offered,
+      moveToProject: async (ctx: ClientToolContext, packId: string) => {
+        asked.push([ctx.chatId, packId])
+        if (outcome instanceof Error) throw outcome
+        return outcome
+      },
+    } as never)
+    const creator = { ...SETUP, creator: true }
+    expect(clientToolNames(creator)).not.toContain('move_to_project_folder')
+    expect(clientToolParams(['creator_mode'])[0]?.description).not.toMatch(/move_to_project_folder/)
+    offered = true
+    expect(clientToolNames(creator)).toContain('move_to_project_folder')
+    expect(clientToolNames(SETUP)).not.toContain('move_to_project_folder')
+    expect(clientToolNames({ ...creator, private: true })).not.toContain('move_to_project_folder')
+    expect(clientToolParams(['creator_mode'])[0]?.description).toMatch(/moves into one with move_to_project_folder/)
+
+    const moved = await runClientTool('move_to_project_folder', { id: 'tide-clock' }, context())
+    expect(moved.isError).toBeUndefined()
+    expect(moved.content).toContain('/Users/me/Atelier Projects/Tide clock')
+    expect(moved.content).toContain('Your next reply runs in the folder')
+    expect(asked).toEqual([['c', 'tide-clock']])
+    outcome = null
+    expect((await runClientTool('move_to_project_folder', { id: 'tide-clock' }, context())).content).toContain('nothing moved')
+    outcome = new Error('This app is built in a project folder already.')
+    const refused = await runClientTool('move_to_project_folder', { id: 'tide-clock' }, context())
+    expect(refused).toMatchObject({ isError: true, content: 'This app is built in a project folder already.' })
+    expect((await runClientTool('move_to_project_folder', { id: '../x' }, context())).isError).toBe(true)
+  })
+
   it('creator_mode answers with the build guide and asks to change the chat’s setup', async () => {
     registerAll()
     const result = await runClientTool('creator_mode', {}, context())
@@ -90,7 +125,7 @@ describe('which chats get the builder', () => {
 })
 
 describe('tools that join a running chat', () => {
-  const tool = (name: string, group: ClientTool['group'], enabled: (s: ToolSetup) => boolean = () => true, setup?: { creator: boolean }): ClientTool<Record<string, unknown>> => ({
+  const tool = (name: string, group: ClientTool['group'], enabled: (s: ToolSetup) => boolean = () => true, setup?: { creator?: boolean; relaunch?: boolean }): ClientTool<Record<string, unknown>> => ({
     name,
     group,
     description: name,
@@ -155,6 +190,18 @@ describe('tools that join a running chat', () => {
     await d.executeClient('creator_mode', {}, new AbortController().signal)
     expect(d.takeRelaunch()).toBe(true)
     expect(d.takeRelaunch()).toBe(false)
+  })
+
+  it('goes straight on in a fresh process after a move into a project folder, but not on the API key', async () => {
+    registerClientTool(tool('move_to_project_folder', 'packs', () => true, { relaunch: true }))
+    const moved = chat(['move_to_project_folder'], { engine: 'claude-code' })
+    await moved.d.executeClient('move_to_project_folder', {}, new AbortController().signal)
+    expect(moved.caps.clientTools).toEqual(['move_to_project_folder'])
+    expect(moved.d.takeRelaunch()).toBe(true)
+    expect(moved.d.takeRelaunch()).toBe(false)
+    const onKey = chat(['move_to_project_folder'])
+    await onKey.d.executeClient('move_to_project_folder', {}, new AbortController().signal)
+    expect(onKey.d.takeRelaunch()).toBe(false)
   })
 
   it('leaves a chat that gained no pack exactly as it was, even a Creator chat when a builder tool is new', () => {

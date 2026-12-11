@@ -28,7 +28,8 @@ This design makes Atelier the best place to build a pack. It has three parts:
 2. **A draft runs with the test's limits.** A draft runs in its own sandbox, in the `draft` mode.
    It has the same limits as `test_pack`:
    - its storage is in memory and gone when the Studio closes;
-   - it can't send notifications or open new tabs (`atelier.open` opens nothing);
+   - it can't send notifications or open new tabs (`atelier.open` and its links open nothing; its
+     log says "would open <url>", and a toast on its tab names the site);
    - it gets the model only when an installed version may use it;
    - it reaches only this computer, the hosts an installed version already reaches, and the
      connections the person set for the draft.
@@ -163,11 +164,30 @@ required connections that aren't set (see *Connections*).
 - The draft tab reloads once a change has settled: 800 ms after the companion's writes go quiet
   (never in the middle of a `write_pack_files`, which reloads once after its last file), and
   250 ms after a change of the person's own (a save by hand, going back, an edit in the folder
-  itself).
+  itself). A React app takes most changes without a reload (see *Hot updates*).
 - A change that gives the draft problems isn't run: the tab keeps the last version without them,
   and the pill says so.
 - When a required connection isn't set, the Connect sheet opens over the app as it starts and asks
   where it should connect (see *Connections*).
+
+### Hot updates
+
+A React app's draft takes a change in place, so what the app holds (a count, a form half filled,
+an open dialog) survives the edit:
+
+- Its pages run React's development build with React Fast Refresh (the kit's `hot.json`), and
+  each component registers itself as its file is compiled, on the file's first line so no line
+  moves. A project folder's draft runs the same way, and so does a linked folder in developer
+  mode: its tabs take a change in place too, a moment after the folder settles (300 ms). An
+  installed app and a `test_pack` run never do.
+- When a change settles (after the same 800 ms or 250 ms), each changed file that exports only
+  components is imported again and refreshed in place, and the page's own stylesheets, Tailwind's
+  included, are swapped without a flash.
+- Everything else reloads the page as before: `main.tsx` and any file that exports something else
+  (a hook, a helper, a constant), `index.html`, the manifest, a file deleted, a picture, a draft
+  compiled with sucrase (which has no Fast Refresh), and an update that fails, such as one with a
+  compile error, which the reload then shows.
+- A component whose hooks change starts again with fresh state, as Fast Refresh does.
 
 ### The companion's tools
 
@@ -214,6 +234,17 @@ a moment after a file in it changes.
   Share as for any draft. A Vite project packs its manifest, icons and `dist/`; an Atelier React
   project packs its sources.
 - **Show folder** opens the folder in Finder or Explorer.
+- Only the folder's copy writes such a draft. The Studio's editor, undo and redo, a companion's
+  pack tools in any chat, and imports are refused with *This app lives in a folder (<path>). Edit
+  it there, or ask the companion in its chat.*
+
+A draft built in the Studio can move into a folder: **⋯ › Continue in a project folder…**, shown
+with *Project folders* on when the draft's chat runs on Claude Code (not while it is working).
+It opens a folder picker on `~/Atelier Projects/<name>` and takes only an empty folder. The
+draft's files go there, with the template's `CLAUDE.md`, `design.md` and `.gitignore` where it
+has none. The folder then becomes the draft's source, and the chat goes on there from its next
+message, on Claude Code with the folder's file tools. In the chat, the companion's
+`move_to_project_folder` tool does the same through the same picker.
 
 ## Connections
 

@@ -193,20 +193,23 @@ function oxcError(path: string, text: string, d: OxcDiagnostic): CompileError {
   return { file: path, line: first ? lineAt(first.start) : 1, message: `${d.message.trim() || 'does not compile'}${notes.join('')}${help}` }
 }
 
-function runOxc(lib: Oxc, path: string, text: string, lang: Lang): Compiled {
+function runOxc(lib: Oxc, path: string, text: string, lang: Lang, hot: boolean): Compiled {
   // Types and JSX only (no target, so nothing is lowered): Atelier's Chromium runs today's JavaScript.
-  const out = lib.transformSync(path, text, { lang, sourceType: 'module', jsx: { runtime: 'automatic', development: false }, sourcemap: true })
+  // Hot, components also register for React Fast Refresh ($RefreshReg$, $RefreshSig$; hotModulePrefix).
+  const jsx = { runtime: 'automatic' as const, development: false, ...(hot ? { refresh: {} } : {}) }
+  const out = lib.transformSync(path, text, { lang, sourceType: 'module', jsx, sourcemap: true })
   const error = (out.errors as OxcDiagnostic[]).find((d) => d.severity === 'Error')
   if (error) return { code: null, errors: [oxcError(path, text, error)] }
-  return { code: alignLines(out.code, out.map?.mappings ?? ''), errors: [] }
+  const code = alignLines(out.code, out.map?.mappings ?? '')
+  return { code: hot ? hotModulePrefix(path) + code : code, errors: [] }
 }
 
-function runEngine(path: string, text: string, lang: Lang): Compiled {
+function runEngine(path: string, text: string, lang: Lang, hot = false): Compiled {
   compileCounts.transform++
   const lib = oxcLib()
   if (lib) {
     try {
-      return runOxc(lib, path, text, lang)
+      return runOxc(lib, path, text, lang, hot)
     } catch (err) {
       // The engine itself failed (not the file): this file goes through sucrase.
       console.warn(`oxc-transform failed on ${path}, compiled with sucrase instead: ${err instanceof Error ? err.message : String(err)}`)
@@ -258,9 +261,11 @@ export function firstSourceLines(mappings: string): number[] {
 /**
  * Generated code laid out on its source's lines, from its source map, as far
  * as line breaks allow: a line moves down to its source line, and a line that
- * would land past it joins the line before. Breaks inside strings, templates
- * and comments stay as they are, and a line never joins a // comment. Errors
- * and stack traces then name the line the author wrote.
+ * would land past it, or that has no source line (code the engine adds, such
+ * as the JSX runtime's import or Fast Refresh's registrations), joins the line
+ * before. Breaks inside strings, templates and comments stay as they are, a
+ * comment or an empty line with no source line keeps its own, and a line never
+ * joins a // comment. Errors and stack traces then name the line the author wrote.
  */
 export function alignLines(code: string, mappings: string): string {
   if (!mappings) return code
@@ -279,7 +284,8 @@ export function alignLines(code: string, mappings: string): string {
     const breakAt = at
     at += 1 + text.length
     const target = targets[i] ?? 0
-    if (inside.has(breakAt) || target === 0) {
+    // A line with no source line keeps its own when it is empty or a comment (the end, a note).
+    if (inside.has(breakAt) || (target === 0 && /^\s*(\/[/*]|$)/.test(text))) {
       out += `\n${text}`
       line++
     } else if (target > line) {
@@ -297,16 +303,20 @@ export function alignLines(code: string, mappings: string): string {
 
 /**
  * The one place TS and JSX become JavaScript (by the file's extension), kept
- * by a hash of the engine, the path and the text. Lines stay where they were
- * (alignLines), so a line in an error is a line in the source.
+ * by a hash of the engine, the path, the text and whether it is hot. Lines
+ * stay where they were (alignLines), so a line in an error is a line in the
+ * source. Hot (a Studio draft, a linked folder: docs/studio.md › Hot updates),
+ * oxc-transform adds React Fast Refresh's registrations, set up on line 1;
+ * sucrase has no Fast Refresh, so what it compiles is never hot.
  */
-export function transformModule(path: string, text: string): Compiled {
-  const key = sha(transformEngine(), path, text)
+export function transformModule(path: string, text: string, options: { hot?: boolean } = {}): Compiled {
+  const hot = options.hot === true
+  const key = sha(transformEngine(), path, text, hot ? 'refresh' : '')
   const kept = transformed.get(key)
   if (kept) return kept
   const ext = /\.([a-z]+)$/i.exec(path)?.[1]?.toLowerCase() ?? ''
   const lang: Lang = ext === 'tsx' ? 'tsx' : ext === 'jsx' ? 'jsx' : 'ts'
-  const result = runEngine(path, text, lang)
+  const result = runEngine(path, text, lang, hot)
   // JSX in a .ts file is the usual slip: say so, rather than "Unexpected token".
   const error = result.errors[0]
   if (error && lang === 'ts' && runEngine(path, text, 'tsx').code !== null) error.message = `${error.message}. JSX needs a .tsx file: rename it, or move the JSX to one`
@@ -335,6 +345,54 @@ export function exportedNames(text: string): { names: string[]; hasDefault: bool
   }
   for (const m of masked.matchAll(/(?<![\w$.])export\s*\*\s*as\s+([\w$]+)/g)) names.add(m[1] as string)
   return { names: [...names].filter((n) => /^[A-Za-z_$][\w$]*$/.test(n) && n !== 'default'), hasDefault }
+}
+
+// ---- hot updates (React Fast Refresh) ----
+
+/**
+ * What a hot module starts with, on its first line so no line moves: the
+ * $RefreshReg$ and $RefreshSig$ its registrations call, handed to the page's
+ * hot client (src/main/packs/hotClient.ts) with the module's path in each id.
+ * A page without the client (an older kit) gets ones that do nothing.
+ */
+export function hotModulePrefix(path: string): string {
+  const hook = 'globalThis[Symbol.for("atelier.hot")]'
+  return `const $RefreshReg$ = (type, id) => ${hook}?.register(type, ${JSON.stringify(`${path} `)} + id), $RefreshSig$ = () => ${hook}?.signature() ?? ((type) => type);`
+}
+
+/** Whether the TS/JSX engine here can compile for hot updates (oxc-transform; sucrase has no Fast Refresh). */
+export const hotTransformAvailable = (): boolean => oxcLib() !== null
+
+/** A name React Fast Refresh takes for a component's: a capital first, and not a CONSTANT. */
+const componentName = (name: string): boolean => /^[A-Z][\w$]*$/.test(name) && /[a-z]/.test(name)
+
+/**
+ * Whether a module is a Fast Refresh boundary, read from its text: it exports
+ * something and every export is a component (a function or class with a
+ * component's name, or memo() or forwardRef() of one). Such a module is
+ * imported again in place; anything else (main.tsx, a hook or a helper that
+ * other modules hold on to, a module that re-exports another, one that
+ * renders a root) reloads the page. The page checks the exports again (the
+ * hot client), so a capitalised context or enum still reloads.
+ */
+export function isRefreshBoundary(text: string): boolean {
+  const masked = maskCode(text)
+  if (/(?<![\w$.])export\s*\*/.test(masked)) return false
+  // The app's entry renders its root: running it again would render a second.
+  if (/(?<![\w$])(createRoot|hydrateRoot)\s*\(|(?<![\w$])ReactDOM\s*\.\s*render\s*\(/.test(masked)) return false
+  const { names, hasDefault } = exportedNames(text)
+  if ((names.length === 0 && !hasDefault) || !names.every(componentName)) return false
+  if (!hasDefault) return true
+  const def = /(?<![\w$.])export\s+default\s+(?:async\s+)?(?:function\s*\*?\s*([\w$]+)?|class\s+([\w$]+)?|((?:React\s*\.\s*)?(?:memo|forwardRef))\s*\(|([\w$]+)\s*(?:;|$|\n))/.exec(masked)
+  if (def) return def[3] !== undefined || componentName(def[1] ?? def[2] ?? def[4] ?? '')
+  // export { App as default }
+  for (const m of masked.matchAll(/(?<![\w$.])export\s*(?!type\b)\{([^}]*)\}/g)) {
+    for (const part of (m[1] ?? '').split(',')) {
+      const as = /^\s*([\w$]+)\s+as\s+default\s*$/.exec(part)
+      if (as) return componentName(as[1] as string)
+    }
+  }
+  return false
 }
 
 /**
@@ -1047,6 +1105,8 @@ export interface ReactAppFiles extends StyleSource {
   stamp: string | null
   /** A file's address in the page, when it isn't /<path> (an app's own server, ImportContext.href). */
   href?(path: string): string | null
+  /** Served for hot updates (a Studio draft, a linked folder): modules register their components for Fast Refresh. */
+  hot?: boolean
 }
 
 /** The files of a React app that go through the compiler when served: sources, plain modules (their imports) and stylesheets. */
@@ -1154,7 +1214,7 @@ export async function serveReactFile(path: string, data: Buffer, files: ReactApp
   const text = data.toString('utf8')
   if (/\.css$/i.test(path)) return { type: CSS_TYPE, body: isTailwindCss(text) ? await servedStylesheet(path, text, files) : text }
   if (!isReactSource(path)) return { type: JS_TYPE, body: servedModule(path, text, files) }
-  const compiled = transformModule(path, text)
+  const compiled = transformModule(path, text, { hot: files.hot === true })
   if (compiled.code === null) return { type: JS_TYPE, body: errorModule(compiled.errors, text) }
   return { type: JS_TYPE, body: servedModule(path, compiled.code, files) }
 }

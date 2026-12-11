@@ -603,7 +603,7 @@ Kit 1 today (built by `scripts/kit/build.mjs` into `out/kit/1/`, served at `/__a
 | `atelier-kit/ui.js`, `icons.js`, `chart.js` | Atelier UI's behaviour, icons and charts for kit apps (see [Atelier UI](#atelier-ui)); `icons.svg` is lucide's set as one sprite (ISC) |
 | `atelier-kit/tailwind.css` | the Tailwind theme on Atelier's tokens, for React apps |
 | `atelier-kit/fonts/<id>.css` | twelve variable fonts as `woff2` (OFL-1.1), with `index.json`: Geist, Geist Mono, Plus Jakarta Sans, DM Sans, Manrope, Outfit, Space Grotesk, Fraunces, Instrument Serif, IBM Plex Sans, JetBrains Mono and Source Serif 4 |
-| `react`, `react-dom/client` | React 19, one shared copy that every library below imports (MIT) |
+| `react`, `react-dom/client` | React 19, one shared copy that every library below imports (MIT). A draft's pages get React's development build and `react-refresh/runtime` in their place, listed in `hot.json`, for hot updates ([studio.md](studio.md) › Hot updates); an installed app never does |
 | `radix-ui`, `@base-ui/react` | accessible primitives the starters' components are written on (MIT); `@radix-ui/react-*` names point at `radix-ui` |
 | `lucide-react` | lucide's icons as components (ISC), one small file per icon |
 | `recharts` | charts, version 3 (MIT), in the components' `ChartContainer` on `--chart-1` to `--chart-5` |
@@ -1109,7 +1109,8 @@ field tool, onboarding and training. What a business needs on top:
     may use), `server` (`false`: no app runs a web server), `serverLan`
     (`false`: web servers on this computer only, never on the Wi-Fi), `anyHost`
     (websites the person names), `render` (pages in a hidden browser), `jobs`
-    (background jobs) and `companion` (questions handed to the companion);
+    (background jobs), `companion` (questions handed to the companion) and
+    `links` (links out to any website);
     optional permissions count, and with `network` set, a website the person
     names must be within it too;
   - `PackSideloading`: `false` lets packs in only from indexes; the Packs page
@@ -1202,7 +1203,8 @@ a host. `mediastream:` joins with camera, later.)
 Unchanged from packs:
 
 - no Node;
-- no navigation away and no pop-ups;
+- no navigation away and no windows of its own: a link opens a new Atelier tab
+  (see *Links out*);
 - no cookies, and partitions are never browsing sessions;
 - no referrer of the page: Chromium sends none from the pack's own scheme, so a
   request to one of the pack's hosts names the project instead
@@ -1226,6 +1228,37 @@ start-up, later while the memory or energy saver holds back, and always
 before any of its files is served; one that reaches past its sandbox (skills,
 tweaks, tools) is checked a few seconds after start-up. A linked folder's app
 files are read when served too.
+
+### Links out
+
+An app's or panel's links are real links: `<a href="https://…" target="_blank">`,
+`window.open(url)` and `atelier.open(url)` all open a new Atelier tab, never a
+window of the pack's and never inside its page. One decision covers all three
+(`decidePackLink` in `src/main/packs/links.ts`), and the bridge opens the tab:
+
+- Only `http` and `https`, without a user name or password in the address;
+  `javascript:`, `file:`, `data:` and the pack's own pages never open. A link
+  without `target` does nothing, as before.
+- A host in `network`, or a connection's address, opens as `atelier.open` always
+  did, after the reach check. A page's own link to it also needs a click.
+- Any other public website opens only with `"links": "any"` in `permissions`.
+  The review card shows "Opens links to any website in a new tab", a notice, or a
+  warning when the pack also reads pages (a link can carry what it read); an
+  update that adds it asks again. This computer and the local network stay out:
+  name those in `network`.
+- Only right after a click or key press in that page (the browser's own input
+  clock, `popupBlocker.ts`), and one click opens one tab. Tools, jobs and
+  scripts on a timer can't open any website.
+- 5 tabs a minute per pack, between `atelier.open` and the page's own links.
+  An organisation's audit log records each one.
+- A draft opens nothing, in `test_pack` or the Studio: its log says
+  "would open <url>" (or why a link was refused), and `test_pack`'s result
+  lists those lines under `links`, so a companion can check its links. In the
+  Studio a toast on the draft's tab names the site it would open.
+
+Ask for `links` when an app links to sites nobody can list ahead: a reading list,
+a link collection or bookmarks, search results, a dashboard whose rows link out.
+For a few known hosts, name them in `network` instead.
 
 ## Your own servers, keys and settings
 
@@ -1374,7 +1407,7 @@ messages from main on the same bridge.
 | `atelier.server.start({ lan, root, token })`, `stop()`, `status()`, `onRequest(fn)`, `onConnection(fn)`, `onStop(fn)`, `broadcast(data)`, `sockets()` | `permissions.server` (`lan: true` for the Wi-Fi): a web server of the app's own that lives as long as its page; see [packs.md](packs.md) › A web server of its own |
 | `atelier.rooms.create()`, `join(code)`, `room.send/on/leave` | planned |
 | `atelier.pad.pair()`, `pad.on(event)`, `pad.vibrate(ms)` | planned |
-| `atelier.open(url)` | the host in `network` or a connection: opens a link in a tab, called from a click, at most 5 a minute; nothing opens during `test_pack`. A pack page's own `target=_blank` links and `window.open` do nothing |
+| `atelier.open(url)` | the host in `network` or a connection, or any public website with `"links": "any"` right after a click: opens it in a new tab, at most 5 a minute; nothing opens during `test_pack`, whose `links` say what would. A page's own `target=_blank` links and `window.open` take the same path; see *Links out* |
 | `atelier.companion.draft(text)` | `permissions.companion`: right after a click, opens the person's companion beside the app with the text in a new chat's composer, marked as from the pack; never sends, never reads a chat; up to 4,000 characters, 5 a minute; see [packs.md](packs.md) › Questions for your companion |
 | `fetch`, `WebSocket`, `EventSource`, images to your own hosts | the host in `network` (normal CORS; the origin is `atelier-pack://<pack id>`) |
 | `atelier.fetch(url, init)` | the host in `network`, or a website the person allowed under `anyHost` (from main: no CORS, no cookies; `maxBytes` up to 16 MB, `timeout` up to 120 s, `redirect: 'manual'`, the answer's `ms`; `account` picks one account of a sign-in with `accounts: "many"`) |

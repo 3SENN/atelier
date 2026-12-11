@@ -10,10 +10,12 @@ import { describeNode, selectorFor, type SelectorNode } from '@shared/tweaksSele
 // site info or atelier://tweaks. A full-window layer in a closed shadow root
 // takes the pointer while it is up, so the page sees no hovers or clicks, and
 // finds what is under the pointer with elementsFromPoint (frames and shadow
-// hosts included). Click or Enter hides the outlined element; ↑ and ↓ widen
-// and narrow it, ← and → step to its siblings; ⌘Z or Ctrl+Z, or Undo, puts
-// the last one back; Esc or Done finishes. Main stores each pick as a selector
-// on the site's tweak and sends the new rules back, which is what hides it.
+// hosts included). A click hides what it lands on, or the outlined element
+// when the keys widened or narrowed the outline around that spot (clickPick);
+// Enter hides the outlined element. ↑ and ↓ widen and narrow it, ← and → step
+// to its siblings; ⌘Z or Ctrl+Z, or Undo, puts the last one back; Esc or Done
+// finishes. Main stores each pick as a selector on the site's tweak and sends
+// the new rules back, which is what hides it.
 // The words come from main in the app language. Colours are the picker's own
 // tokens, light and dark with the system scheme, as the page's CSS can't reach them.
 
@@ -72,6 +74,16 @@ export function selectorNode(el: Element): SelectorNode {
   }
 }
 
+/**
+ * What a click hides: the element it lands on, unless the keys last moved the outline along that element's own
+ * line (↑ took in more around it, or ↓ narrowed it), and then the outlined one. A pointer that last moved somewhere
+ * else (a tap that never hovered, a pen, or a second pointer) doesn't decide what the click hides.
+ */
+export function clickPick<T extends { contains(other: T | null): boolean }>(outlined: T | null, byKeys: boolean, clicked: T | null): T | null {
+  if (byKeys && outlined && clicked && (outlined.contains(clicked) || clicked.contains(outlined))) return outlined
+  return clicked
+}
+
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag)
   node.className = cls
@@ -128,6 +140,8 @@ export function startPicker(strings: PickerStrings, deps: PickerDeps): Picker {
   document.documentElement.append(host)
 
   let current: Element | null = null
+  /** Whether the keys chose the outlined element (the pointer resets it). */
+  let byKeys = false
   /** The narrower elements ↑ left, so ↓ walks back down the same way. */
   let trail: Element[] = []
   let frame = 0
@@ -158,9 +172,10 @@ export function startPicker(strings: PickerStrings, deps: PickerDeps): Picker {
   const redraw = (): void => {
     if (!frame) frame = requestAnimationFrame(draw)
   }
-  const pick = (node: Element | null, keepTrail = false): void => {
+  const pick = (node: Element | null, keepTrail = false, keys = false): void => {
     if (!keepTrail) trail = []
     current = usable(node)
+    byKeys = keys
     redraw()
   }
 
@@ -187,7 +202,8 @@ export function startPicker(strings: PickerStrings, deps: PickerDeps): Picker {
   const onClick = (e: MouseEvent): void => {
     e.preventDefault()
     e.stopPropagation()
-    if (!current) pick(under(e.clientX, e.clientY))
+    const target = clickPick(current, byKeys, under(e.clientX, e.clientY))
+    if (target !== current) pick(target)
     hideCurrent()
   }
   const inBar = (e: Event): boolean => e.composedPath().includes(bar)
@@ -200,14 +216,14 @@ export function startPicker(strings: PickerStrings, deps: PickerDeps): Picker {
       const up = current?.parentElement ?? null
       if (current && usable(up)) {
         trail.push(current)
-        pick(up, true)
+        pick(up, true, true)
       }
     } else if (e.key === 'ArrowDown') {
       const down = trail.pop() ?? current?.firstElementChild ?? null
-      if (down) pick(down, true)
+      if (down) pick(down, true, true)
     } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       const side = e.key === 'ArrowLeft' ? current?.previousElementSibling : current?.nextElementSibling
-      if (side) pick(side)
+      if (side) pick(side, false, true)
     } else if ((e.key === 'Enter' || e.key === ' ') && !inBar(e)) hideCurrent()
     else handled = false
     if (handled) {

@@ -45,6 +45,7 @@ export const KIT_ROOTS = [
   'class-variance-authority',
   'date-fns',
   'tw-animate-css',
+  'react-refresh',
   'lucide-static',
   '@fontsource-variable/geist',
   '@fontsource-variable/geist-mono',

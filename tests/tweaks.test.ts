@@ -27,6 +27,7 @@ import { cssEscape, describeNode, isStableToken, selectorFor, type SelectorNode 
 import { exportTweaks, exportName, parseTweakExport } from '../src/main/tweaks/io'
 import { TweakStore, type TweakFileIo } from '../src/main/tweaks/store'
 import { TWEAKS_SCHEMAS, pageTweakMessage } from '../src/main/tweaks/schemas'
+import { clickPick } from '../src/preload/page/picker'
 
 const tweak = (over: Partial<Tweak> = {}): Tweak => ({
   id: over.host ?? 'b1',
@@ -385,5 +386,44 @@ describe('picker selectors', () => {
     const aside = doc.find((e) => e.tag === 'aside')
     expect(describeNode(aside, '  Subscribe   to our newsletter ')).toBe('aside.promo · Subscribe to our newsletter')
     expect(describeNode(aside, '')).toBe('aside.promo')
+  })
+})
+
+describe('what a picker click hides', () => {
+  // A tiny tree: a row holding a target and a sibling, as the picker sees elements (contains is inclusive, like Node's).
+  interface Box {
+    name: string
+    parent: Box | null
+    contains(other: Box | null): boolean
+  }
+  const box = (name: string, parent: Box | null): Box => ({
+    name,
+    parent,
+    contains(other) {
+      for (let n = other; n; n = n.parent) if (n === this) return true
+      return false
+    },
+  })
+  const row = box('row', null)
+  const target = box('target', row)
+  const sibling = box('sibling', row)
+
+  it('hides what the click lands on, whatever the pointer outlined last', () => {
+    expect(clickPick(target, false, target)).toBe(target)
+    // The pointer (or another pointer) last moved over the row; a tap that never hovered lands on the target.
+    expect(clickPick(row, false, target)).toBe(target)
+    expect(clickPick(sibling, false, target)).toBe(target)
+    expect(clickPick(null, false, target)).toBe(target)
+    expect(clickPick(row, false, null)).toBeNull()
+  })
+
+  it('keeps an outline the keys widened or narrowed around the spot', () => {
+    // ↑ took in the row around the target, and the click lands on the target: the row goes.
+    expect(clickPick(row, true, target)).toBe(row)
+    // ↓ narrowed the row to the target, and the click lands on the row around it: the target goes.
+    expect(clickPick(target, true, row)).toBe(target)
+    // ← or → stepped to a sibling, and the click lands elsewhere: what it lands on goes.
+    expect(clickPick(sibling, true, target)).toBe(target)
+    expect(clickPick(row, true, null)).toBeNull()
   })
 })

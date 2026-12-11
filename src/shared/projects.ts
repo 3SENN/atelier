@@ -31,6 +31,16 @@ export function projectsOffered(s: { aiEnabled?: boolean; engine?: string; claud
   return s.aiEnabled !== false && s.engine === 'claude-code' && s.claudeCodeProjects === true
 }
 
+/**
+ * Whether a draft's chat may continue in a project folder (the Studio's
+ * "Continue in a project folder…" and the move_to_project_folder tool): AI
+ * on, project folders turned on in Settings, and that chat on Claude Code.
+ * Main checks the same, with the chat's engine, before it moves anything.
+ */
+export function moveOffered(s: { aiEnabled?: boolean; claudeCodeProjects?: boolean }, chatEngine: string | null | undefined): boolean {
+  return s.aiEnabled !== false && s.claudeCodeProjects === true && chatEngine === 'claude-code'
+}
+
 /** A chat's project folder, as the chat remembers it. */
 export interface ProjectView {
   chatId: string
@@ -85,6 +95,16 @@ export interface ProjectFoldersServices {
     packIt(packId: string): ProjectPackResult
     /** Shows the folder in Finder or Explorer. */
     reveal(packId: string): void
+    /**
+     * Continue in a project folder…: a draft built in the Studio, and its
+     * chat, move into a folder the person picks (~/Atelier Projects/<name>
+     * by default; an empty one). The draft's files go there with the
+     * template's CLAUDE.md and design notes where it has none, the folder
+     * becomes the draft's source, and the chat goes on there on Claude Code
+     * from its next message. Refused unless moveOffered, and while the chat
+     * is working. Null when the picker was cancelled.
+     */
+    continueInFolder(packId: string): Promise<ProjectView | null>
   }
 }
 

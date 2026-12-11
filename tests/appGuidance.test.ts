@@ -95,7 +95,9 @@ describe('one way to say it everywhere', () => {
     expect(BUILD_GUIDES.react).toMatch(/text-xs to text-4xl 1 px larger, the spacing scale .* 10% larger/)
     expect(BUILD_GUIDES.react).toContain('@container')
     expect(BUILD_GUIDES.react).toContain('navigator.language')
-    expect(BUILD_GUIDES.apps).toMatch(/<a target="_blank">, window\.open and leaving the page do nothing/)
+    // Links are real links that open a tab from a click; any website needs permissions.links (links.ts).
+    expect(BUILD_GUIDES.apps).toMatch(/<a href="https:\/\/…" target="_blank"> \(or atelier\.open\(url\) from a click\) opens a tab on a click/)
+    expect(BUILD_GUIDES.apps).toMatch(/permissions: \{ links: "any" \}/)
     expect(BUILD_GUIDES.apps).toContain('atelier.open(url)')
     expect(BUILD_GUIDES.apps).toMatch(/"app" \(the default, and the one for an app with several sections/)
     expect(BUILD_GUIDES.apps).toMatch(/"dashboard" \(one page/)

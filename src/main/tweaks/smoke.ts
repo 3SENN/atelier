@@ -82,12 +82,21 @@ async function hidesAndPicks(ctx: SmokeContext): Promise<void> {
     assert((await ctx.chrome.invoke<{ host: string | null; tweak: { id: string } | null }>('tweaks', 'forTab', tab.id)).tweak?.id === tweak.id, 'site info found no tweak for the page')
     assert(await ctx.chrome.invoke<boolean>('tweaks', 'hideElements', tab.id), 'the picker did not start on a web page')
     await waitFor(() => js<boolean>(wc, 'Boolean(document.querySelector("atelier-tweak-picker"))'), 5000, 'the picker to appear')
-    const r = await js<{ x: number; y: number }>(wc, '(() => { const b = document.querySelector(".target").getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) } })()')
-    wc.sendInputEvent({ type: 'mouseMove', x: r.x, y: r.y })
+    // A click hides what it lands on, even when the pointer last moved over something else: a tap that never
+    // hovered, or this Mac's own pointer moving over the window while the check clicks by script. The move goes to
+    // the row around the target, so the outline follows the row; the click then lands on the target.
+    const at = await js<{ target: { x: number; y: number }; row: { x: number; y: number } }>(
+      wc,
+      `(() => { const t = document.querySelector('.target').getBoundingClientRect(); const row = document.querySelector('.row').getBoundingClientRect(); const y = Math.round(t.top + t.height / 2); return { target: { x: Math.round(t.left + t.width / 2), y }, row: { x: Math.round((t.right + row.right) / 2), y } } })()`,
+    )
+    wc.sendInputEvent({ type: 'mouseMove', x: at.row.x, y: at.row.y })
     await new Promise((done) => setTimeout(done, 120))
-    wc.sendInputEvent({ type: 'mouseDown', x: r.x, y: r.y, button: 'left', clickCount: 1 })
-    wc.sendInputEvent({ type: 'mouseUp', x: r.x, y: r.y, button: 'left', clickCount: 1 })
-    await waitFor(() => display(wc, '.target').then((d) => d === 'none'), 5000, 'the clicked element to hide')
+    wc.sendInputEvent({ type: 'mouseDown', x: at.target.x, y: at.target.y, button: 'left', clickCount: 1 })
+    wc.sendInputEvent({ type: 'mouseUp', x: at.target.x, y: at.target.y, button: 'left', clickCount: 1 })
+    const picked = (): string[] => store.state().tweaks.find((b) => b.host === '127.0.0.1')?.hidden.map((z) => z.selector).filter((s) => s !== '#ad') ?? []
+    await waitFor(() => display(wc, '.target').then((d) => d === 'none'), 5000, 'the clicked element to hide').catch((err: unknown) => {
+      throw picked().length > 0 ? new Error(`the click hid ${picked().join(', ')}, not the element it landed on`) : err
+    })
     const hidden = store.state().tweaks.find((b) => b.host === '127.0.0.1')?.hidden.map((z) => z.selector) ?? []
     assert(hidden.length === 2 && hidden.includes('#ad'), `the picker stored ${JSON.stringify(hidden)}`)
     wc.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })

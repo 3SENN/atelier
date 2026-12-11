@@ -18,6 +18,7 @@ import {
   ATELIER_SERVICES_AVAILABLE,
   APP_PACK_LIMITS,
   PACK_API,
+  PACK_ID_PATTERN,
   PACK_LIMITS,
   PACK_MANIFEST_VERSION,
   PACK_SERVICE_LIMITS,
@@ -45,6 +46,12 @@ export interface AgentToolDeps {
   openIn?(ctx: ClientToolContext, ref: string, app: string | undefined): Promise<string>
   /** Whether New app offers "Build in a project folder" now (src/shared/projects.ts projectsOffered). */
   projectsOffered?(): boolean
+  /**
+   * Continue in a project folder (src/main/projects): moves a draft this chat
+   * builds, and the chat, into a folder the person picks. Null when they
+   * cancelled the picker; an error says why it can't move.
+   */
+  moveToProject?(ctx: ClientToolContext, packId: string): Promise<{ dir: string; packId: string } | null>
 }
 
 const PARTS = ['api', 'surfaces', 'services', 'events', 'limits'] as const
@@ -186,9 +193,8 @@ export function registerPackAgentTools(deps: AgentToolDeps): void {
     group: 'packs',
     // Read each time the tools are listed, so the project folders line follows the setting.
     get description() {
-      const folders = deps.projectsOffered?.()
-        ? ` To build it in a folder on their computer instead, with Claude Code's own file tools and a shell there, the person starts it from New app › Build in a project folder: this chat can't move into a folder.`
-        : ''
+      const move = deps.moveToProject ? '; a draft this chat already builds moves into one with move_to_project_folder, which asks the person to pick the folder' : ": this chat can't move into a folder"
+      const folders = deps.projectsOffered?.() ? ` To build it in a folder on their computer instead, with Claude Code's own file tools and a shell there, the person starts it from New app › Build in a project folder${move}.` : ''
       return `Turns this chat into a Creator chat: the tools to make and change things for ${BRAND_NAME} join it (${BUILDER_TOOL_NAMES.join(', ')}), with the build guide. Call it when the person asks you to make or change an app, a game, a tool, a panel, a pack of skills, themes or companions, or anything else to add to ${BRAND_NAME}. For a quick one-page tool, build_app is enough. Not for using the apps they already have: use_app does that. Not for giving yourself a skill or changing one of yours: draft_skill does that, and only you get it, while a pack's skills go to every companion.${folders}`
     },
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -203,6 +209,37 @@ ${BUILD_CONTEXT}`,
       }
     },
   } satisfies ClientTool<Record<string, never>>)
+
+  // Continue in a project folder (src/main/projects), from the chat: the same move as the Studio's ⋯ menu, offered when New app offers folders.
+  const moveToProject = deps.moveToProject
+  if (moveToProject) {
+    const moveInput = z.object({ id: z.string().regex(PACK_ID_PATTERN) }).strict()
+    registerClientTool({
+      name: 'move_to_project_folder',
+      group: 'packs',
+      description: `Moves a draft this chat builds, and this chat, into a project folder on the person's computer, so you go on building it there with Claude Code's own file tools and a shell. It opens a folder picker (~/${BRAND_NAME} Projects/<name> by default; an empty folder), so the person chooses and confirms; the draft's files go there, with a CLAUDE.md and a design brief when it has none. Call it only when the person asks to work on the app in a folder (their own editor, npm, git). It works when Project folders are on in Settings and this chat runs on Claude Code. From your next reply on you work in the folder, and the tools that write the draft are refused for it.`,
+      inputSchema: {
+        type: 'object',
+        properties: { id: { type: 'string', description: 'The draft to move: one this chat builds.' } },
+        required: ['id'],
+        additionalProperties: false,
+      },
+      parse: moveInput,
+      enabled: (setup) => creating(setup) && deps.projectsOffered?.() === true,
+      async run(args, ctx) {
+        try {
+          const moved = await moveToProject(ctx, args.id)
+          if (!moved) return { content: 'The person closed the folder picker: nothing moved. Ask whether they still want the app in a folder before you try again.' }
+          return {
+            setup: { relaunch: true },
+            content: `Moved. The app's files are in ${moved.dir} now, and that folder is the source: ${BRAND_NAME} runs it as the draft "${moved.packId}", copied in a moment after each save. Your next reply runs in the folder with Claude Code's file tools and a shell; read CLAUDE.md there first. test_pack("${moved.packId}") and propose_pack still work, while write_pack_file and the other tools that write the draft are refused for it. End this reply now with one sentence telling the person where the app is; the chat then goes straight on in the folder.`,
+          }
+        } catch (err) {
+          return { content: err instanceof Error ? err.message : String(err), isError: true }
+        }
+      },
+    } satisfies ClientTool<z.infer<typeof moveInput>>)
+  }
 
   registerClientTool({
     name: 'use_app',

@@ -88,9 +88,9 @@ describe('The kit’s libraries for React apps (scripts/kit/vendor.mjs)', () => 
     const bare = new Set<string>()
     for (const file of files(kit).filter((f) => f.endsWith('.js'))) {
       const text = read(file)
-      // React's hooks dispatcher and React DOM's root marker each live in exactly one file.
-      if (/\.H\.useState\(/.test(text)) expect(file).toBe('react/index.js')
-      if (text.includes('__reactContainer$')) expect(file).toBe('react-dom/client.js')
+      // React's hooks dispatcher and React DOM's root marker each live in exactly one file of each build (hot pages get the development one).
+      if (/\.H\.useState\(/.test(text)) expect(['react/index.js', 'react/development/index.js']).toContain(file)
+      if (text.includes('__reactContainer$')) expect(['react-dom/client.js', 'react-dom/development/client.js']).toContain(file)
       expect(text, file).not.toMatch(/__require\(|Dynamic require of/)
       expect(text, file).not.toMatch(/new Function\(|[^\w.]eval\(/)
       // Minified imports have no space before the quote, which keeps prose in error messages out.
@@ -98,6 +98,23 @@ describe('The kit’s libraries for React apps (scripts/kit/vendor.mjs)', () => 
     }
     expect([...bare].sort()).toEqual(['react', 'react-dom', 'react/jsx-runtime'])
     expect(read('react-dom/client.js')).toMatch(/from"react-dom"/)
+    expect(read('react-dom/development/client.js')).toMatch(/from"react-dom"/)
+  })
+
+  it('builds React’s development build and Fast Refresh’s runtime for hot pages, outside the import map apps get', () => {
+    const hot = (JSON.parse(read('hot.json')) as { imports: Record<string, string> }).imports
+    expect(Object.keys(hot).sort()).toEqual(['react', 'react-dom', 'react-dom/client', 'react-refresh/runtime', 'react/jsx-runtime'])
+    for (const [name, address] of Object.entries(hot)) {
+      expect(address, name).toMatch(/\/(development\/[\w-]+|react-refresh\/runtime)\.js$/)
+      expect(existsSync(join(kit, address.slice(BASE.length + 1))), name).toBe(true)
+    }
+    // An installed app's page never gets them.
+    expect(imports['react-refresh/runtime']).toBeUndefined()
+    expect(imports.react).toBe(`${BASE}/react/index.js`)
+    expect(readdirSync(join(kit, 'react-refresh'))).toContain('LICENSE')
+    expect(read('react-refresh/runtime.js')).toMatch(/export\s*\{[^}]*\bperformReactRefresh\b/)
+    expect(read('react-dom/development/client.js')).toContain('scheduleRefresh')
+    expect(read('react-dom/client.js')).not.toContain('scheduleRefresh')
   })
 
   it('maps lucide-react’s export names to one file per icon, each its file’s default', () => {
@@ -232,6 +249,72 @@ console.log(JSON.stringify({ html: document.getElementById('root').innerHTML, er
     expect(html).toContain('Panel A')
     expect(html).toContain('Base button')
     expect(html).toContain('effect 1 true')
+  }, 60_000)
+
+  it('refreshes a component in place from the hot build: new text, the same state', () => {
+    const hooks = join(dir, 'hot-hooks.mjs')
+    writeFileSync(
+      hooks,
+      `import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+const kit = ${JSON.stringify(kit)}
+const imports = { ...JSON.parse(readFileSync(join(kit, 'importmap.json'), 'utf8')).imports, ...JSON.parse(readFileSync(join(kit, 'hot.json'), 'utf8')).imports }
+const at = (address) => pathToFileURL(join(kit, address.slice(${BASE.length + 1}))).href
+export async function resolve(specifier, context, next) {
+  if (imports[specifier]) return { url: at(imports[specifier]), shortCircuit: true }
+  return next(specifier, context)
+}
+export async function load(url, context, next) {
+  if (url.startsWith(pathToFileURL(kit).href)) return { format: 'module', source: readFileSync(new URL(url), 'utf8'), shortCircuit: true }
+  return next(url, context)
+}
+`,
+    )
+    writeFileSync(join(dir, 'hot-register.mjs'), `import { register } from 'node:module'\nregister(${JSON.stringify(pathToFileURL(hooks).href)})\n`)
+    const app = join(dir, 'hot-app.mjs')
+    writeFileSync(
+      app,
+      `import { createRequire } from 'node:module'
+const { parseHTML } = createRequire(${JSON.stringify(join(ROOT, 'package.json'))})('linkedom')
+const dom = parseHTML('<!doctype html><html><head></head><body><div id="root"></div></body></html>')
+for (const k of ['window', 'document', 'Node', 'Element', 'HTMLElement', 'HTMLIFrameElement', 'Event', 'MutationObserver']) globalThis[k] = dom[k]
+// As the hot client does, before React DOM loads.
+const Refresh = await import('react-refresh/runtime')
+Refresh.injectIntoGlobalHook(globalThis)
+const { useState } = await import('react')
+const { jsx, jsxs } = await import('react/jsx-runtime')
+const { flushSync } = await import('react-dom')
+const { createRoot } = await import('react-dom/client')
+let bump = null
+// One version of the module: what its compiled code registers.
+function version(title) {
+  const sig = Refresh.createSignatureFunctionForTransform()
+  function App() {
+    sig()
+    const [n, setN] = useState(0)
+    bump = () => setN((x) => x + 1)
+    return jsxs('main', { children: [jsx('h1', { children: title }), jsx('p', { children: 'count ' + n })] })
+  }
+  sig(App, 'useState{[n, setN](0)}')
+  Refresh.register(App, 'app/src/App.tsx App')
+  return App
+}
+const root = createRoot(document.getElementById('root'))
+flushSync(() => root.render(jsx(version('Before'), {})))
+for (let i = 0; i < 3; i++) flushSync(() => bump())
+const before = document.getElementById('root').innerHTML
+version('After')
+Refresh.performReactRefresh()
+await new Promise((r) => setTimeout(r, 50))
+console.log(JSON.stringify({ before, after: document.getElementById('root').innerHTML }))
+`,
+    )
+    const run = spawnSync(process.execPath, ['--import', pathToFileURL(join(dir, 'hot-register.mjs')).href, app], { encoding: 'utf8', timeout: 60_000 })
+    expect(run.stderr).not.toMatch(/Error/)
+    const { before, after } = JSON.parse(run.stdout) as { before: string; after: string }
+    expect(before).toBe('<main><h1>Before</h1><p>count 3</p></main>')
+    expect(after).toBe('<main><h1>After</h1><p>count 3</p></main>')
   }, 60_000)
 
   it('builds atelier-kit/tailwind.css from ui.css’s tokens, with Inter', () => {

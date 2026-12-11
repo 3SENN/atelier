@@ -41,7 +41,8 @@ import { featuredOffered, organisationPolicy, packPolicyFrom } from './policy'
 import { firstPartyPacks } from './firstParty'
 import { PacksRuntime } from './runtime'
 import { BUILD_CONTEXT, createPacksService } from './service'
-import { Studio } from './studio'
+import { hotUpdatePage } from './hotClient'
+import { Studio, planHotUpdate } from './studio'
 import { AuthorKey, TrustedKeys, type KeyVault } from './signing'
 import type { SecretCipher } from './secrets'
 import { createServerIndicator } from './serverBar'
@@ -230,6 +231,10 @@ The draft to work on is "${id}". Start with read_pack_file("${id}", "${PACK_MANI
         handoff: (ctx) => companionHandoff(app, ctx),
         openIn: (ctx, ref, appName) => openForCompanion(app, ctx, ref, appName),
         projectsOffered: () => projectsOffered(app.settings.get() as Parameters<typeof projectsOffered>[0]),
+        moveToProject: async (ctx, packId) => {
+          const moved = await projects.continueInFolder(packId, { chatId: ctx.chatId })
+          return moved ? { dir: moved.dir, packId: moved.packId } : null
+        },
       })
       registerPackBuilderTools({
         store,
@@ -256,9 +261,16 @@ The draft to work on is "${id}". Start with read_pack_file("${id}", "${PACK_MANI
         }, 150)
       }
       // Developer mode: a linked folder reloads on change, and its open tabs and tool host with it.
-      const devLinks = new DevLinks(store, (id) => {
+      // A React app's change goes in place where it can (docs/studio.md › Hot updates), as in the Studio.
+      const devLinks = new DevLinks(store, (id, change) => {
         runtime.tools.reset(id)
-        runtime.reloadPages(id)
+        const plan = change ? planHotUpdate(change.manifest, change.before, change.after) : null
+        if (!plan) return runtime.reloadPages(id)
+        for (const page of runtime.pages(id)) {
+          void hotUpdatePage(page, plan).then((took) => {
+            if (!took && !page.isDestroyed()) page.reloadIgnoringCache()
+          })
+        }
       })
       stops.push(() => devLinks.dispose())
       // Store changes come in bursts (an install, an update check, a companion writing a draft's files): which

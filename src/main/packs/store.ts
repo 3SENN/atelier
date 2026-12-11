@@ -45,6 +45,7 @@ import {
   type PackSource,
   type PackUpdateInfo,
 } from '@shared/packs'
+import { mainT } from '../i18n/mainT'
 import { writeAtomic } from '../settings'
 import { readJson } from '../stores'
 import { folderManifest, PackFileError, packHash, packHashOnDisk, readPackFolder, signatureSchema, writePackFolder, type PackSignature } from './files'
@@ -803,6 +804,45 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
 
   // ---- drafts ----
 
+  /**
+   * Project folders (src/main/projects): the folder a draft runs from, or
+   * null. A project's draft is a copy of its folder, so nothing but that copy
+   * (ProjectMirror, through projectWriter()) writes it: not the Studio's
+   * editor, a companion's pack tools in any chat, an import, or undo and redo.
+   */
+  #projectOf: (id: string) => string | null = () => null
+
+  /** Says which drafts run from a project folder (the projects service sets it once). */
+  lockProjectDrafts(lookup: (id: string) => string | null): void {
+    this.#projectOf = lookup
+  }
+
+  /** The folder a draft runs from when it is a project's draft, or null. */
+  projectFolderOf(id: string): string | null {
+    return PACK_ID_PATTERN.test(id) ? this.#projectOf(id) : null
+  }
+
+  /** Refuses a write to a project's draft, saying where the app is edited instead. */
+  #writable(id: string): void {
+    const dir = this.projectFolderOf(id)
+    if (dir) throw new PackFileError(mainT('projects.error.locked', { dir }))
+  }
+
+  /**
+   * The draft writes a project folder's copy makes: the same as the store's
+   * own, without the lock. Only ProjectMirror holds it.
+   */
+  projectWriter(): Pick<PackStore, 'hasDraft' | 'readDraftBytes' | 'draft' | 'writeDraft' | 'writeDraftFile' | 'deleteDraftFile'> {
+    return {
+      hasDraft: (id) => this.hasDraft(id),
+      readDraftBytes: (id, path) => this.readDraftBytes(id, path),
+      draft: (id) => this.draft(id),
+      writeDraft: (id, files) => this.#writeDraft(id, files),
+      writeDraftFile: (id, path, content) => this.#writeDraftFile(id, path, content),
+      deleteDraftFile: (id, path) => this.#deleteDraftFile(id, path),
+    }
+  }
+
   draftDir(id: string): string {
     if (!PACK_ID_PATTERN.test(id)) throw new PackFileError('Pack ids use 2 to 32 lowercase letters, digits and dashes.')
     return join(this.#dev, id)
@@ -868,6 +908,11 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
 
   /** Writes a whole draft (Share as pack, Remix), replacing one with the same id. */
   writeDraft(id: string, files: PackFiles): void {
+    this.#writable(id)
+    this.#writeDraft(id, files)
+  }
+
+  #writeDraft(id: string, files: PackFiles): void {
     if (!this.hasDraft(id) && this.draftIds().length >= PACK_LIMITS.drafts) throw new PackFileError(`You can keep up to ${PACK_LIMITS.drafts} drafts. Delete one first.`)
     mkdirSync(this.#dev, { recursive: true })
     writePackFolder(this.draftDir(id), files)
@@ -949,6 +994,11 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
 
   /** Writes one file of a draft (text, or bytes for pictures, sound and fonts), creating folders as needed. */
   writeDraftFile(id: string, path: string, content: string | Uint8Array): void {
+    this.#writable(id)
+    this.#writeDraftFile(id, path, content)
+  }
+
+  #writeDraftFile(id: string, path: string, content: string | Uint8Array): void {
     if (!this.hasDraft(id)) throw new PackFileError(`There is no draft called ${id}. Call create_pack first.`)
     if (!this.draftPathOk(id, path)) throw new PackFileError(`${path} is not a file path inside the pack (letters, digits, dot, dash and underscore; inside an app's folder also spaces and & ' ( ) + , ! @ [ ] ~ =; not under __atelier/).`)
     const size = typeof content === 'string' ? Buffer.byteLength(content) : content.byteLength
@@ -974,6 +1024,11 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
   }
 
   deleteDraftFile(id: string, path: string): void {
+    this.#writable(id)
+    this.#deleteDraftFile(id, path)
+  }
+
+  #deleteDraftFile(id: string, path: string): void {
     if (path === PACK_MANIFEST_FILE || !this.draftPathOk(id, path)) throw new PackFileError(`${path} can't be deleted.`)
     if (this.draftThroughLink(id, path)) throw new PackFileError(THROUGH_LINK(path))
     rmSync(join(this.draftDir(id), ...path.split('/')), { force: true })
@@ -982,6 +1037,7 @@ export class PackStore extends EventEmitter<{ changed: []; log: [string]; shown:
 
   /** Moves or renames one file of a draft; the manifest stays where it is. */
   moveDraftFile(id: string, from: string, to: string): void {
+    this.#writable(id)
     if (from === PACK_MANIFEST_FILE || !this.draftPathOk(id, from)) throw new PackFileError(`${from} can't be moved.`)
     if (to === PACK_MANIFEST_FILE || !this.draftPathOk(id, to)) throw new PackFileError(`${to} is not a file path inside the pack (letters, digits, dot, dash and underscore; inside an app's folder also spaces and & ' ( ) + , ! @ [ ] ~ =; not under __atelier/).`)
     if (this.draftThroughLink(id, from)) throw new PackFileError(THROUGH_LINK(from))

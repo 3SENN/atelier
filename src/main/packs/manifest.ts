@@ -304,6 +304,8 @@ const schema = z
         server: z.object({ lan: z.boolean().optional() }).strict(),
         render: z.boolean(),
         companion: z.boolean(),
+        // Links out (links.ts): "any" opens links to any public website in a new tab, from a click.
+        links: z.literal('any', { error: 'is "any" (links to any website open in a new tab); leave it out to open only hosts in network' }),
       })
       .partial()
       .strict()
@@ -826,6 +828,8 @@ export function validatePack(files: PackFiles): PackCheck {
   if (permissions.render && !code) problems.push('permissions.render: only panels, apps, tools and cards can render pages. Leave it off.')
   // atelier.companion.draft: only a page the person looks at and clicks in hands their companion a question.
   if (permissions.companion && (c.apps?.length ?? 0) + (c.panels?.length ?? 0) === 0) problems.push('permissions.companion: only an app’s or panel’s pages can hand your companion a question. Add one, or leave it off.')
+  // Links out (links.ts): only a page the person clicks in opens one.
+  if (permissions.links && (c.apps?.length ?? 0) + (c.panels?.length ?? 0) === 0) problems.push('permissions.links: only an app’s or panel’s pages open links. Add one, or leave it out.')
 
   // Background jobs (docs/packs.md › Background jobs): a module of its own each, run in the tool host.
   if ((c.jobs?.length ?? 0) > 0) {

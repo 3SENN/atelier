@@ -4,7 +4,7 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { EventEmitter } from 'node:events'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -12,8 +12,9 @@ import { projectsOffered } from '@shared/projects'
 import type { ChatCapabilities } from '../src/main/chats'
 import type { BackendTurn } from '../src/main/engines/backend'
 import { ClaudeCodeBackend } from '../src/engines/claude-code/main/claudeCode'
-import { launchPolicy, type LaunchPolicyInput } from '../src/engines/claude-code/main/launchPolicy'
-import { BUILT_IN_TOOLS_OFF, type ClaudeProcess, type ProcessExit, type SpawnSpec } from '../src/engines/claude-code/main/process'
+import { launchPolicy, promptSnapshot, type LaunchPolicyInput } from '../src/engines/claude-code/main/launchPolicy'
+import { BUILT_IN_TOOLS_OFF, launchArgs, launchKey, type ClaudeProcess, type LaunchOptions, type ProcessExit, type SpawnSpec } from '../src/engines/claude-code/main/process'
+import { FilePromptRecords, MemoryPromptRecords, promptKey, type PromptRecords } from '../src/engines/claude-code/main/promptRecords'
 import { findProgram, NPM_REGISTRY_HOSTS, PROJECT_DRAFT_WRITERS, projectFor, projectLaunch, readToolchain, toolVersion, type ProjectLaunch } from '../src/engines/claude-code/main/projectWorkspace'
 import type { BridgeEvent, LineBlock } from '../src/engines/claude-code/main/streamJson'
 
@@ -205,11 +206,12 @@ async function until(condition: () => boolean): Promise<void> {
   if (!condition()) throw new Error('Timed out')
 }
 
-function bridge() {
+function bridge(prompts?: PromptRecords) {
   const procs: FakeProcess[] = []
   let project: ProjectLaunch | null = null
   const removed: string[] = []
   const backend = new ClaudeCodeBackend({
+    ...(prompts ? { prompts } : {}),
     cli: async () => ({ path: '/fake/bin/claude', source: 'override' }),
     env: async () => ({ HOME: root }),
     folder: (id) => join(root, 'companions', id),
@@ -226,7 +228,7 @@ function bridge() {
   return { backend, procs, removed, setProject: (p: ProjectLaunch | null) => (project = p) }
 }
 
-function turn(): BackendTurn {
+function turn(session: { current: BackendTurn['session'] } = { current: null }): BackendTurn {
   return {
     chatId: 'chat-1',
     companionId: 'pip',
@@ -234,11 +236,11 @@ function turn(): BackendTurn {
     system: 'You are Pip.',
     history: [],
     blocks: [{ type: 'text', text: 'hello' }],
-    session: null,
+    session: session.current,
     signal: new AbortController().signal,
     emit: () => undefined,
     details: () => undefined,
-    setSession: () => undefined,
+    setSession: (next) => void (session.current = next),
     tools: { execute: async () => 'ok' },
     connectors: [],
   }
@@ -278,5 +280,112 @@ describe('project folders: the bridge', () => {
     backend.removed('chat-1')
     expect(removed).toEqual(['chat-1'])
     await backend.dispose()
+  })
+})
+
+// ---- the engine note stays current ----
+
+const options = (patch: Partial<LaunchOptions> = {}): LaunchOptions => ({ model: 'claude-opus-5-5', effort: 'high', mcpConfigPath: '/m.json', appendSystemPrompt: 'note', allowedTools: [], webSearch: false, resume: null, fork: false, ...patch })
+
+describe('the engine note on a resumed chat', () => {
+  it('asks Claude Code for the current prompt on a resume only when the session recorded another (checked against 2.1.337)', () => {
+    expect(launchArgs(options())).not.toContain('--system-prompt-snapshot')
+    expect(launchArgs(options({ systemPromptSnapshot: 'off' }))).not.toContain('--system-prompt-snapshot')
+    const resumed = launchArgs(options({ resume: 's-1', systemPromptSnapshot: 'off' }))
+    expect(value(resumed, '--system-prompt-snapshot')).toBe('off')
+    expect(value(resumed, '--resume')).toBe('s-1')
+    // A private chat keeps no conversation, so nothing is resumed.
+    expect(launchArgs(options({ resume: 's-1', systemPromptSnapshot: 'off', persistSession: false }))).not.toContain('--resume')
+    // What picks the conversation is no part of what the process runs with.
+    expect(launchKey('/c', resumed)).toBe(launchKey('/c', launchArgs(options())))
+    expect(launchKey('/c', resumed)).not.toBe(launchKey('/d', resumed))
+    expect(launchKey('/c', launchArgs(options({ appendSystemPrompt: 'another note' })))).not.toBe(launchKey('/c', launchArgs(options())))
+  })
+
+  it('keeps the record a session made of this very prompt, and renders any other fresh', () => {
+    const key = promptKey('You are Pip. note')
+    expect(promptSnapshot(null, null, key)).toBe('new')
+    expect(promptSnapshot('s-1', { session: 's-1', key, at: 1 }, key)).toBe('kept')
+    expect(promptSnapshot('s-1', { session: 's-1', key: promptKey('old note'), at: 1 }, key)).toBe('off')
+    expect(promptSnapshot('s-2', { session: 's-1', key, at: 1 }, key)).toBe('off')
+    expect(promptSnapshot('s-1', null, key)).toBe('off')
+
+    const fresh = launchPolicy(input())
+    expect(fresh.snapshot).toBe('new')
+    expect(fresh.promptKey).toBe(promptKey(value(fresh.args, '--append-system-prompt') ?? ''))
+    const kept = launchPolicy(input({ session: { id: 's-1' }, promptRecord: { session: 's-1', key: fresh.promptKey, at: 1 } }))
+    expect(kept.snapshot).toBe('kept')
+    expect(kept.args).not.toContain('--system-prompt-snapshot')
+    // The folder linked since: the note differs, so the resume renders it fresh.
+    const moved = launchPolicy(input({ session: { id: 's-1' }, promptRecord: { session: 's-1', key: fresh.promptKey, at: 1 }, project: mac() }))
+    expect(moved.snapshot).toBe('off')
+    expect(value(moved.args, '--system-prompt-snapshot')).toBe('off')
+    // A copy of a chat forks the session: Atelier knows no record of it.
+    expect(launchPolicy(input({ session: { id: 's-1', fork: true } })).snapshot).toBe('off')
+    expect(launchPolicy(input({ caps: caps({ private: true }), session: { id: 's-1' } })).snapshot).toBe('new')
+  })
+
+  it('relaunches a live chat whose note changed, resumes it with the new note, and keeps the record for the note it began with', async () => {
+    const prompts = new MemoryPromptRecords()
+    const { backend, procs, setProject } = bridge(prompts)
+    const dir = mkdtempSync(join(root, 'notes-'))
+    const react = projectLaunch({ ...record, dir }, { platform: 'darwin', shellOnWindows: false })
+    setProject(react)
+    const session: { current: BackendTurn['session'] } = { current: null }
+    const run = async (index: number): Promise<FakeProcess> => {
+      const running = backend.run(turn(session))
+      await until(() => (procs[index]?.lines.length ?? 0) > 0 && procs.slice(index + 1).length === 0)
+      const proc = procs[index] as FakeProcess
+      proc.emit('event', { kind: 'init', sessionId: 's-1', model: null, tools: [], mcpServers: [] })
+      proc.finish()
+      await running
+      return proc
+    }
+    // A new conversation: its first request records the prompt it launched with.
+    const first = await run(0)
+    expect(first.spec.args).not.toContain('--resume')
+    expect(prompts.get('chat-1')).toEqual({ session: 's-1', key: promptKey(value(first.spec.args, '--append-system-prompt') ?? ''), at: expect.any(Number) })
+    const recorded = prompts.get('chat-1')
+
+    // Idle, then back with the same note: the record stays in use.
+    backend.reset('chat-1')
+    await until(() => !first.alive)
+    const second = await run(1)
+    expect(value(second.spec.args, '--resume')).toBe('s-1')
+    expect(second.spec.args).not.toContain('--system-prompt-snapshot')
+
+    // The project's note changes while its process is live (another template, the same folder): a fresh process, resumed with the new note.
+    setProject(projectLaunch({ ...record, dir, template: 'vite' }, { platform: 'darwin', shellOnWindows: false }))
+    const third = await run(2)
+    expect(second.alive).toBe(false)
+    expect(third.spec.cwd).toBe(dir)
+    expect(value(third.spec.args, '--resume')).toBe('s-1')
+    expect(value(third.spec.args, '--system-prompt-snapshot')).toBe('off')
+    expect(value(third.spec.args, '--append-system-prompt')).toContain('npm run build -- --watch')
+    // The session's record is still the note it began with: Claude Code never records with the snapshot off.
+    expect(prompts.get('chat-1')).toEqual(recorded)
+
+    // Back to that note: the record is right again, so it is used.
+    setProject(react)
+    const fourth = await run(3)
+    expect(fourth.spec.args).not.toContain('--system-prompt-snapshot')
+
+    // The chat goes, and its record with it.
+    backend.removed('chat-1')
+    expect(prompts.get('chat-1')).toBeNull()
+    await backend.dispose()
+  })
+
+  it('keeps records on disk across restarts, and starts empty from a file it can’t read', () => {
+    const file = join(mkdtempSync(join(root, 'prompts-')), 'claude-code', 'prompts.json')
+    const records = new FilePromptRecords(file)
+    records.set('chat-1', { session: 's-1', key: promptKey('a'), at: 1 })
+    records.set('chat-2', { session: 's-2', key: promptKey('b'), at: 2 })
+    expect(new FilePromptRecords(file).get('chat-1')).toEqual({ session: 's-1', key: promptKey('a'), at: 1 })
+    records.remove('chat-1')
+    expect(new FilePromptRecords(file).get('chat-1')).toBeNull()
+    expect(new FilePromptRecords(file).get('chat-2')?.session).toBe('s-2')
+    writeFileSync(file, '{ not json')
+    expect(new FilePromptRecords(file).get('chat-2')).toBeNull()
   })
 })

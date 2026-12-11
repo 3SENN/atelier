@@ -19,6 +19,7 @@ import { mainT } from '../../../../src/main/i18n/mainT'
 import type { ProjectToolchain } from '@shared/projects'
 import { projectRegistry } from '../../../../src/main/projects/folders'
 import { projectFor, readToolchain, toolVersion } from './projectWorkspace'
+import { FilePromptRecords } from './promptRecords'
 
 // The Claude subscription engine in one place (ST-58, ST-59): where Claude Code is
 // and whether it is signed in, Update Claude Code, and the backend its chats
@@ -100,6 +101,8 @@ export class ClaudeCodeEngine {
         removed: (chatId) => projectRegistry(deps.dataDir).remove(chatId),
         duplicated: (from, to) => projectRegistry(deps.dataDir).copy(from, to),
       },
+      // Which prompt each chat's session recorded, so a resume runs with the current engine note (promptRecords.ts).
+      prompts: new FilePromptRecords(join(this.#dir, 'prompts.json')),
       ...(deps.spawn ? { spawn: deps.spawn } : {}),
     })
   }

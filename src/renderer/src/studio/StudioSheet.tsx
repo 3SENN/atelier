@@ -6,14 +6,19 @@
 // The Studio sheet (docs/studio.md › The Studio): a draft's Files, Changes
 // and Checks beside its Creator chat, with Show the app, Install… and the
 // rest in ⋯. A draft built in a project folder has Pack it… and Show folder
-// instead, and its Files are read-only (the folder is where it's edited). It
-// reads the draft again on each 'studio' event, so what the companion writes
-// shows as it lands.
+// instead, and its Files are read-only (the folder is where it's edited); a
+// draft built here moves into one with ⋯ › Continue in a project folder…
+// when its chat runs on Claude Code with project folders on. It reads the
+// draft again on each 'studio' event, so what the companion writes shows as
+// it lands.
 import type { ReactElement } from 'react'
 import { AppWindow, FolderOpen, MoreHorizontal, PackageCheck } from 'lucide-react'
 import { packsPageUrl } from '@shared/packs'
+import { moveOffered } from '@shared/projects'
 import type { StudioDraftView } from '@shared/studio'
 import { call, errorText } from '../api'
+import { useSettingsView } from '../chat/hooks'
+import { useChat } from '../chat/store'
 import { useT } from '../i18n/useT'
 import { Button, IconButton, Sheet, TabList, TabPanel, showMenu, toast, useConfirm } from '../ui'
 import { StudioChanges } from './StudioChanges'
@@ -35,6 +40,9 @@ export function StudioSheet({ chatId, view, held }: { chatId: string; view: Stud
   const sheet = useStudioSheet()
   const { notes } = useNotes(view?.id ?? null)
   const project = useDraftProject(view?.id ?? '')
+  // Continue in a project folder…: with project folders on, for a chat on Claude Code (main checks the same).
+  const settings = useSettingsView()
+  const engine = useChat(chatId).setup?.engine
   const open = sheet.chatId === chatId && view !== null
   if (!view) return null
   const openNotes = notes.filter((n) => n.state === 'open').length
@@ -55,13 +63,20 @@ export function StudioSheet({ chatId, view, held }: { chatId: string; view: Stud
       fail(err)
     }
   }
+  // The folder picker opens in main, so the person picks and confirms there; the chat goes on in the folder from its next message.
+  const moveToFolder = async (): Promise<void> => {
+    const moved = await call('projectFolders', 'continueInFolder', view.id)
+    if (moved) toast.show({ tone: 'success', message: t('projects.studio.moved', { dir: moved.dir }) })
+  }
   const more = async (anchor: HTMLElement): Promise<void> => {
     const broken = view.problems.length > 0
+    const movable = !project && moveOffered(settings, engine)
     const choice = await showMenu(
       [
         { id: 'export', label: t('studio.bar.export'), enabled: !broken },
         // A project's draft is a copy of its folder: Show folder, on the bar, is the one to open.
         ...(project ? [] : [{ id: 'reveal', label: t('studio.bar.reveal') }]),
+        ...(movable ? [{ id: 'folder', label: t('projects.studio.move') }] : []),
         { id: 'packs', label: t('studio.bar.packsPage') },
         { id: 'sep', label: '', type: 'separator' },
         { id: 'delete', label: t('studio.bar.delete'), danger: true },
@@ -72,6 +87,7 @@ export function StudioSheet({ chatId, view, held }: { chatId: string; view: Stud
       if (choice === 'export') {
         if (await call('packs', 'exportPack', view.id, 'draft')) toast.show({ message: t('packs.exported') })
       } else if (choice === 'reveal') await call('packs', 'revealDraft', view.id)
+      else if (choice === 'folder') await moveToFolder()
       else if (choice === 'packs') {
         closeStudioSheet()
         await call('pages', 'open', packsPageUrl({ draft: view.id }))

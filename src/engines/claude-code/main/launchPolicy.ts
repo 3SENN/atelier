@@ -10,6 +10,7 @@ import type { ChatCapabilities, EngineSession } from '../../../../src/main/chats
 import type { ResolvedConnector } from '../../../../src/main/stores'
 import { launchArgs, type LaunchOptions } from './process'
 import type { ProjectLaunch } from './projectWorkspace'
+import { promptKey, type PromptRecord } from './promptRecords'
 
 // What a chat may do on the Claude subscription engine, decided in one place from
 // its fixed capabilities: the same switches as the API-key engine, written
@@ -104,6 +105,21 @@ export interface LaunchPolicyInput {
   documentsNote?: string
   /** A project chat's launch (projectFor): its folder, file and shell tools, sandbox and note. It takes the place of the documents workspace. */
   project?: ProjectLaunch | null
+  /** What the chat's stored session recorded as its prompt (promptRecords.ts), when known. */
+  promptRecord?: PromptRecord | null
+}
+
+/**
+ * What happens to the prompt Claude Code recorded for the conversation:
+ * - 'new': a new conversation, whose first request records this launch's prompt;
+ * - 'kept': a resume whose recorded prompt is this launch's, so the record stays in use;
+ * - 'off': any other resume (another note, or a record Atelier doesn't know), which renders this launch's prompt on every request.
+ */
+export type PromptSnapshot = 'new' | 'kept' | 'off'
+
+export function promptSnapshot(resume: string | null, record: PromptRecord | null | undefined, key: string): PromptSnapshot {
+  if (!resume) return 'new'
+  return record && record.session === resume && record.key === key ? 'kept' : 'off'
 }
 
 export interface LaunchPlan {
@@ -119,6 +135,10 @@ export interface LaunchPlan {
   fallbackModel: string | null
   /** Deny rules for the chat's connector tools that are off. */
   offTools: string[]
+  /** The fingerprint of the prompt this launch appends (the chat's prompt and the engine note). */
+  promptKey: string
+  /** What becomes of the conversation's recorded prompt (promptSnapshot). */
+  snapshot: PromptSnapshot
   options: LaunchOptions
 }
 
@@ -135,11 +155,16 @@ export function launchPolicy(input: LaunchPolicyInput): LaunchPlan {
   const offTools = offConnectorTools(caps, input.connectors)
   const connectorRules = connectorServerList(input.connectors).map(([name]) => `mcp__${name}`)
   const atelier = input.atelierTools.map((name) => (name.startsWith('mcp__') ? name : `mcp__${MCP_SERVER_NAME}__${name}`))
+  const appendSystemPrompt = `${input.system}${engineNote(caps.browser, caps.memory, caps.webTools, { documents, creator, project: project ? (project.shell === 'off' ? 'files' : 'shell') : undefined })}${documents ? (input.documentsNote ?? '') : ''}${project ? project.note : ''}`
+  // A private chat has no stored conversation to go back to.
+  const resume = persist ? (input.session?.id ?? null) : null
+  const key = promptKey(appendSystemPrompt)
+  const snapshot = promptSnapshot(resume, input.promptRecord, key)
   const options: LaunchOptions = {
     model: caps.model,
     effort: caps.effort ?? input.settings?.effort ?? 'high',
     mcpConfigPath: input.mcpConfigPath,
-    appendSystemPrompt: `${input.system}${engineNote(caps.browser, caps.memory, caps.webTools, { documents, creator, project: project ? (project.shell === 'off' ? 'files' : 'shell') : undefined })}${documents ? (input.documentsNote ?? '') : ''}${project ? project.note : ''}`,
+    appendSystemPrompt,
     allowedTools: [...atelier, ...connectorRules],
     webSearch: caps.webTools,
     webFetch: caps.webTools,
@@ -151,9 +176,10 @@ export function launchPolicy(input: LaunchPolicyInput): LaunchPlan {
     addDirs: documents ? [...new Set([input.documentsFolder as string, ...(input.addDirs ?? [])])] : [],
     pluginDirs: documents ? [...(input.pluginDirs ?? [])] : [],
     settings: project ? project.settings : documents ? JSON.stringify(DOCUMENTS_SETTINGS) : null,
-    // A private chat has no stored conversation to go back to.
-    resume: persist ? (input.session?.id ?? null) : null,
+    resume,
     fork: persist && input.session?.fork === true,
+    // A resume runs with the note of this launch, whatever the session recorded at its start.
+    systemPromptSnapshot: snapshot === 'off' ? 'off' : null,
   }
   return {
     args: launchArgs(options),
@@ -163,6 +189,8 @@ export function launchPolicy(input: LaunchPolicyInput): LaunchPlan {
     persist,
     fallbackModel,
     offTools,
+    promptKey: key,
+    snapshot,
     options,
   }
 }

@@ -53,9 +53,10 @@ carries the heavy libraries (React and Radix, charts, tables, forms, icons, font
 pack stays small. A React app that imports Tailwind gets Atelier's theme by itself. A brand of your own is one block
 of CSS that colours the controls and the first chart series too, and `<html data-density="comfortable">` gives an
 app for clients bigger type and more room. The design direction (two modes, a centrepiece, layouts by kind, sample
-data first and every state) and the brand block are in [apps.md](apps.md#atelier-ui). Links out go through
-`atelier.open(url)` from a click, to hosts in your `network` permission or a connection; a pack page's own
-`target=_blank` and `window.open` do nothing. The checklist is in
+data first and every state) and the brand block are in [apps.md](apps.md#atelier-ui). Links out are real links,
+`<a href="…" target="_blank">` (or `atelier.open(url)`), opening a new tab from a click: to hosts in your `network`
+permission or a connection, or to any public website with `"links": "any"` in `permissions`
+([apps.md](apps.md#links-out)). The checklist is in
 [packs.md](packs.md#feel-native), and Atelier's own packs ([`packs/`](../packs/), in the community index)
 are working examples to read and remix.
 
@@ -79,6 +80,10 @@ A Creator chat on Claude Code then works in the folder: its file tools reach onl
 one) runs in Claude Code's sandbox, writing only there and reaching only the npm registry. On Windows, where that
 sandbox isn't available, the shell is off unless you turn it on, and then runs without one. Atelier runs a copy of the folder as a draft beside the chat and reloads it a moment after a
 file is saved. In the Studio, *Pack it…* turns the folder into a pack to install or share, and *Show folder* opens it.
+An app you started in the Studio moves into a folder with ⋯ › *Continue in a project folder…*, and its chat goes on
+there ([studio.md](studio.md) › Project drafts). When a chat's launch changes (Creator mode, a folder linked, the
+project settings), its next message restarts Claude Code, and a resumed conversation runs with the current
+instructions, not those it started with (`--system-prompt-snapshot off` when they differ).
 
 ## Start building
 

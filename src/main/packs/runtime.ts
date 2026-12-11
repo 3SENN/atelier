@@ -409,6 +409,8 @@ export class PacksRuntime {
       isActive: (packId) => this.isRunning(packId),
       preload: deps.preload,
       installSession: deps.installSession,
+      // A page's own links out go the way atelier.open does (links.ts, bridge.windowOpen).
+      windowOpen: (contents, details) => void this.bridge.windowOpen(contents, details),
     })
     this.ownWorlds = new OwnWorlds(join(deps.store.root, 'worlds'))
     this.servers = new LocalServers({
@@ -529,6 +531,13 @@ export class PacksRuntime {
       open: (url) => {
         const win = this.#app.windows.focused() ?? this.#app.windows.all()[0]
         win?.tabs.create(url, { activate: true })
+      },
+      // A Studio draft's link: a toast on its tab says what would open once it is installed.
+      wouldOpen: (sender, _ctx, href) => {
+        const win = this.#app.windows.fromWebContents(sender.id)
+        const tabId = win?.tabs.visibleIds().find((id) => win.tabs.find(id)?.view.webContents === sender)
+        if (!win || !tabId) return
+        void toasts.show(win, { kind: 'info', text: mainT('packs.links.wouldOpen', { host: new URL(href).host }), tabId }).catch(() => undefined)
       },
       // atelier.companion.draft: only a page on screen (the tab in front, or a split pane), never in a private window; a new chat each time, so nothing typed elsewhere is touched.
       draft: (sender, ctx, text) => {
@@ -2651,11 +2660,15 @@ Say it in ${languageName(language)}.`
 
   /** Reloads every open tab of a pack (a linked folder changed, in developer mode). */
   reloadPages(packId: string): void {
-    for (const tab of this.#app.tabsRegistry.all()) {
-      if (tab.view.webContents.isDestroyed()) continue
-      const at = parsePackUrl(tab.view.webContents.getURL())
-      if (at?.packId === packId) tab.view.webContents.reloadIgnoringCache()
-    }
+    for (const page of this.pages(packId)) page.reloadIgnoringCache()
+  }
+
+  /** The tabs' pages that show a pack (installed or linked; a draft's are draftTabs). */
+  pages(packId: string): WebContents[] {
+    return this.#app.tabsRegistry
+      .all()
+      .map((tab) => tab.view.webContents)
+      .filter((page) => !page.isDestroyed() && parsePackUrl(page.getURL())?.packId === packId)
   }
 
   /** Hardens a tab that shows a pack page (the feature's tab hook). */

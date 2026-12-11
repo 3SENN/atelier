@@ -703,6 +703,13 @@ export interface PackPermissions {
    * marked as the pack's. Never sends it and never reads a chat.
    */
   companion?: boolean
+  /**
+   * Links out (docs/apps.md › Links out): "any" lets an app's or panel's page
+   * open links to any public website in a new tab, right after a click (its
+   * own target=_blank links, window.open and atelier.open). Without it, only
+   * hosts in network and its connections open.
+   */
+  links?: 'any'
 }
 
 /** atelier.companion.draft: the longest question, and how many a minute (as many as atelier.open opens tabs). */
@@ -1011,7 +1018,8 @@ export const PACK_API: readonly PackApiEntry[] = [
   { call: 'atelier.notifications.list()', op: 'notify.list', needs: 'permissions.notifications', status: 'available' },
   { call: 'atelier.ask(prompt, { system })', op: 'ask', needs: 'permissions.model', status: 'available' },
   { call: 'atelier.clipboard.write(text)', op: 'clipboard.write', needs: 'permissions.clipboard', status: 'available' },
-  { call: 'atelier.open(url)', op: 'open', needs: 'the host in permissions.network', status: 'available' },
+  { call: 'atelier.open(url)', op: 'open', needs: 'the host in permissions.network or a connection (5 tabs a minute); any public http(s) website with permissions.links "any", right after a click; in a test it opens nothing and the log says "would open <url>"', status: 'available' },
+  { call: '<a href target="_blank">, window.open(url)', op: null, needs: 'an app’s or panel’s page, right after a click: opens a new tab as atelier.open does (the host in permissions.network, or any website with permissions.links "any"); never javascript:, file: or data:', status: 'available' },
   { call: 'atelier.companion.draft(text)', op: 'companion.draft', needs: 'permissions.companion (an app’s or panel’s page, right after a click: opens the person’s companion beside it with the text in a new chat’s composer, marked as from the pack; it never sends and never reads a chat; up to 4,000 characters, 5 a minute)', status: 'available' },
   { call: 'atelier.log(...values)', op: 'log', needs: '–', status: 'available' },
   { call: 'atelier.tools.serve(handler)', op: null, needs: '– (the tool host only)', status: 'available' },
@@ -1417,6 +1425,8 @@ export type PackGrantKind =
   | 'jobs'
   /** atelier.companion.draft: questions it puts in your companion's composer for you to send. */
   | 'companionDraft'
+  /** permissions.links "any": links to any website open in a new tab. */
+  | 'links'
 
 /** One line on the install card. */
 export interface PackPermissionLine {
@@ -1471,9 +1481,10 @@ const KEYS: Record<PackGrantKind, MessageKey> = {
   render: 'packs.perm.render',
   jobs: 'packs.perm.jobs',
   companionDraft: 'packs.perm.companionDraft',
+  links: 'packs.perm.links',
 }
 
-const ORDER: PackGrantKind[] = ['exfil', 'localConnector', 'scripts', 'read', 'network', 'anyHost', 'server', 'connections', 'secrets', 'signIn', 'tools', 'model', 'usesConnectors', 'connector', 'prompts', 'agentService', 'speak', 'uses', 'eval', 'bundled', 'styles', 'notifications', 'clipboard', 'companionDraft', 'files', 'render', 'jobs', 'worldAccess', 'cast', 'apps', 'openWith', 'worlds', 'assets', 'skills', 'routines', 'companions', 'themes', 'panels', 'cards', 'commands', 'provides', 'requires', 'listens', 'optional']
+const ORDER: PackGrantKind[] = ['exfil', 'localConnector', 'scripts', 'read', 'network', 'anyHost', 'links', 'server', 'connections', 'secrets', 'signIn', 'tools', 'model', 'usesConnectors', 'connector', 'prompts', 'agentService', 'speak', 'uses', 'eval', 'bundled', 'styles', 'notifications', 'clipboard', 'companionDraft', 'files', 'render', 'jobs', 'worldAccess', 'cast', 'apps', 'openWith', 'worlds', 'assets', 'skills', 'routines', 'companions', 'themes', 'panels', 'cards', 'commands', 'provides', 'requires', 'listens', 'optional']
 
 /** Whether a pack has code that can call the bridge: a panel, an app, a tool or a new-tab card. */
 export function packHasCode(m: Pick<PackManifest, 'contributes'>): boolean {
@@ -1541,6 +1552,8 @@ export function packGrants(m: PackGrantManifest): PackGrant[] {
   if (code && p.model) add('model', 'warning')
   if (code && p.render) add('render', 'notice')
   if (code && m.optionalPermissions?.anyHost) add('anyHost', 'warning')
+  // Links open only from a click and show in the tab they open; a pack that reads pages could carry what it read in one, so then a warning.
+  if (p.links === 'any' && (c.apps?.length ?? 0) + (c.panels?.length ?? 0) > 0) add('links', p.sites.length > 0 ? 'warning' : 'notice')
   for (const j of c.jobs ?? []) add('jobs', 'notice', j.id)
   // The hosts are part of the grant: an update that sends a key somewhere new asks again.
   for (const secret of m.secrets ?? []) add('secrets', 'notice', `${secret.id}>${secret.hosts.join(',')}`)

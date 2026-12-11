@@ -4,7 +4,8 @@
  * You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // The Studio in main (docs/studio.md): a draft running beside its Creator
-// chat, reloading once its files have settled, with its files, its history and
+// chat, reloading once its files have settled (a React app's pages take a
+// change in place when they can: hot updates), with its files, its history and
 // its checks. A draft runs with the test's limits (the 'draft' mode); a draft
 // with problems keeps running the last version that had none. Edits by hand
 // are changes in the history like a companion's, and the companion hears of
@@ -20,7 +21,9 @@ import type { AppContext } from '../features/types'
 import { log } from '../log'
 import { mainT } from '../i18n/mainT'
 import type { BuilderStudio, DraftCheckOutcome } from './builder'
+import { hotTransformAvailable, isReactSource, isRefreshBoundary } from './compile'
 import { DraftHistory } from './draftHistory'
+import { hotUpdatePage, type HotUpdate } from './hotClient'
 import { StudioFrames } from './studioFrames'
 import { moveInlineScripts } from './service'
 import { PackFileError, readPackFolder } from './files'
@@ -76,6 +79,31 @@ export function packFileName(name: string): string {
   return `${stem}${ext}`
 }
 
+/**
+ * What a settled change to a draft needs in its pages (docs/studio.md › Hot
+ * updates): the modules a hot update imports again, or null for a reload.
+ * Only a React app's own files go hot: its stylesheets (swapped in place) and
+ * its modules that are Fast Refresh boundaries (isRefreshBoundary: they
+ * export only components). The manifest, a page, any other module (main.tsx,
+ * a hook, a helper), any other file, a file gone, or an engine without Fast
+ * Refresh (sucrase) reloads.
+ */
+export function planHotUpdate(manifest: PackManifest, before: PackFiles, after: PackFiles, hotEngine?: boolean): HotUpdate | null {
+  const apps = (manifest.contributes.apps ?? []).filter((a) => a.build === 'react')
+  if (apps.length === 0 || !(hotEngine ?? hotTransformAvailable())) return null
+  const modules: string[] = []
+  for (const path of new Set([...before.keys(), ...after.keys()])) {
+    const was = before.get(path)
+    const now = after.get(path)
+    if (was && now && was.equals(now)) continue
+    if (!now || path === PACK_MANIFEST_FILE || !apps.some((a) => path.startsWith(`${a.root}/`))) return null
+    if (/\.css$/i.test(path)) continue
+    if (!isReactSource(path) || !isRefreshBoundary(now.toString('utf8'))) return null
+    modules.push(path)
+  }
+  return { modules: modules.sort() }
+}
+
 const dataUrlType: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' }
 
 export class Studio implements BuilderStudio {
@@ -100,6 +128,8 @@ export class Studio implements BuilderStudio {
   /** Drafts whose reload waits for a batch of writes to end (write_pack_files), and those that changed meanwhile. */
   readonly #holds = new Map<string, number>()
   readonly #held = new Set<string>()
+  /** The files each running draft's pages were last given: what a hot update is worked out against. */
+  readonly #ran = new Map<string, PackFiles>()
   readonly #off: () => void
 
   constructor(deps: StudioDeps) {
@@ -166,12 +196,14 @@ export class Studio implements BuilderStudio {
           this.#d.runtime.endDraftRun(id)
           this.#checks.delete(id)
           this.#handEdits.delete(id)
+          this.#ran.delete(id)
           if (!this.#d.store.hasDraft(id)) this.history.remove(id)
         } else if (this.#d.runtime.isDraftRunning(id)) {
-          this.#run(id)
+          const before = this.#ran.get(id) ?? null
+          const taken = this.#run(id)
           // A content edit changes only the defaults: the pages take the values where they are, mid-edit.
           if (this.#quiet.has(id)) this.#d.contentChanged?.(id)
-          else this.#d.runtime.reloadDraftPages(id)
+          else this.#refresh(id, before, taken)
         }
         this.#quiet.delete(id)
         this.#d.broadcast(id)
@@ -199,11 +231,29 @@ export class Studio implements BuilderStudio {
     }
   }
 
-  /** Takes in a draft's latest files: a version with problems isn't run (the last good one keeps running). */
-  #run(id: string): boolean {
+  /** Takes in a draft's latest files, and returns them: a version with problems isn't run (the last good one keeps running). */
+  #run(id: string): { manifest: PackManifest; files: PackFiles } | null {
     const d = this.#d.store.draft(id)
-    const ok = d.problems.length === 0 && d.manifest !== null && d.files !== null
-    return this.#d.runtime.setDraftRun(id, ok ? d.manifest : null, ok ? d.files : null)
+    const taken = d.problems.length === 0 && d.manifest !== null && d.files !== null ? { manifest: d.manifest, files: d.files } : null
+    this.#d.runtime.setDraftRun(id, taken?.manifest ?? null, taken?.files ?? null)
+    if (taken) this.#ran.set(id, taken.files)
+    return taken
+  }
+
+  /**
+   * A settled change reaches the draft's pages: a React app's take it in place
+   * when they can (planHotUpdate, then each page's hot client); a page that
+   * can't, and every other change, reloads as before.
+   */
+  #refresh(id: string, before: PackFiles | null, taken: { manifest: PackManifest; files: PackFiles } | null): void {
+    const plan = before && taken ? planHotUpdate(taken.manifest, before, taken.files) : null
+    if (!plan) return this.#d.runtime.reloadDraftPages(id)
+    for (const tab of this.#d.runtime.draftTabs(id)) {
+      const page = tab.view.webContents
+      void hotUpdatePage(page, plan).then((took) => {
+        if (!took && !page.isDestroyed()) page.reloadIgnoringCache()
+      })
+    }
   }
 
   /** Edits made in the folder itself (an editor, Show in folder) reach the running draft too. */

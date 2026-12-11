@@ -19,6 +19,7 @@ import { WORLD_ID_PATTERN, parseWorldRef } from '@shared/worlds'
 import { SERVER_LIMITS, SERVER_REQUEST_ID_PATTERN, SERVER_SOCKET_ID_PATTERN } from '@shared/localServer'
 import { PACK_CONNECTION_ID_PATTERN, type PackConnectionValue } from '@shared/packConnections'
 import { isTrial, type PackMode } from './sandbox'
+import { decidePackLink, packLinkGesture, watchPackGestures, wouldOpenLine, type PackLinkVia } from './links'
 import {
   PACK_AUTH_ACCOUNT_PATTERN,
   PACK_AUTH_ID_PATTERN,
@@ -73,6 +74,10 @@ export interface BridgeDeps {
   ask(ctx: PackContext, prompt: string, system: string | null): Promise<string>
   copy(text: string): void
   open(url: string): void
+  /** A draft in the Studio would have opened a link: say so on screen, since nothing opens before it is installed. */
+  wouldOpen?(sender: WebContents, ctx: PackContext, href: string): void
+  /** Whether the person just clicked or typed in the sender's page, using it up (links.ts; tests stub it). */
+  gesture?(sender: WebContents): boolean
   /**
    * atelier.companion.draft: opens the person's companion beside the sender's
    * tab with `text` in a new chat's composer, marked as the pack's. Never sends.
@@ -399,6 +404,12 @@ const DECISIONS_PER_DAY = 5_000
 
 export interface Bridge {
   run(sender: WebContents, ctx: PackContext, op: string, args: unknown[]): Promise<unknown>
+  /**
+   * A pack page's own target=_blank link or window.open (the sandbox's
+   * window-open handler, which denies the window): opens the address in a new
+   * tab when atelier.open would, after a click (links.ts).
+   */
+  windowOpen(contents: WebContents, details: { url: string }): Promise<void>
   dispose(): void
 }
 
@@ -436,6 +447,31 @@ export function createBridge(deps: BridgeDeps): Bridge {
   const refuse = (ctx: PackContext, op: string, why: string): never => {
     deps.log(ctx, { level: 'warn', source: 'bridge', message: `${op} refused: ${why}` })
     throw new BridgeRefusal(why)
+  }
+
+  const gestureOf = (sender: WebContents): boolean => (deps.gesture ? deps.gesture(sender) : packLinkGesture(sender))
+
+  /**
+   * atelier.open and a page's own links (links.ts decides): a host the pack may
+   * send requests to also passes the reach check; a draft opens nothing and
+   * logs what would; 5 tabs a minute between them. Answers the host opened.
+   */
+  const openLink = async (sender: WebContents, ctx: PackContext, op: 'open' | 'link', url: string, via: PackLinkVia): Promise<string | null> => {
+    const p = ctx.manifest.permissions
+    const decision = decidePackLink({ url, via, links: p.links, network: [...p.network, ...(deps.connections?.origins(ctx) ?? [])], trial: isTrial(ctx.mode), gesture: () => gestureOf(sender) })
+    if (decision.action === 'refuse') return refuse(ctx, op, decision.why)
+    if (decision.named) {
+      const outside = await deps.connections?.refusal(ctx, decision.href)
+      if (outside) return refuse(ctx, op, outside)
+    }
+    if (decision.action === 'would-open') {
+      deps.log(ctx, { level: 'info', source: 'bridge', message: wouldOpenLine(decision.href) })
+      if (ctx.mode === 'draft') deps.wouldOpen?.(sender, ctx, decision.href)
+      return null
+    }
+    if (!rate(opens, ctx.packId, PACK_LIMITS.opensPerMinute, 60_000)) return refuse(ctx, op, `A pack can open ${PACK_LIMITS.opensPerMinute} tabs a minute.`)
+    deps.open(decision.href)
+    return new URL(decision.href).host
   }
 
   /** Why this pack may not read a page at `url`, or null when it may. */
@@ -621,23 +657,10 @@ export function createBridge(deps: BridgeDeps): Bridge {
         deps.copy(args[0] as string)
         return null
       }
-      case 'open': {
-        const url = args[0] as string
-        if (!/^https?:\/\//i.test(url)) return refuse(ctx, op, 'Only http and https addresses open.')
-        try {
-          new URL(url)
-        } catch {
-          return refuse(ctx, op, 'That address is not valid.')
-        }
-        // An address can carry what a pack read, so it opens only where the pack may already send requests.
-        if (!packFetchAllowed([...p.network, ...(deps.connections?.origins(ctx) ?? [])], url)) return refuse(ctx, op, 'A pack opens only addresses on hosts in its network permission.')
-        const outside = await deps.connections?.refusal(ctx, url)
-        if (outside) return refuse(ctx, op, outside)
-        if (isTrial(ctx.mode)) return null
-        if (!rate(opens, ctx.packId, PACK_LIMITS.opensPerMinute, 60_000)) return refuse(ctx, op, `A pack can open ${PACK_LIMITS.opensPerMinute} tabs a minute.`)
-        deps.open(url)
+      case 'open':
+        // An address can carry what a pack read: hosts it may send requests to, or any website with permissions.links "any" from a click (links.ts).
+        await openLink(sender, ctx, 'open', args[0] as string, 'open')
         return null
-      }
       case 'companion.draft': {
         // The text only waits in a new chat's composer: the person reads it and sends it, and the pack hears nothing back.
         if (!p.companion) return refuse(ctx, op, 'This pack has no companion permission.')
@@ -804,6 +827,8 @@ export function createBridge(deps: BridgeDeps): Bridge {
       }
     }
     event.returnValue = ctx ? { id: ctx.packId, name: ctx.manifest.name, version: ctx.manifest.version, env: deps.env?.(ctx) ?? {}, ...(deps.theme ? { theme: deps.theme() } : {}), ...(content ?? {}) } : null
+    // A link out needs a click in the page (links.ts): every pack page's clicks are noted from its start.
+    if (ctx && !deps.gesture) watchPackGestures(event.sender)
     if (ctx && deps.booted) {
       const sender = event.sender
       setTimeout(() => {
@@ -819,11 +844,24 @@ export function createBridge(deps: BridgeDeps): Bridge {
     return deps.content.edit(event.sender, ctx, payload)
   }
 
+  /** A page's own link: the gesture is read now, before anything waits; a refusal is only logged. */
+  const windowOpen = async (contents: WebContents, details: { url: string }): Promise<void> => {
+    const ctx = deps.contextOf(contents)
+    if (!ctx) return
+    try {
+      const host = await openLink(contents, ctx, 'link', details.url, 'window')
+      if (host !== null) deps.audit?.(ctx, 'open', host)
+    } catch (err) {
+      if (!(err instanceof BridgeRefusal)) deps.log(ctx, { level: 'error', source: 'bridge', message: `link failed: ${err instanceof Error ? err.message : String(err)}` })
+    }
+  }
+
   ipcMain.handle(PACK_IPC.bridge, onInvoke)
   ipcMain.handle(PACK_IPC.edit, onEdit)
   ipcMain.on(PACK_IPC.info, onInfo)
   return {
     run,
+    windowOpen,
     dispose() {
       ipcMain.removeHandler(PACK_IPC.bridge)
       ipcMain.removeHandler(PACK_IPC.edit)

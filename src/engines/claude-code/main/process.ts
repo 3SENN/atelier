@@ -53,6 +53,12 @@ export interface LaunchOptions {
   pluginDirs?: readonly string[]
   /** Settings JSON for --settings (a documents chat's sandbox). */
   settings?: string | null
+  /**
+   * 'off' on a resume whose session recorded another prompt than this
+   * launch's (promptRecords.ts): Claude Code then renders the current prompt
+   * on every request instead of sending its record. Absent: its default.
+   */
+  systemPromptSnapshot?: 'off' | null
 }
 
 /** The argument list, every flag checked against `claude --help` (2.1.x). */
@@ -90,8 +96,28 @@ export function launchArgs(options: LaunchOptions): string[] {
   if (options.resume && options.persistSession !== false) {
     args.push('--resume', options.resume)
     if (options.fork) args.push('--fork-session')
+    // The note this launch appends, not the one the session recorded at its first request.
+    if (options.systemPromptSnapshot === 'off') args.push('--system-prompt-snapshot', 'off')
   }
   return args
+}
+
+/** Flags that pick the conversation, not what the chat runs with. */
+const SESSION_FLAGS: Readonly<Record<string, number>> = { '--resume': 1, '--fork-session': 0, '--system-prompt-snapshot': 1 }
+
+/**
+ * What a launch runs with, as one string: its working directory and its
+ * arguments without the conversation they continue. A chat's live process
+ * whose key differs from its next launch's is started again (and resumes).
+ */
+export function launchKey(cwd: string, args: readonly string[]): string {
+  const kept: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const skip = SESSION_FLAGS[args[i] as string]
+    if (skip === undefined) kept.push(args[i] as string)
+    else i += skip
+  }
+  return JSON.stringify([cwd, kept])
 }
 
 export interface ProcessExit {

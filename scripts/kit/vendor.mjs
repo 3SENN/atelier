@@ -9,6 +9,10 @@
 //
 //   react/index.js, react/jsx-runtime.js     React (MIT) as ES modules, with named exports
 //   react-dom/index.js, react-dom/client.js  React DOM (MIT); client imports react-dom, so the two share their internals
+//   react/development/, react-dom/development/, react-refresh/runtime.js
+//                                            React's development build and React Fast Refresh's runtime (MIT), for hot
+//                                            updates in the Studio only; hot.json lists the import-map entries a hot page
+//                                            gets instead (src/main/packs/hotClient.ts)
 //   radix-ui/index.js, radix-ui/react-*.js   Radix Primitives (MIT), also under each @radix-ui/react-* name
 //   base-ui/index.js, base-ui/<part>.js      Base UI (MIT), also under each @base-ui/react/<part> name
 //   recharts/ motion/ sonner/ cmdk/ vaul/ tanstack-react-table/ react-day-picker/ react-hook-form/
@@ -37,6 +41,19 @@ const REACT = [
   { id: 'react-dom/client', file: 'react-dom/cjs/react-dom-client.production.js', out: 'react-dom/client' },
 ]
 const REACT_IDS = new Set(REACT.map((r) => r.id))
+
+/**
+ * Hot updates (docs/studio.md › Hot updates): React Fast Refresh needs React's development build (the
+ * production one has no refresh hooks), so a hot page's import map points React's names here instead,
+ * and adds the runtime. Only Studio drafts and linked folders are served hot; installed apps never are.
+ */
+const HOT = [
+  { id: 'react', file: 'react/cjs/react.development.js', out: 'react/development/index' },
+  { id: 'react/jsx-runtime', file: 'react/cjs/react-jsx-runtime.development.js', out: 'react/development/jsx-runtime' },
+  { id: 'react-dom', file: 'react-dom/cjs/react-dom.development.js', out: 'react-dom/development/index' },
+  { id: 'react-dom/client', file: 'react-dom/cjs/react-dom-client.development.js', out: 'react-dom/development/client' },
+  { id: 'react-refresh/runtime', file: 'react-refresh/cjs/react-refresh-runtime.development.js', out: 'react-refresh/runtime' },
+]
 
 /** The names a React app imports libraries by, and their entry files. */
 const LIBRARIES = [
@@ -138,6 +155,41 @@ export default async function vendor({ root, out: outDir, base }) {
   for (const r of REACT) map[r.id] = `${base}/${r.out}.js`
   copyLicense(pkg('react'), join(out, 'react'))
   copyLicense(pkg('react-dom'), join(out, 'react-dom'))
+
+  // For hot updates: each development build as an ES module, its names read from its `exports.x =` lines
+  // (they run only outside production, so requiring one here could export nothing); readable, not mangled.
+  const hotEntries = HOT.map((r) => {
+    const names = [...new Set([...readFileSync(join(modules, r.file), 'utf8').matchAll(/\bexports\.([A-Za-z_$][\w$]*)\s*=/g)].map((m) => m[1]))]
+    if (!names.length) throw new Error(`no exports found in ${r.file}`)
+    return { ...r, code: `import M from ${JSON.stringify(join(modules, r.file))};\nexport default M;\nexport const { ${names.join(', ')} } = M;\n` }
+  })
+  const hot = await build({
+    ...BUILD,
+    minify: false,
+    minifyWhitespace: true,
+    minifySyntax: true,
+    define: { 'process.env.NODE_ENV': '"development"' },
+    absWorkingDir: root,
+    bundle: true,
+    write: true,
+    metafile: true,
+    outdir: out,
+    entryPoints: hotEntries.map((r) => ({ in: `hot-entry:${r.id}`, out: r.out })),
+    plugins: [
+      {
+        name: 'hot-entries',
+        setup(b) {
+          b.onResolve({ filter: /^hot-entry:/ }, (a) => ({ path: a.path.slice('hot-entry:'.length), namespace: 'hot-entry' }))
+          b.onLoad({ filter: /.*/, namespace: 'hot-entry' }, (a) => ({ contents: hotEntries.find((r) => r.id === a.path).code, resolveDir: root, loader: 'js' }))
+        },
+      },
+      sharedReact(),
+    ],
+  })
+  collectNotices(hot.metafile, notices, ['react', 'react-dom'], HOT.filter((r) => r.out.startsWith('react-dom/')).map((r) => `${r.out}.js`), 'react-dom')
+  copyLicense(pkg('react-refresh'), join(out, 'react-refresh'))
+  const hotImports = Object.fromEntries(HOT.map((r) => [r.id, `${base}/${r.out}.js`]))
+  writeFileSync(join(out, 'hot.json'), `${JSON.stringify({ imports: hotImports }, null, 2)}\n`)
 
   // The part names of radix-ui and Base UI (shadcn-style code imports @radix-ui/react-dialog or
   // @base-ui/react/dialog): what each exports, so a small module can hand out the main entry's own
@@ -278,7 +330,7 @@ export default async function vendor({ root, out: outDir, base }) {
 
   for (const [folder, list] of notices) writeNotices(join(out, folder), list, modules)
 
-  const sizes = vendorSizes(out, ['react', 'react-dom', ...folders.keys(), 'chunks', 'lucide-react', 'date-fns', 'tw-animate-css', 'atelier-kit/fonts'])
+  const sizes = vendorSizes(out, ['react', 'react-dom', 'react-refresh', ...folders.keys(), 'chunks', 'lucide-react', 'date-fns', 'tw-animate-css', 'atelier-kit/fonts'])
   const total = Object.values(sizes).reduce((t, s) => ({ files: t.files + s.files, bytes: t.bytes + s.bytes }), { files: 0, bytes: 0 })
   console.log(`React libraries for apps: ${Object.keys(map).length} import-map names, ${total.files} files, ${(total.bytes / 1048576).toFixed(1)} MB.`)
   return map

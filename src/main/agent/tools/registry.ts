@@ -65,8 +65,11 @@ export interface ClientToolResult {
    * The tools the new setup turns on join the chat's frozen list, the packs
    * group's only: on the API key at the next step, on an engine that takes
    * tools only at launch in a fresh process that resumes the conversation.
+   * `relaunch`: the chat's launch itself changed (move_to_project_folder put
+   * it in a folder), so an engine that launches a process goes straight on in
+   * a fresh one, as it does when tools join.
    */
-  setup?: { creator?: boolean }
+  setup?: { creator?: boolean; relaunch?: boolean }
 }
 
 /** Pictures one client tool result may carry. */
@@ -220,7 +223,7 @@ export async function runClientTool(name: string, input: unknown, ctx: ClientToo
     // Capped first, so a cut never takes the block's closing tag with it.
     // Decided by the tool's definition, never by what the text looks like: outside text could pose as a block already marked.
     const content = tool.untrusted && !result.isError ? untrusted(tool.untrusted, capResult(result.content)) : capResult(result.content)
-    return { content, ...(result.isError ? { isError: true } : {}), ...(images.length > 0 && !result.isError ? { images } : {}), ...(result.setup && !result.isError ? { setup: { ...(result.setup.creator === true ? { creator: true } : {}) } } : {}) }
+    return { content, ...(result.isError ? { isError: true } : {}), ...(images.length > 0 && !result.isError ? { images } : {}), ...(result.setup && !result.isError ? { setup: { ...(result.setup.creator === true ? { creator: true } : {}), ...(result.setup.relaunch === true ? { relaunch: true } : {}) } } : {}) }
   } catch (err) {
     if (ctx.signal.aborted) throw err
     return { content: err instanceof Error ? err.message : String(err), isError: true }

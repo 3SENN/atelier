@@ -309,7 +309,7 @@ export class SessionAgentTools {
     const caps = this.#host.content()?.capabilities
     if (result.setup && caps) {
       const joined = this.joinTools({ companionId: this.#host.companionId(), browser: caps.browser, memory: caps.memory, routine: this.draft.background === true }, result.setup)
-      if (joined.length > 0 && (caps.engine ?? 'api-key') !== 'api-key') this.#relaunch = true
+      if ((joined.length > 0 || result.setup.relaunch === true) && (caps.engine ?? 'api-key') !== 'api-key') this.#relaunch = true
     }
     if (!result.images || result.images.length === 0) return result.content
     return [{ type: 'text', text: result.content }, ...result.images.map((i): ResultBlock => ({ type: 'image', source: { type: 'base64', media_type: i.mediaType, data: i.data } }))]

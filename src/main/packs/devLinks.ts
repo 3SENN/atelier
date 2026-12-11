@@ -7,19 +7,29 @@
 // straight from it and reloads when a file changes, the way an unpacked
 // extension does. One watcher per linked folder of a pack that is on; a burst
 // of changes (a build writing many files) reloads once, a moment after it
-// settles. The pack's open tabs reload with it.
+// settles. The pack's open tabs reload with it, or take a React app's change
+// in place (docs/studio.md › Hot updates), as a Studio draft does.
 import { watch, type FSWatcher } from 'node:fs'
+import type { PackManifest } from '@shared/packs'
 import { log } from '../log'
+import type { PackFiles } from './manifest'
 import type { PackStore } from './store'
+
+/** What a reload changed: the files before and after, and the manifest it runs with now. */
+export interface LinkedChange {
+  manifest: PackManifest
+  before: PackFiles
+  after: PackFiles
+}
 
 const SETTLE_MS = 300
 
 export class DevLinks {
   readonly #store: PackStore
-  readonly #onReloaded: (id: string) => void
+  readonly #onReloaded: (id: string, change: LinkedChange | null) => void
   readonly #watchers = new Map<string, { dir: string; watcher: FSWatcher; timer: ReturnType<typeof setTimeout> | null }>()
 
-  constructor(store: PackStore, onReloaded: (id: string) => void) {
+  constructor(store: PackStore, onReloaded: (id: string, change: LinkedChange | null) => void) {
     this.#store = store
     this.#onReloaded = onReloaded
   }
@@ -53,13 +63,17 @@ export class DevLinks {
     if (w.timer) clearTimeout(w.timer)
     w.timer = setTimeout(() => {
       w.timer = null
+      const before = this.#store.get(id)
+      let change: LinkedChange | null = null
       try {
-        this.#store.reloadLinked(id)
+        const now = this.#store.reloadLinked(id)
+        // Only a pack that ran before and runs now (no problems) can take a change in place.
+        if (before && before.problems.length === 0 && now.problems.length === 0) change = { manifest: now.manifest, before: before.files, after: now.files }
       } catch (err) {
         log.warn('packs', 'A linked pack folder could not be read again', { error: err instanceof Error ? err.message : String(err) })
         return
       }
-      this.#onReloaded(id)
+      this.#onReloaded(id, change)
     }, SETTLE_MS)
   }
 

@@ -381,3 +381,26 @@ describe('what a check finds besides errors', () => {
     expect((await runClientTool('test_pack', { id: 'habits', views: ['sepia'] }, ctx)).isError).toBe(true)
   })
 })
+
+describe('links in a test run', () => {
+  it('test_pack lists what would have opened and what was refused, from the run’s own log', async () => {
+    const { store, runtime } = setup()
+    // Before the run: not listed.
+    store.log('habits', { level: 'info', source: 'test bridge', message: 'would open https://old.example.org/', at: 1 })
+    vi.useFakeTimers()
+    // The store keeps its own clock; the lines carry the run's (faked) time.
+    runtime.callTool = vi.fn(async () => {
+      store.log('habits', { level: 'info', source: 'test bridge', message: 'would open https://news.example.org/a', at: Date.now() })
+      store.log('habits', { level: 'warn', source: 'test bridge', message: 'link refused: A link opens only right after a click or key press in the page.', at: Date.now() })
+      store.log('habits', { level: 'info', source: 'test tool', message: 'looked', at: Date.now() })
+      return { ok: true, value: 'ok' }
+    })
+    const outcome = await settle(runDraftChecks({ store, runtime: runtime as never, app: {} as never }, 'habits', { chatId: null, companionId: null, signal: new AbortController().signal, tests: [{ tool: 'look', input: {} }], views: [] }))
+    expect(outcome.links).toEqual(['would open https://news.example.org/a', 'link refused: A link opens only right after a click or key press in the page.'])
+    resetClientToolsForTests()
+    registerPackBuilderTools({ store, runtime: runtime as never, app: {} as never, companionName: () => 'Nova', isOwn: () => true })
+    const ctx: ClientToolContext = { chatId: 'c1', companionId: 'nova', isPrivate: false, isRoutine: false, signal: new AbortController().signal, emit: () => undefined, ask: () => Promise.reject(new Error('no')) }
+    const result = await settle(runClientTool('test_pack', { id: 'habits', tests: [{ tool: 'look', input: {} }], views: [] }, ctx))
+    expect((JSON.parse(result.content) as { links?: string[] }).links).toContain('would open https://news.example.org/a')
+  })
+})
