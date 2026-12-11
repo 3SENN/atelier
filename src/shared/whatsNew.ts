@@ -17,7 +17,7 @@ export const WHATS_NEW: readonly WhatsNewEntry[] = [
     title: 'Apps that look professional',
     highlights: [
       {
-        title: 'Apps that look professional',
+        title: 'Real apps, with a design kit',
         body: `Companions build apps in React, TypeScript and Tailwind with ${BRAND_NAME}’s design kit: layouts, tables, charts, forms and icons, in your brand or ${BRAND_NAME}’s look, with nothing to install.`,
       },
       {
