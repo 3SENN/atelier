@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 
 import beforePack from '../scripts/release/beforePack.mjs'
@@ -104,7 +104,7 @@ describe('fetching a binding', () => {
     const source = tarball(NAME, VERSION)
     const lock = { packages: { [`node_modules/${NAME}`]: { version: VERSION, integrity: integrityOf(source) } } }
     const pack = vi.fn((spec: string, dir: string) => {
-      const out = join(dir, source.split('/').pop() as string)
+      const out = join(dir, basename(source))
       writeFileSync(out, readFileSync(source))
       return out
     })

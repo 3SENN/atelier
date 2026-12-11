@@ -5,7 +5,7 @@
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -118,7 +118,7 @@ describe('starters', () => {
         if (path.endsWith('.css')) continue
         for (const imp of findImports(code)) {
           if (imp.spec.startsWith('@/') || imp.spec.startsWith('./')) {
-            const local = imp.spec.startsWith('@/') ? `app/src/${imp.spec.slice(2)}` : join(path, '..', imp.spec)
+            const local = imp.spec.startsWith('@/') ? `app/src/${imp.spec.slice(2)}` : posix.join(path, '..', imp.spec)
             expect(['', '.ts', '.tsx', '.css'].some((ext) => files.has(local + ext)), `${starter} ${path}: ${imp.spec}`).toBe(true)
           } else if (map) expect(map[imp.spec], `${starter} ${path}: ${imp.spec}`).toBeTruthy()
           if (imp.spec === 'lucide-react' && lucide) for (const name of importedNames(imp.clause, true)) expect(lucide.has(name), `${starter} ${path}: lucide ${name}`).toBe(true)

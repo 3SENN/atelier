@@ -6,7 +6,7 @@
 import { EventEmitter } from 'node:events'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { projectsOffered } from '@shared/projects'
 import type { ChatCapabilities } from '../src/main/chats'
@@ -123,7 +123,8 @@ describe('project folders: the launch against an ordinary Creator chat', () => {
 
   it('keeps npm’s cache inside the folder, and says what runs npm for each template', () => {
     // …and the shell back in the folder after each command, so a `cd` never narrows the file rules (./**).
-    expect(mac().env).toEqual({ npm_config_cache: join(record.dir, '.npm-cache'), CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1' })
+    // The launch is a Mac's here, so its path is a Mac's whatever the test runs on.
+    expect(mac().env).toEqual({ npm_config_cache: posix.join(record.dir, '.npm-cache'), CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1' })
     expect(mac().note).toContain('No npm here')
     const vite = projectLaunch({ ...record, template: 'vite' }, { platform: 'darwin', shellOnWindows: false })
     expect(vite.note).toContain('npm run build -- --watch')
@@ -256,7 +257,7 @@ describe('project folders: the bridge', () => {
     let running = backend.run(turn())
     await until(() => procs.length === 1 && (procs[0]?.lines.length ?? 0) === 1)
     expect(procs[0]?.spec.cwd).toBe(dir)
-    expect(procs[0]?.spec.env.npm_config_cache).toBe(join(dir, '.npm-cache'))
+    expect(procs[0]?.spec.env.npm_config_cache).toBe(posix.join(dir, '.npm-cache'))
     expect(procs[0]?.spec.env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR).toBe('1')
     procs[0]?.finish()
     await running

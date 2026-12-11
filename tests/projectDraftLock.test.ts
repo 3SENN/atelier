@@ -169,7 +169,8 @@ describe('a project’s draft takes writes from its folder only', () => {
       for (const [name, args] of calls) {
         const result = await runClientTool(name, args, ctx(chatId))
         expect(result.isError, `${name} in ${chatId}`).toBe(true)
-        expect(result.content, `${name} in ${chatId}`).toContain(locked(dir))
+        // A tool that answers in JSON escapes the folder's backslashes on Windows.
+        expect(result.content.replaceAll('\\\\', '\\'), `${name} in ${chatId}`).toContain(locked(dir))
       }
     }
     // Reading and checking still work.
